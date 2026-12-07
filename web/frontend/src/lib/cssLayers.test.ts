@@ -69,7 +69,6 @@ describe("没有死选择器（2026-11-11）", () => {
       "confidence-high", "confidence-medium", "confidence-low",  // CandidateConfidence
       "level-cluster", "level-core", "level-detail",             // ConceptLevel
       "notice-error", "notice-info", "notice-success",           // NoticeTone
-      "diff-add", "diff-remove", "diff-context",                 // DocumentProposalCard diff 行
       "state-correct", "state-incorrect", "state-partial",       // QuestionBankState
     ]);
     // 测试与契约直接引用、源码里只以前缀出现的类名。
