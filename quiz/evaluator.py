@@ -6,19 +6,18 @@ from .schema import Question
 
 logger = logging.getLogger(__name__)
 
-GRADING_PROMPT = """你是一个批改老师。学生回答了一道简答题。
-
-题目：{question}
-参考答案：{expected_answer}
-学生答案：{student_answer}
-
-请评判答案（考虑语义等价性，不要求完全一致）：
+GRADING_PROMPT = """你是一个批改老师。请根据题目、参考答案和学生答案评判简答题（考虑语义等价性，不要求完全一致）：
 - 完全正确用 "correct"。
 - 要点基本正确、但有遗漏或表述不完整用 "partial"。
 - 错误或严重偏离用 "incorrect"。
 
 严格按以下 JSON 格式输出，不要添加其他文字：
-{{"verdict": "correct|partial|incorrect", "feedback": "解释判断依据；不完整时指出缺少什么，错误时给出正确答案。"}}"""
+{{"verdict": "correct|partial|incorrect", "feedback": "解释判断依据；不完整时指出缺少什么，错误时给出正确答案。"}}
+
+---
+题目：{question}
+参考答案：{expected_answer}
+学生答案：{student_answer}"""
 
 GRADING_RETRY_SUFFIX = """
 

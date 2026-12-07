@@ -21,7 +21,7 @@
 | GOV-01 | 治理 | 单一状态表、历史归档、Wiki 边界决策记录 | `已验证` | 本文即单一状态表；历史已归档；D-WIKI 已拍板（§5）；CHANGELOG 已切 0.13 / 0.14 / 0.15 |
 | W1-DRAFT-01 | W1 | 暂离后恢复当前练习题的未提交答案 | `已验证` | `PracticePage.test.tsx`；草稿按资料库、练习与题目隔离，成功提交后清除 |
 | W1-RES | W1 | 残留：练习页课程选择器；划线只能同步进正在编辑的笔记 | `已验证` | 阅读器选区「记笔记」与 `ReaderAnchorsPanel` 支持单条/全部保存或追加到关联笔记（`readerNoteDraft.ts` + `DocumentReader`）；练习页支持按课程/文件夹 `<DropdownSelect>` 限定范围并透传 `quiz/pipeline.py`（`practiceScope.ts` + `PracticePage`） |
-| W1-QUALITY-01 | W1 | 题目 / 批改人工审阅集 + 模型评测记录 | `未开始` | 依赖 E6.2（已满足）；预算上限 + 人工复核 |
+| W1-QUALITY-01 | W1 | 题目 / 批改人工审阅集 + 模型评测记录 | `进行中` | 已全量完成 `deepseek-flash` 实测（90 题三态批改 Acc=0.922/Macro-F1=0.921、24 主题出题 37/40 source_bound=1.000、48 组 E2E 消融越界率 0.750→0.375、40 组 RGB 中文基准噪声鲁棒 1.000/拒答 0.800）及 40 题长文档/30 天 SM-2 基线，并完成 KV 缓存前缀优化（命中率 44.1%→57.8%），见 [`QUIZ_QUALITY_EVAL.md`](QUIZ_QUALITY_EVAL.md)；待人工审阅签字 `thesis/eval_results/quiz_review.md` 后标 `已验证` |
 | W2-G4.2 | W2 | 召回评测扩充：人工集、去 basename 歧义、片段级指标、冻结判据 | `已验证` | `rag/recall_eval.py` 新增相对路径消歧、`hit@1`/`hit@3`/`chunk_hit@k`/`chunk_mrr`、`judge_hybrid_decision`、`--compare-fts` 与 `--format text|markdown|json|csv`；新增 8 篇多目录 `sample_corpus_v2/` + 40 题 `recall_cases_v2.jsonl`，`tests/test_recall_eval.py` 20 条通过；详见 [`RAG_EVAL.md`](RAG_EVAL.md) |
 | W2-G5 | W2 | PDF 四级降级链（outline→heading→印刷目录→粗体） | `暂缓` | 真实库没有 PDF；有失败样本再谈 |
 | W3-EMPTY-01 | W3 | 复习队列读取失败不显示为零任务 | `已验证` | AppShell 区分 loading / ready / error；`LearningContext.test.tsx` 覆盖读取失败 |

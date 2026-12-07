@@ -33,7 +33,7 @@ WRONG_ANSWER_VARIANT_PROMPT = """你是一个错题变式生成器。请根据�
 
 只输出一个严格 JSON 数组，字段与普通题目一致。"""
 
-QUESTION_GENERATION_PROMPT = """你是一个题目生成器。根据以下课程材料，生成 {count} 道练习题。
+QUESTION_GENERATION_PROMPT = """你是一个题目生成器。请根据末尾提供的课程材料生成练习题。
 
 要求：
 1. 题型包括：single_choice（单选）、true_false（判断）、short_answer（简答）
@@ -45,12 +45,6 @@ QUESTION_GENERATION_PROMPT = """你是一个题目生成器。根据以下课程
 7. 分配难度：easy、medium、hard
 8. 每道题提供 source_ids，只能选择课程材料中实际出现的来源编号
 9. 所有内容用中文
-
-个性化要求：
-{personalization}
-
-课程材料：
-{material}
 
 严格按以下 JSON 数组格式输出，不要添加 markdown 代码块或其他文字：
 [
@@ -64,7 +58,16 @@ QUESTION_GENERATION_PROMPT = """你是一个题目生成器。根据以下课程
     "difficulty": "easy",
     "source_ids": ["S1"]
   }}
-]"""
+]
+
+---
+生成题量：{count} 道
+
+个性化要求：
+{personalization}
+
+课程材料：
+{material}"""
 
 # S6 (D9): the third source of bank questions -- extract questions that already
 # exist on the page instead of authoring new ones. Returning an empty array is a
@@ -222,10 +225,18 @@ class QuestionGenerator:
         if not chunks:
             return []
 
-        # Build material text from chunks
+        # Build material text from chunks (sorted deterministically for KV prefix cache reuse)
+        selected_chunks = sorted(
+            chunks[:10],
+            key=lambda c: (
+                str(c.get("document_id") or ""),
+                str(c.get("chunk_id") or ""),
+                str(c.get("source") or ""),
+            ),
+        )
         material_parts = []
         source_refs: dict[str, dict] = {}
-        for i, chunk in enumerate(chunks[:10], 1):
+        for i, chunk in enumerate(selected_chunks, 1):
             source_id = f"S{i}"
             source = chunk.get("source", "unknown")
             text = chunk.get("text", "")

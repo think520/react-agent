@@ -72,6 +72,7 @@
 |---|---|
 | [`rag_design.md`](rag_design.md) | RAG 架构：存储、解析、检索、RRF 与配置 |
 | [`RAG_EVAL.md`](RAG_EVAL.md) | 召回评测方法、真实库基线（hit@5 / MRR）与判据 |
+| [`QUIZ_QUALITY_EVAL.md`](QUIZ_QUALITY_EVAL.md) | W1-QUALITY-01 出题/三态批改、端到端 RAG 消融与 SM-2 仿真评测指南 |
 | [`LIBRARY_TREE_DESIGN.md`](LIBRARY_TREE_DESIGN.md) | 资料库文件树、分栏阅读、资料范围、归档与 AI 整理 |
 | [`QUESTION_BANK_DESIGN.md`](QUESTION_BANK_DESIGN.md) | 题库边界、组织、收藏、对话/复习联动、数据模型与验收 |
 | [`CANCELLATION_DESIGN.md`](CANCELLATION_DESIGN.md) | 协作取消的边界、原语与接线 |

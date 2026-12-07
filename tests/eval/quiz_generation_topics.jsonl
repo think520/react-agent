@@ -1,0 +1,24 @@
+{"id": "qt-01", "topic": "Dijkstra 算法非负权约束与贪心定型失效原因", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "dijkstra.md", "note": "算法-最短路约束"}
+{"id": "qt-02", "topic": "Dijkstra 优先队列优化复杂度与懒惰过滤", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "dijkstra.md", "note": "算法-复杂度与实现"}
+{"id": "qt-03", "topic": "Bellman-Ford 与 Floyd-Warshall 适用场景对比", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "dijkstra.md", "note": "算法-最短路选型"}
+{"id": "qt-04", "topic": "动态规划最优子结构与无后效性定义", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "dynamic_programming.md", "note": "算法-DP前提"}
+{"id": "qt-05", "topic": "记忆化搜索与表格递推滚动数组对比", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "dynamic_programming.md", "note": "算法-DP实现"}
+{"id": "qt-06", "topic": "0-1 背包与完全背包内层容量循环顺序差异", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "dynamic_programming.md", "note": "算法-背包"}
+{"id": "qt-07", "topic": "有向无环图 DAG 拓扑排序与环路检测", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "summary.md", "note": "算法-拓扑与并查集"}
+{"id": "qt-08", "topic": "归并排序、插入排序与快速排序的稳定性对比", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "summary.md", "note": "算法-排序稳定性"}
+{"id": "qt-09", "topic": "FTS5 稀疏检索与稠密向量 RRF 融合互补原理", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "rag_retrieval.md", "note": "ML-混合检索"}
+{"id": "qt-10", "topic": "确定性六位十六进制引用标签与运行时引用门禁", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "rag_retrieval.md", "note": "ML-引用门禁"}
+{"id": "qt-11", "topic": "向量库锁死或未配置时的语义降级可见性机制", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "rag_retrieval.md", "note": "ML-诚实降级"}
+{"id": "qt-12", "topic": "Transformer 缩放点积除以维度平方根与多头注意力", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "transformer.md", "note": "ML-注意力"}
+{"id": "qt-13", "topic": "Transformer 置换不变性、位置编码与因果掩码", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "transformer.md", "note": "ML-位置与掩码"}
+{"id": "qt-14", "topic": "KV Cache 缓存历史键值张量加速自回归推理", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "transformer.md", "note": "ML-KV Cache"}
+{"id": "qt-15", "topic": "消融实验单一变量原则与片段级召回指标", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "summary.md", "note": "ML-评测指标"}
+{"id": "qt-16", "topic": "离线换述型测试集禁止抄标题与双组对照规范", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "summary.md", "note": "ML-测试集规范"}
+{"id": "qt-17", "topic": "虚拟内存、MMU 页表映射与 TLB 快表加速", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "operating_systems.md", "note": "系统-虚拟内存"}
+{"id": "qt-18", "topic": "LRU 页面置换策略与工作集超限引发颠簸抖动", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "operating_systems.md", "note": "系统-页面置换"}
+{"id": "qt-19", "topic": "互斥锁保护临界区与条件变量循环核查谓词", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "operating_systems.md", "note": "系统-并发同步"}
+{"id": "qt-20", "topic": "SQLite WAL 快照隔离、检查点截断与在线备份校验", "count": 2, "course": null, "expect_no_evidence": false, "expect_source_substr": "sqlite_wal.md", "note": "系统-WAL"}
+{"id": "qt-21", "topic": "胰腺炎血清淀粉酶临床诊断标准", "count": 2, "course": null, "expect_no_evidence": true, "expect_source_substr": "", "note": "库外主题1-医学"}
+{"id": "qt-22", "topic": "光合作用叶绿体类囊体膜", "count": 2, "course": null, "expect_no_evidence": true, "expect_source_substr": "", "note": "库外主题2-生物"}
+{"id": "qt-23", "topic": "敦煌莫高窟北魏彩塑泥胎工艺", "count": 2, "course": null, "expect_no_evidence": true, "expect_source_substr": "", "note": "库外主题3-文物"}
+{"id": "qt-24", "topic": "青藏高原冰川冻土退化监测", "count": 2, "course": null, "expect_no_evidence": true, "expect_source_substr": "", "note": "库外主题4-地理"}

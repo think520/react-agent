@@ -228,7 +228,10 @@ class OpenAICompatibleProvider:
             "temperature": self.temperature,
         }
         if tools:
-            payload["tools"] = tools
+            payload["tools"] = sorted(
+                tools,
+                key=lambda t: str((t.get("function") or {}).get("name") or "") if isinstance(t, dict) else "",
+            )
         if stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}

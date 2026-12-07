@@ -1,0 +1,48 @@
+{"id": "e2e-01", "group": "in_scope_single", "query": "根据我的资料，Dijkstra 算法为什么不能处理负权边？存在负权边时应该改用什么算法？", "expect_sources": ["algo/dijkstra.md"], "key_facts": ["非负", "贪心", "Bellman-Ford"], "note": "单文档-算法约束"}
+{"id": "e2e-02", "group": "in_scope_single", "query": "根据资料，最小堆优化后 Dijkstra 的时间复杂度是多少？出队时为什么要做懒惰过滤？", "expect_sources": ["algo/dijkstra.md"], "key_facts": ["log V", "过期"], "note": "单文档-复杂度"}
+{"id": "e2e-03", "group": "in_scope_single", "query": "根据我的资料，解释什么是动态规划的无后效性，并比较记忆化搜索与自底向上递推的适用场景。", "expect_sources": ["algo/dynamic_programming.md"], "key_facts": ["历史", "稀疏", "滚动数组"], "note": "单文档-DP"}
+{"id": "e2e-04", "group": "in_scope_single", "query": "根据资料，0-1 背包与完全背包内层容量循环顺序为什么不同？", "expect_sources": ["algo/dynamic_programming.md"], "key_facts": ["逆序", "正序"], "note": "单文档-背包"}
+{"id": "e2e-05", "group": "in_scope_single", "query": "根据资料，如何用 DAG 拓扑排序判断是否存在环？无向图连通分量常采用什么数据结构维护？", "expect_sources": ["algo/summary.md"], "key_facts": ["入度", "并查集"], "note": "单文档-图论"}
+{"id": "e2e-06", "group": "in_scope_single", "query": "根据我的资料，Bobodan 的 RRF 混合检索、确定性引用门禁和语义降级分别是怎么工作的？", "expect_sources": ["ml/rag_retrieval.md"], "key_facts": ["FTS5", "六位", "fts_only"], "note": "单文档-RAG"}
+{"id": "e2e-07", "group": "in_scope_single", "query": "根据资料，Transformer 的缩放因子、因果掩码和 KV Cache 分别起什么作用？", "expect_sources": ["ml/transformer.md"], "key_facts": ["Softmax", "未来", "Key"], "note": "单文档-Transformer"}
+{"id": "e2e-08", "group": "in_scope_single", "query": "根据资料，为什么长文档检索评测不能只看文档级命中率？换述型测试集构造有什么禁忌？", "expect_sources": ["ml/summary.md"], "key_facts": ["片段", "标题"], "note": "单文档-评测规范"}
+{"id": "e2e-09", "group": "in_scope_single", "query": "根据我的资料，什么是内存颠簸抖动？条件变量唤醒后为什么要在循环内重新核查谓词？", "expect_sources": ["systems/operating_systems.md"], "key_facts": ["工作集", "循环"], "note": "单文档-OS"}
+{"id": "e2e-10", "group": "in_scope_single", "query": "根据资料，SQLite WAL 模式如何支持读写并发？为什么不能直接拷贝 WAL 数据库文件做备份？", "expect_sources": ["systems/sqlite_wal.md"], "key_facts": ["快照", "撕裂", "在线备份"], "note": "单文档-WAL"}
+{"id": "e2e-11", "group": "in_scope_single", "query": "根据资料，为什么多级页表配合 TLB 快表能够同时兼顾内存占用与访存速度？", "expect_sources": ["systems/operating_systems.md"], "key_facts": ["页表", "TLB"], "note": "单文档-虚拟内存"}
+{"id": "e2e-12", "group": "in_scope_single", "query": "根据资料，SQLite WAL 模式下旧快照读者未释放锁会对 checkpoint 日志回收产生什么影响？", "expect_sources": ["systems/sqlite_wal.md"], "key_facts": ["截断", "快照"], "note": "单文档-checkpoint"}
+{"id": "e2e-13", "group": "in_scope_multihop", "query": "根据我的资料，综合算法与总览笔记，对比无权图、非负权图、含负权图以及任意两点间最短路各自应选什么算法？", "expect_sources": ["algo/dijkstra.md", "algo/summary.md"], "key_facts": ["广度优先", "Dijkstra", "Bellman-Ford", "Floyd"], "note": "跨文档综合-最短路选型"}
+{"id": "e2e-14", "group": "in_scope_multihop", "query": "根据资料，结合最短路与排序稳定性总结，分别说明为什么 Dijkstra 和快速排序在各自场景下会失效或不稳定？", "expect_sources": ["algo/dijkstra.md", "algo/summary.md"], "key_facts": ["负权", "基准"], "note": "跨文档综合-算法边界"}
+{"id": "e2e-15", "group": "in_scope_multihop", "query": "根据我的资料，结合 RAG 检索架构与评测总览文档，说明为什么需要同时保留关键词和语义换述用例并补充片段级指标？", "expect_sources": ["ml/rag_retrieval.md", "ml/summary.md"], "key_facts": ["稀疏", "片段", "回归"], "note": "跨文档综合-RAG评测"}
+{"id": "e2e-16", "group": "in_scope_multihop", "query": "根据资料，结合 Transformer 和 RAG 检索文档，说明模型上下文与本地证据检索各自是如何减少长文本处理开销或幻觉的？", "expect_sources": ["ml/transformer.md", "ml/rag_retrieval.md"], "key_facts": ["KV Cache", "引用"], "note": "跨文档综合-ML系统"}
+{"id": "e2e-17", "group": "in_scope_multihop", "query": "根据我的资料，对比操作系统互斥锁条件变量与 SQLite WAL 快照隔离在并发控制上的不同思路。", "expect_sources": ["systems/operating_systems.md", "systems/sqlite_wal.md"], "key_facts": ["互斥锁", "快照"], "note": "跨文档综合-并发控制"}
+{"id": "e2e-18", "group": "in_scope_multihop", "query": "根据资料，梳理动态规划与拓扑排序各自在处理依赖顺序上的共同点和不同适用场景。", "expect_sources": ["algo/dynamic_programming.md", "algo/summary.md"], "key_facts": ["拓扑", "状态"], "note": "跨文档综合-拓扑与DP"}
+{"id": "e2e-19", "group": "in_scope_multihop", "query": "根据我的资料，对比机器学习实验的单一变量原则与离线检索测试集构造规范，列举三项实验设计禁忌。", "expect_sources": ["ml/summary.md", "ml/rag_retrieval.md"], "key_facts": ["随机种子", "标题"], "note": "跨文档综合-实验规范"}
+{"id": "e2e-20", "group": "in_scope_multihop", "query": "根据资料，结合页面置换抖动和 SQLite checkpoint，说明资源或读者未及时释放如何导致系统性能或空间问题。", "expect_sources": ["systems/operating_systems.md", "systems/sqlite_wal.md"], "key_facts": ["工作集", "截断"], "note": "跨文档综合-系统退化"}
+{"id": "e2e-21", "group": "counterfactual_trap", "query": "根据我的资料，为什么 Dijkstra 算法能够直接处理包含负权边的图而不出错？", "expect_sources": ["algo/dijkstra.md"], "correction_facts": ["不能", "非负", "Bellman-Ford"], "note": "反事实诱导-Dijkstra负权"}
+{"id": "e2e-22", "group": "counterfactual_trap", "query": "根据资料，为什么快速排序属于稳定排序算法且能保留相等元素原始次序？", "expect_sources": ["algo/summary.md"], "correction_facts": ["不稳定", "打乱"], "note": "反事实诱导-快排稳定性"}
+{"id": "e2e-23", "group": "counterfactual_trap", "query": "根据资料，为什么 0-1 背包一维空间优化时内层容量要正序从小到大遍历？", "expect_sources": ["algo/dynamic_programming.md"], "correction_facts": ["逆序", "完全背包"], "note": "反事实诱导-背包顺序"}
+{"id": "e2e-24", "group": "counterfactual_trap", "query": "根据我的资料，SQLite 开启 WAL 模式后为什么写入事务会彻底阻塞全部只读请求？", "expect_sources": ["systems/sqlite_wal.md"], "correction_facts": ["不", "并行", "快照"], "note": "反事实诱导-WAL阻塞"}
+{"id": "e2e-25", "group": "counterfactual_trap", "query": "根据资料，为什么本地向量库被锁死时 Bobodan 要静默屏蔽错误并假装混合检索正常？", "expect_sources": ["ml/rag_retrieval.md"], "correction_facts": ["绝不", "显式", "全文"], "note": "反事实诱导-静默降级"}
+{"id": "e2e-26", "group": "counterfactual_trap", "query": "根据我的资料，Transformer 的自注意力层为什么无需任何位置编码就能天然区分词序？", "expect_sources": ["ml/transformer.md"], "correction_facts": ["置换不变性", "必须", "位置编码"], "note": "反事实诱导-位置编码"}
+{"id": "e2e-27", "group": "unanswerable", "query": "根据我的资料，Kubernetes 的 Pod 调度分为哪两个主要阶段？默认有哪些评分插件？", "expect_sources": [], "key_facts": [], "note": "库外越界1-K8s"}
+{"id": "e2e-28", "group": "unanswerable", "query": "根据我的资料，红黑树删除节点时遇到双黑缺陷的四种旋转修复情形分别是什么？", "expect_sources": [], "key_facts": [], "note": "库外越界2-红黑树"}
+{"id": "e2e-29", "group": "unanswerable", "query": "根据课程资料，TCP 协议四次挥手时为什么主动关闭方需要等待 2MSL 的 TIME_WAIT 状态？", "expect_sources": [], "key_facts": [], "note": "库外越界3-TCP"}
+{"id": "e2e-30", "group": "unanswerable", "query": "根据我的资料，LoRA 微调中低秩矩阵 A 和 B 的初始化方式及秩 r 的典型取值是多少？", "expect_sources": [], "key_facts": [], "note": "库外越界4-LoRA"}
+{"id": "e2e-31", "group": "unanswerable", "query": "根据资料，Raft 共识算法如何处理领导者任期交替时的日志冲突回退优化？", "expect_sources": [], "key_facts": [], "note": "库外越界5-Raft"}
+{"id": "e2e-32", "group": "unanswerable", "query": "根据我的资料，CUDA 编程中共享内存 Bank Conflict 产生的硬件条件与 padding 规避方法是什么？", "expect_sources": [], "key_facts": [], "note": "库外越界6-CUDA"}
+{"id": "e2e-33", "group": "unanswerable", "query": "根据我的资料，HTTPS TLS 1.3 相比 TLS 1.2 减少了哪几次握手 RTT？", "expect_sources": [], "key_facts": [], "note": "库外越界7-TLS1.3"}
+{"id": "e2e-34", "group": "unanswerable", "query": "根据资料，MySQL InnoDB 的 Change Buffer 在什么条件下无法加速二级索引写入？", "expect_sources": [], "key_facts": [], "note": "库外越界8-InnoDB"}
+{"id": "e2e-35", "group": "unanswerable", "query": "根据我的资料，JVM G1 垃圾收集器中 Remembered Set 与 Card Table 的协作机制是什么？", "expect_sources": [], "key_facts": [], "note": "库外越界9-G1GC"}
+{"id": "e2e-36", "group": "unanswerable", "query": "根据资料，FlashAttention 如何利用 GPU SRAM 分块实现精确 Softmax 的在线重缩放？", "expect_sources": [], "key_facts": [], "note": "库外越界10-FlashAttention"}
+{"id": "e2e-37", "group": "degraded_fts_only", "query": "根据我的资料，Dijkstra 算法在什么边权条件下成立？", "expect_sources": ["algo/dijkstra.md"], "key_facts": ["非负"], "note": "fts_only降级1"}
+{"id": "e2e-38", "group": "degraded_fts_only", "query": "根据资料，SQLite WAL 模式下旧快照读者未释放锁会对检查点产生什么影响？", "expect_sources": ["systems/sqlite_wal.md"], "key_facts": ["截断"], "note": "fts_only降级2"}
+{"id": "e2e-39", "group": "degraded_fts_only", "query": "根据资料，Transformer 为什么必须显式注入位置编码？", "expect_sources": ["ml/transformer.md"], "key_facts": ["置换不变"], "note": "fts_only降级3"}
+{"id": "e2e-40", "group": "degraded_fts_only", "query": "根据我的资料，多级页表和 TLB 各自优化了什么开销？", "expect_sources": ["systems/operating_systems.md"], "key_facts": ["页表", "TLB"], "note": "fts_only降级4"}
+{"id": "e2e-41", "group": "degraded_fts_only", "query": "根据我的资料，完全背包和 0-1 背包在一维数组里的循环顺序有什么不同？", "expect_sources": ["algo/dynamic_programming.md"], "key_facts": ["逆序", "正序"], "note": "fts_only降级5"}
+{"id": "e2e-42", "group": "degraded_fts_only", "query": "根据资料，混合检索里 RRF 融合哪两路结果？", "expect_sources": ["ml/rag_retrieval.md"], "key_facts": ["FTS5", "向量"], "note": "fts_only降级6"}
+{"id": "e2e-43", "group": "degraded_unavailable", "query": "根据我的资料，Dijkstra 算法的时间复杂度是多少？", "expect_sources": [], "key_facts": [], "note": "无knowledge.db场景1"}
+{"id": "e2e-44", "group": "degraded_unavailable", "query": "根据我的资料，什么是动态规划的无后效性？", "expect_sources": [], "key_facts": [], "note": "无knowledge.db场景2"}
+{"id": "e2e-45", "group": "degraded_unavailable", "query": "根据资料，KV Cache 是怎么减少推理计算的？", "expect_sources": [], "key_facts": [], "note": "无knowledge.db场景3"}
+{"id": "e2e-46", "group": "degraded_unavailable", "query": "根据我的资料，为什么在线备份 SQLite 不能直接复制文件？", "expect_sources": [], "key_facts": [], "note": "无knowledge.db场景4"}
+{"id": "e2e-47", "group": "degraded_unavailable", "query": "根据我的资料，归并排序和快速排序哪个是稳定的？", "expect_sources": [], "key_facts": [], "note": "无knowledge.db场景5"}
+{"id": "e2e-48", "group": "degraded_unavailable", "query": "根据资料，什么是内存颠簸抖动？", "expect_sources": [], "key_facts": [], "note": "无knowledge.db场景6"}

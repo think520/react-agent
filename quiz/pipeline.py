@@ -23,14 +23,16 @@ logger = logging.getLogger(__name__)
 
 PLAN_PROMPT_MARKER = "你是出题计划器"
 
-PLAN_PROMPT = PLAN_PROMPT_MARKER + """。根据下面的主题与要求，给出逐题模板。
+PLAN_PROMPT = PLAN_PROMPT_MARKER + """。请根据末尾的主题与要求，给出逐题模板。
 
-主题：{topic}
-题量：{count}
-{extra}
 只输出严格 JSON 数组，每项形如：
 {{"topic": "这道题考的具体点", "question_type": "single_choice|true_false|short_answer", "difficulty": "easy|medium|hard"}}
-不要输出 Markdown 代码块，不要输出解释文字。"""
+不要输出 Markdown 代码块，不要输出解释文字。
+
+---
+主题：{topic}
+题量：{count}
+{extra}"""
 
 _TYPES = ("single_choice", "true_false", "short_answer")
 
