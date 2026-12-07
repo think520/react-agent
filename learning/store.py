@@ -3,7 +3,7 @@ import os
 from knowledge.paths import knowledge_path
 from datetime import datetime, timezone
 
-from core.db import ensure_columns, mark_schema_migrated, open_connection, schema_migrated
+from core.db import SQLiteStoreMixin, ensure_columns, mark_schema_migrated, open_connection, schema_migrated
 
 from .schema import Mastery, LearningPlan
 
@@ -76,22 +76,24 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class LearningStore:
+class LearningStore(SQLiteStoreMixin):
     """SQLite-backed storage for mastery tracking and learning plans."""
 
     def __init__(self, workspace: str):
         self.db_path = knowledge_path(workspace, DB_FILENAME)
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self._init_sqlite_pool(self.db_path)
         self._init_schema()
 
     def _conn(self):
-        return open_connection(self.db_path)
+        return self._managed_conn()
 
     def _init_schema(self):
-        # 按库文件只迁移一次（core.db.schema_migrated）：复习队列一个请求就会新建好几个 store。
+        # 按库文件只迁移一次（core.db.schema_migrated）：复习队列一个请求就会新建好几个 store；
+        # 建表期用完即关，避免仅构造 store 后立即删除文件时触发 Windows 句柄占用。
         if schema_migrated("learning", self.db_path):
             return
-        with self._conn() as conn:
+        with open_connection(self.db_path) as conn:
             conn.executescript(_LEARNING_SCHEMA_SQL)
             ensure_columns(conn, "learning_plans", {
                 "status": "TEXT NOT NULL DEFAULT 'active'",
@@ -106,11 +108,10 @@ class LearningStore:
             ensure_columns(conn, "mastery_attempts", {
                 "evidence_key": "TEXT",
             })
-        # 旧库建表时没有幂等键；唯一索引必须在补列之后建 —— 放进上面的 executescript
-        # 会在旧表上引用不存在的列，整个学习模块直接打不开。
-        # 粒度是 (concept, evidence_key)：一道题可能同时考多个概念，同一次作答要为每个
-        # 概念各写一条证据，只按 evidence_key 唯一会让它们互相覆盖（后写的顶掉先写的）。
-        with self._conn() as conn:
+            # 旧库建表时没有幂等键；唯一索引必须在补列之后建 —— 放进上面的 executescript
+            # 会在旧表上引用不存在的列，整个学习模块直接打不开。
+            # 粒度是 (concept, evidence_key)：一道题可能同时考多个概念，同一次作答要为每个
+            # 概念各写一条证据，只按 evidence_key 唯一会让它们互相覆盖（后写的顶掉先写的）。
             conn.execute("DROP INDEX IF EXISTS idx_mastery_attempts_evidence_key")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_mastery_attempts_concept_evidence "
@@ -150,25 +151,38 @@ class LearningStore:
             return
         with self._conn() as conn:
             if evidence_key:
-                # REPLACE（而非 ON CONFLICT DO UPDATE）是故意的：同一条证据被重新作答时，
-                # 它应该**移到最后** —— 推导看的是「最近发生了什么」。
+                # 同一条证据以完全相同结果重复提交（如网络重试）时保持幂等、不刷新时间戳，
+                # 避免陈旧重试覆盖之后的人工标记；结果变化时移到时间线末尾。
+                norm_correct = 1 if is_correct else 0
+                norm_verdict = (verdict or "").strip().lower()
+                existing = conn.execute(
+                    """SELECT is_correct, verdict FROM mastery_attempts
+                       WHERE concept = ? AND evidence_key = ?""",
+                    (concept, evidence_key),
+                ).fetchone()
+                if (
+                    existing is not None
+                    and int(existing["is_correct"]) == norm_correct
+                    and str(existing["verdict"] or "").strip().lower() == norm_verdict
+                ):
+                    return
                 conn.execute(
                     """INSERT OR REPLACE INTO mastery_attempts
                        (concept, is_correct, verdict, source, created_at, evidence_key)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (concept, 1 if is_correct else 0, verdict or "", source or "quiz", _now_iso(), evidence_key),
+                    (concept, norm_correct, norm_verdict, source or "quiz", _now_iso(), evidence_key),
                 )
                 return
             conn.execute(
                 """INSERT INTO mastery_attempts
                    (concept, is_correct, verdict, source, created_at)
                    VALUES (?, ?, ?, ?, ?)""",
-                (concept, 1 if is_correct else 0, verdict or "", source or "quiz", _now_iso()),
+                (concept, 1 if is_correct else 0, (verdict or "").strip().lower(), source or "quiz", _now_iso()),
             )
 
     def recent_mastery_attempts(self, concept: str, limit: int = 5) -> list[dict]:
         """这个概念最近的作答（新 → 旧）。没有历史就返回空列表。"""
-        if not concept:
+        if not concept or int(limit) <= 0:
             return []
         with self._conn() as conn:
             rows = conn.execute(
@@ -177,7 +191,7 @@ class LearningStore:
                    WHERE concept = ?
                    ORDER BY id DESC
                    LIMIT ?""",
-                (concept, max(1, int(limit))),
+                (concept, int(limit)),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -208,15 +222,51 @@ class LearningStore:
         return int(row["cnt"] or 0) if row else 0
 
     def latest_attempt_at(self, concept: str) -> str | None:
-        """最近一条作答证据的时间（用于与手动标记比先后）。"""
+        """最近一条作答证据的时间（与 mastery_attempt_stats 统一使用 MAX(created_at)）。"""
         if not concept:
             return None
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT created_at FROM mastery_attempts WHERE concept = ? ORDER BY id DESC LIMIT 1",
+                "SELECT MAX(created_at) AS latest_at FROM mastery_attempts WHERE concept = ?",
                 (concept,),
             ).fetchone()
-        return str(row["created_at"]) if row else None
+        return str(row["latest_at"]) if row and row["latest_at"] else None
+
+    def get_mastery_bundle(self, concept: str, limit: int = 5) -> tuple[Mastery | None, list[dict], dict]:
+        """Single-connection read of mastery row, recent attempts, and attempt stats."""
+        if not concept:
+            return None, [], {"total": 0, "latest_at": None}
+        cap = max(0, int(limit))
+        with self._conn() as conn:
+            m_row = conn.execute(
+                "SELECT * FROM mastery WHERE concept = ?", (concept,)
+            ).fetchone()
+            attempts = (
+                [
+                    dict(r)
+                    for r in conn.execute(
+                        """SELECT concept, is_correct, verdict, source, created_at
+                           FROM mastery_attempts
+                           WHERE concept = ?
+                           ORDER BY id DESC
+                           LIMIT ?""",
+                        (concept, cap),
+                    ).fetchall()
+                ]
+                if cap > 0
+                else []
+            )
+            stat_row = conn.execute(
+                """SELECT COUNT(*) AS total, MAX(created_at) AS latest_at
+                   FROM mastery_attempts WHERE concept = ?""",
+                (concept,),
+            ).fetchone()
+        mastery = self._row_to_mastery(m_row) if m_row else None
+        stats = {
+            "total": int(stat_row["total"] or 0) if stat_row else 0,
+            "latest_at": str(stat_row["latest_at"]) if stat_row and stat_row["latest_at"] else None,
+        }
+        return mastery, attempts, stats
 
     def recent_attempts_by_concept(self, limit_per_concept: int = 5) -> dict[str, list[dict]]:
         """一次查出每个概念最近的 N 条作答（新 → 旧）。
@@ -305,16 +355,18 @@ class LearningStore:
         E6.2：«status» 过滤器与内部排序读的都是旧口径列，只适合迁移前的旧代码；
         业务侧请用 «learning.contract.mastery_states»（按推导结果过滤与排序）。
         """
+        if int(limit) <= 0:
+            return []
         with self._conn() as conn:
             if status:
                 rows = conn.execute(
                     "SELECT * FROM mastery WHERE status = ? ORDER BY score ASC, updated_at DESC LIMIT ?",
-                    (status, limit),
+                    (status, int(limit)),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     "SELECT * FROM mastery ORDER BY score ASC, updated_at DESC LIMIT ?",
-                    (limit,),
+                    (int(limit),),
                 ).fetchall()
         return [self._row_to_mastery(r) for r in rows]
 
@@ -324,13 +376,15 @@ class LearningStore:
         E6.2：只按**调度结果**筛选（next_review），不再看旧 status 列 ——
         「该不该复习」是调度问题，「是不是掌握了」是推导问题，两者分开。
         """
+        if int(limit) <= 0:
+            return []
         now = _now_iso()
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT * FROM mastery
                    WHERE next_review IS NOT NULL AND next_review <= ?
                    ORDER BY next_review ASC LIMIT ?""",
-                (now, limit),
+                (now, int(limit)),
             ).fetchall()
         return [self._row_to_mastery(r) for r in rows]
 
@@ -388,10 +442,12 @@ class LearningStore:
         )
 
     def list_plans(self, limit: int = 10) -> list[LearningPlan]:
+        if int(limit) <= 0:
+            return []
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM learning_plans ORDER BY created_at DESC LIMIT ?",
-                (limit,),
+                (int(limit),),
             ).fetchall()
         return [
             LearningPlan(

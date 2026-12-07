@@ -266,6 +266,9 @@ class AgentLoop:
 
     def run(self, user_input: str) -> str:
         """Run one turn of the agent loop."""
+        # Turn-scoped read-only tool cache: never leak stale results across turns.
+        with self._tool_cache_lock:
+            self._tool_result_cache.clear()
         final_response = ""
         for event in self.run_stream(user_input):
             if event.get("type") == "assistant_done":
@@ -287,6 +290,9 @@ class AgentLoop:
         The answer is filled in as that call's tool result, so the model sees
         it in-protocol and the transcript keeps no synthetic user message.
         """
+        # Turn-scoped read-only tool cache: never leak stale results across turns.
+        with self._tool_cache_lock:
+            self._tool_result_cache.clear()
         final_response = ""
         request_message = None
         guard_messages: list[dict] = []
@@ -409,10 +415,12 @@ class AgentLoop:
                     continue
 
                 original_content = response.content or ""
+                stitched_content = "".join(truncated_prefix) + original_content
+                guard_overrode = False
                 if self.response_guard:
                     decision = self.response_guard.validate(
                         tool_history,
-                        response.content or "",
+                        stitched_content,
                         guard_retry_count,
                     )
                     if not decision.allow and decision.correction_prompt:
@@ -426,9 +434,11 @@ class AgentLoop:
                         continue
                     if not decision.allow:
                         response.content = decision.fallback_content
+                        truncated_prefix = []
+                        guard_overrode = True
 
                 # W1 E11：被输出上限截断 → 保留可见前缀，接着写（不重来）。
-                if was_truncated(response.finish_reason):
+                if not guard_overrode and was_truncated(response.finish_reason):
                     if truncation_continues < MAX_TRUNCATION_CONTINUES and response.content:
                         truncation_continues += 1
                         truncated_prefix.append(response.content)
@@ -449,15 +459,23 @@ class AgentLoop:
                     yield {"type": "assistant_truncated", "continuing": False}
                     truncated = True
 
+                # 续写过就把前缀与续写合成**一条**回答（与流式 assistant_delta 完全一致）。
+                prefix_text = "".join(truncated_prefix)
+                truncated_prefix = []
+                if prefix_text:
+                    response.content = prefix_text + (response.content or "")
+
                 if response.content:
-                    safe_deltas = response_deltas if response.content == original_content else [response.content]
+                    if guard_overrode or response.content != original_content:
+                        if prefix_text and not guard_overrode and response.content == prefix_text + original_content:
+                            safe_deltas = [prefix_text, *response_deltas] if response_deltas else [response.content]
+                        else:
+                            safe_deltas = [response.content]
+                    else:
+                        safe_deltas = response_deltas
                     for content_delta in safe_deltas:
                         if content_delta:
                             yield {"type": "assistant_delta", "content": content_delta, "call_role": "finish"}
-                # 续写过就把前缀与续写合成**一条**回答（与用户看到的一致）。
-                if truncated_prefix:
-                    response.content = "".join(truncated_prefix) + response.content
-                    truncated_prefix = []
                 if response.content:
                     self.session.add_message("assistant", response.content)
 
@@ -728,38 +746,39 @@ class AgentLoop:
                     break
                 claim.wait(timeout=DEDUP_WAIT_SECONDS)
 
-        # P0-2/P0-3: a tool with a declared budget runs on a worker so a hang
-        # degrades into a structured result instead of holding the turn hostage.
-        # (This wiring is what exposed the P1-7 de-duplication race above.)
-        timeout = tool_timeout(tc.name)
-        if timeout is None:
-            result = execute_tool(
-                tc.name, args, session=self.session, cancel_token=self.cancel_token,
-            )
-        else:
-            result = run_with_tool_timeout(
-                lambda: execute_tool(
+        result = None
+        try:
+            # P0-2/P0-3: a tool with a declared budget runs on a worker so a hang
+            # degrades into a structured result instead of holding the turn hostage.
+            # (This wiring is what exposed the P1-7 de-duplication race above.)
+            timeout = tool_timeout(tc.name)
+            if timeout is None:
+                result = execute_tool(
                     tc.name, args, session=self.session, cancel_token=self.cancel_token,
-                ),
-                timeout,
-                tc.name,
-            )
+                )
+            else:
+                result = run_with_tool_timeout(
+                    lambda: execute_tool(
+                        tc.name, args, session=self.session, cancel_token=self.cancel_token,
+                    ),
+                    timeout,
+                    tc.name,
+                )
 
-        # after_tool hooks (sanitize / audit / evidence state) — AG-2.1.
-        for replacement in dispatch(
-            AFTER_TOOL, tool_name=tc.name, args=args, result=result, session=self.session
-        ):
-            if isinstance(replacement, ToolResult):
-                result = replacement
-
-        if cache_key is not None:
-            if isinstance(result, ToolResult):
+            # after_tool hooks (sanitize / audit / evidence state) — AG-2.1.
+            for replacement in dispatch(
+                AFTER_TOOL, tool_name=tc.name, args=args, result=result, session=self.session
+            ):
+                if isinstance(replacement, ToolResult):
+                    result = replacement
+        finally:
+            if cache_key is not None:
                 with self._tool_cache_lock:
-                    self._tool_result_cache[cache_key] = result
-            with self._tool_cache_lock:
-                self._tool_claims.pop(cache_key, None)
-            if claim is not None:
-                claim.set()  # wake the duplicates waiting on this key
+                    if isinstance(result, ToolResult):
+                        self._tool_result_cache[cache_key] = result
+                    self._tool_claims.pop(cache_key, None)
+                if claim is not None:
+                    claim.set()  # wake the duplicates waiting on this key
 
         return result, time.monotonic() - start_ts, False
 

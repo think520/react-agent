@@ -345,13 +345,49 @@ class KBSQLiteStore:
         if not mapping:
             return 0
         conn = self._get_conn()
+        # Two-phase rename prevents UNIQUE/PK collisions on cyclic swaps (e.g. a <-> b).
+        pairs = [(old_id, new_id) for old_id, new_id in mapping.items() if old_id != new_id]
+        if not pairs:
+            # Even if IDs are unchanged, update source when requested.
+            updated = 0
+            for old_id in mapping:
+                cursor = conn.execute(
+                    "UPDATE chunks SET source = ? WHERE document_id = ? AND id = ?",
+                    (source, document_id, old_id),
+                )
+                updated += cursor.rowcount or 0
+            if updated:
+                conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+                conn.commit()
+            return updated
+
+        sentinel_prefix = f"__remap_{_stable_hash(document_id + ':' + str(len(pairs)))}_"
+        staged: list[tuple[str, str]] = []
+        for idx, (old_id, new_id) in enumerate(pairs):
+            temp_id = f"{sentinel_prefix}{idx}"
+            cursor = conn.execute(
+                "UPDATE chunks SET id = ? WHERE document_id = ? AND id = ?",
+                (temp_id, document_id, old_id),
+            )
+            if cursor.rowcount:
+                staged.append((temp_id, new_id))
+
         updated = 0
-        for old_id, new_id in mapping.items():
+        for temp_id, new_id in staged:
             cursor = conn.execute(
                 "UPDATE chunks SET id = ?, source = ? WHERE document_id = ? AND id = ?",
-                (new_id, source, document_id, old_id),
+                (new_id, source, document_id, temp_id),
             )
             updated += cursor.rowcount or 0
+
+        for old_id, new_id in mapping.items():
+            if old_id == new_id:
+                cursor = conn.execute(
+                    "UPDATE chunks SET source = ? WHERE document_id = ? AND id = ?",
+                    (source, document_id, old_id),
+                )
+                updated += cursor.rowcount or 0
+
         conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
         conn.commit()
         return updated
@@ -364,18 +400,23 @@ class KBSQLiteStore:
         return dict(row) if row else None
 
     def get_chunks_by_ids(self, chunk_ids: list[str]) -> dict[str, dict]:
-        """Return chunks keyed by ID using a single query."""
+        """Return chunks keyed by ID using batched queries."""
         unique_ids = list(dict.fromkeys(chunk_ids))
         if not unique_ids:
             return {}
 
         conn = self._get_conn()
-        placeholders = ",".join("?" for _ in unique_ids)
-        rows = conn.execute(
-            f"SELECT * FROM chunks WHERE id IN ({placeholders})",
-            unique_ids,
-        ).fetchall()
-        return {row["id"]: dict(row) for row in rows}
+        result: dict[str, dict] = {}
+        for start in range(0, len(unique_ids), 500):
+            batch = unique_ids[start:start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"SELECT * FROM chunks WHERE id IN ({placeholders})",
+                batch,
+            ).fetchall()
+            for row in rows:
+                result[row["id"]] = dict(row)
+        return result
 
     def get_chunks_by_document(self, document_id: str) -> list[dict]:
         conn = self._get_conn()
@@ -386,19 +427,22 @@ class KBSQLiteStore:
         return [dict(r) for r in rows]
 
     def get_chunks_for_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
-        """Load ordered chunks for several documents with one query."""
+        """Load ordered chunks for several documents using batched queries."""
         unique_ids = list(dict.fromkeys(document_ids))
         if not unique_ids:
             return {}
-        placeholders = ",".join("?" for _ in unique_ids)
-        rows = self._get_conn().execute(
-            f"""SELECT * FROM chunks WHERE document_id IN ({placeholders})
-                ORDER BY document_id, chunk_index""",
-            unique_ids,
-        ).fetchall()
-        grouped = {document_id: [] for document_id in unique_ids}
-        for row in rows:
-            grouped[str(row["document_id"])].append(dict(row))
+        conn = self._get_conn()
+        grouped: dict[str, list[dict]] = {document_id: [] for document_id in unique_ids}
+        for start in range(0, len(unique_ids), 500):
+            batch = unique_ids[start:start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"""SELECT * FROM chunks WHERE document_id IN ({placeholders})
+                    ORDER BY document_id, chunk_index""",
+                batch,
+            ).fetchall()
+            for row in rows:
+                grouped[str(row["document_id"])].append(dict(row))
         return grouped
 
     def count_chunks(self, course: str | None = None) -> int:
@@ -420,6 +464,8 @@ class KBSQLiteStore:
         self, query: str, top_k: int = 30, course: str | None = None
     ) -> list[RetrievalHit]:
         """Full-text search using FTS5 BM25 ranking."""
+        if int(top_k) <= 0:
+            return []
         conn = self._get_conn()
 
         # Build FTS5 query — escape special chars, support multi-word
@@ -582,12 +628,14 @@ class KBSQLiteStore:
         self, query: str, top_k: int = 8, course: str | None = None
     ) -> list[dict]:
         """Search directory entries by metadata (title, summary, keywords, source)."""
+        if int(top_k) <= 0:
+            return []
         conn = self._get_conn()
         fts_query = _build_fts_query(query)
         if not fts_query:
             return []
 
-        # Try FTS5 on directory_entries_fts first, fall back to LIKE
+        # Try FTS5 on directory_entries_fts first; fall back to LIKE on error OR empty CJK substring miss
         try:
             if course:
                 rows = conn.execute(
@@ -597,7 +645,7 @@ class KBSQLiteStore:
                        WHERE directory_entries_fts MATCH ? AND de.course = ?
                        ORDER BY rank
                        LIMIT ?""",
-                    (fts_query, course, top_k),
+                    (fts_query, course, int(top_k)),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -607,29 +655,33 @@ class KBSQLiteStore:
                        WHERE directory_entries_fts MATCH ?
                        ORDER BY rank
                        LIMIT ?""",
-                    (fts_query, top_k),
+                    (fts_query, int(top_k)),
                 ).fetchall()
-            return [dict(r) for r in rows]
+            if rows:
+                return [dict(r) for r in rows]
         except Exception:
-            # FTS query syntax error or empty — fall back to LIKE
+            # FTS query syntax error — fall back to LIKE
             pass
 
-        # LIKE fallback
-        like_pattern = f"%{query}%"
+        # LIKE fallback (escapes NUL bytes and covers CJK substring recall)
+        cleaned_query = _CONTROL_CHARS.sub("", query or "").strip()
+        if not cleaned_query:
+            return []
+        like_pattern = f"%{cleaned_query}%"
         if course:
             rows = conn.execute(
                 """SELECT * FROM directory_entries
                    WHERE course = ?
                      AND (title LIKE ? OR summary LIKE ? OR keywords_json LIKE ? OR source LIKE ?)
                    LIMIT ?""",
-                (course, like_pattern, like_pattern, like_pattern, like_pattern, top_k),
+                (course, like_pattern, like_pattern, like_pattern, like_pattern, int(top_k)),
             ).fetchall()
         else:
             rows = conn.execute(
                 """SELECT * FROM directory_entries
                    WHERE title LIKE ? OR summary LIKE ? OR keywords_json LIKE ? OR source LIKE ?
                    LIMIT ?""",
-                (like_pattern, like_pattern, like_pattern, like_pattern, top_k),
+                (like_pattern, like_pattern, like_pattern, like_pattern, int(top_k)),
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -708,20 +760,29 @@ class KBSQLiteStore:
 
 # ── helpers ─────────────────────────────────────────────────────────────
 
+_CJK_RUN_RE = re.compile(r"[\u3400-\u9fff]{2,}")
+
+
 def _cjk_bigrams(text: str) -> list[str]:
     grams: list[str] = []
-    for run in re.findall(r"[\u3400-\u9fff]+", text):
-        grams.extend(run[index:index + 2] for index in range(len(run) - 1))
+    for run in _CJK_RUN_RE.findall(text):
+        grams.extend(run[i:i + 2] for i in range(len(run) - 1))
     return grams
 
 
 def _search_text(*values: str | None) -> str:
-    base = unicodedata.normalize("NFKC", " ".join(value or "" for value in values)).casefold()
-    return " ".join(dict.fromkeys([base, *_cjk_bigrams(base)]))
+    joined = " ".join(v for v in values if v)
+    base = unicodedata.normalize("NFKC", joined).casefold()
+    grams = _cjk_bigrams(base)
+    if not grams:
+        return base
+    return f"{base} " + " ".join(dict.fromkeys(grams))
 
 
 #: 含至少一个词字符（\w 含 CJK）才算能匹配的 token；纯标点丢掉。
 _HAS_WORD_CHAR = re.compile(r"\w", re.UNICODE)
+#: 控制字符（含 NUL \x00）会截断 SQLite C 层 FTS5 解析器导致 OperationalError。
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def _build_fts_query(query: str) -> str:
@@ -731,11 +792,12 @@ def _build_fts_query(query: str) -> str:
     （`a*b` → `a"*"b`），外层再包一次引号，生成 `"a"*"b"` 这种不合法表达式 ——
     FTS5 会把随后的裸 token 当成**列名**（`no such column: 数学`）或直接报语法错，
     结果是 FTS 腿**静默返回空**。正确做法很简单：
-      - 先把用户写的引号去掉（那是查询语法，不是内容；FTS 也索引不到标点）；
+      - 先剥离控制字符（特别是 NUL `\x00`），把用户写的引号去掉；
       - 每个 token 整体加一层引号，引号内的 `* ( ) : AND OR NOT NEAR` 全是字面量；
       - 完全不含词字符的 token（例如 `***`）直接丢掉，不生成残破表达式。
     """
-    normalized = unicodedata.normalize("NFKC", query).casefold().strip()
+    sanitized = _CONTROL_CHARS.sub(" ", str(query or ""))
+    normalized = unicodedata.normalize("NFKC", sanitized).casefold().strip()
     tokens = list(dict.fromkeys([*normalized.split(), *_cjk_bigrams(normalized)]))
     atoms: list[str] = []
     for token in tokens:

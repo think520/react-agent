@@ -71,18 +71,15 @@ class HybridRetriever:
         Returns:
             HybridResult with top_chunks, all_chunk_hits, and raw hits.
         """
-        # 审查 F5：这两个字段是「最近一次失败」的状态，必须**每次查询重置** ——
-        # 管线是缓存的，同一实例会服务很多次查询；不重置就会出现
-        # vector_available=True 却 vector_error=locked 这种自相矛盾的结果。
-        self.vector_error = ""
-        self.vector_error_detail = ""
-
         # Probe once per search so callers can distinguish "no semantic hit"
-        # from "semantic retrieval is unavailable".
+        # from "semantic retrieval is unavailable". Keep error state per-call so
+        # concurrent searches never overwrite each other's diagnostics.
         embedding_available = self._vector_available()
-        vector_hits, vector_available = self._vector_search(
+        vector_hits, vector_available, call_error, call_detail = self._vector_search_with_status(
             query, candidate_k, course, vector_available=embedding_available
         )
+        self.vector_error = call_error
+        self.vector_error_detail = call_detail
 
         # FTS5 retrieval
         fts_hits = self._fts_search(query, candidate_k, course)
@@ -97,7 +94,7 @@ class HybridRetriever:
         all_fused = dedupe_hits(all_fused)
 
         # Top-k
-        top_chunks = all_fused[:top_k]
+        top_chunks = all_fused[:max(0, int(top_k))]
 
         return HybridResult(
             top_chunks=top_chunks,
@@ -105,7 +102,7 @@ class HybridRetriever:
             vector_hits=vector_hits,
             fts_hits=fts_hits,
             vector_available=vector_available,
-            vector_error=self.vector_error,
+            vector_error=call_error,
         )
 
     def _vector_available(self) -> bool:
@@ -124,23 +121,32 @@ class HybridRetriever:
         *,
         vector_available: bool | None = None,
     ) -> tuple[list[RetrievalHit], bool]:
-        """Search Qdrant for semantically similar chunks.
+        hits, avail, err, detail = self._vector_search_with_status(
+            query, top_k, course, vector_available=vector_available
+        )
+        self.vector_error = err
+        self.vector_error_detail = detail
+        return hits, avail
 
-        失败时**记下种类**（«self.vector_error»）—— 上层要能把原因说清楚：
-        「后端探活失败」和「本地向量库被另一个进程占用」对用户的下一步完全不同。
-        """
+    def _vector_search_with_status(
+        self,
+        query: str,
+        top_k: int,
+        course: str | None,
+        *,
+        vector_available: bool | None = None,
+    ) -> tuple[list[RetrievalHit], bool, str, str]:
+        """Search Qdrant for semantically similar chunks, returning per-call error status."""
         if vector_available is None:
             vector_available = self._vector_available()
         if not vector_available or self.embedding_client is None:
-            self.vector_error = "embedding_provider_unavailable"
-            return [], False
+            return [], False, "embedding_provider_unavailable", ""
 
         try:
             # Get query embedding
             vectors = self.embedding_client.embed([query])
             if not vectors or not vectors[0]:
-                self.vector_error = "embedding_returned_nothing"
-                return [], False
+                return [], False, "embedding_returned_nothing", ""
 
             query_vector = vectors[0]
 
@@ -151,18 +157,12 @@ class HybridRetriever:
             if course:
                 hits = [h for h in hits if self._matches_course(h, course)]
 
-            return hits, True
+            return hits, True, "", ""
 
         except Exception as e:
             logger.warning("Vector search failed: %s", e)
             message = str(e)
-            # 本地 Qdrant 是单进程存储：服务在跑时，别的进程打开会得到这句话。
-            if "already accessed" in message or "Storage folder" in message:
-                self.vector_error = "vector_store_locked"
-            else:
-                self.vector_error = "vector_store_error"
-            self.vector_error_detail = message
-            return [], False
+            return [], False, classify_vector_error(message), message
 
     def _fts_search(
         self, query: str, top_k: int, course: str | None

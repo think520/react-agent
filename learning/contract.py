@@ -76,8 +76,10 @@ def _manual_wins(manual_status: str | None, manual_at: str | None, latest_attemp
     """
     if not manual_status:
         return False
-    if not manual_at or not latest_attempt_at:
+    if not latest_attempt_at:
         return True
+    if not manual_at:
+        return False
     return manual_at >= latest_attempt_at
 
 
@@ -120,7 +122,8 @@ def state_from_row(
     if attempts:
         mastery, mastery_source = weighted_mastery(attempts), "history"
     else:
-        mastery, mastery_source = round(float(get("score") or 0.0), 4), "stored"
+        raw_score = round(float(get("score") or 0.0), 4)
+        mastery, mastery_source = max(0.0, min(1.0, raw_score)), "stored"
 
     return MasteryState(
         concept=concept,
@@ -148,6 +151,13 @@ def mastery_state(store: LearningStore, concept: str) -> MasteryState:
     name = str(concept or "")
     if not name:
         return unseen_state("")
+    if hasattr(store, "get_mastery_bundle"):
+        record, attempts, stats = store.get_mastery_bundle(name, limit=WINDOW)
+        if record is None:
+            if not int(stats.get("total") or 0):
+                return unseen_state(name)
+            record = {"concept": name}
+        return state_from_row(store, record, attempts=attempts, stats=stats)
     record = store.get_mastery(name)
     if record is None:
         if not store.count_mastery_attempts(name):

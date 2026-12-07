@@ -22,9 +22,10 @@ SCAN_DIRS = [
 ]
 STORE_NAME_RE = re.compile(r"[\"']([a-z][a-z0-9_-]*\.(?:db|sqlite|json))[\"']")
 _IGNORE = {
-    # Not product data stores: docs/config of other tools, test fixtures.
+    # Not product data stores: docs/config of other tools, eval benchmark fixtures & temp DBs.
     "package", "package-lock", "tsconfig", "vitest", "playwright",
     "eslint", "pyproject", "requirements", "server-info-template",
+    "sim_bobodan.db", "zh_fact.json", "zh_int.json", "zh_refine.json",
 }
 
 

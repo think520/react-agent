@@ -17,12 +17,99 @@ import re
 # 但它与数学记号无法区分；形状正确而不在本轮证据里的标签仍然会被门禁拦下。
 CITATION_MARKER = re.compile(r"\[(S[0-9a-f]{6})\](?!\()")
 
-# 代码块与行内代码里的内容是示例，不是引用（匹配前先遮掉，位置不变）。
-_CODE_SPANS = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.S)
-
-
 def _mask_code(text: str) -> str:
-    return _CODE_SPANS.sub(lambda match: " " * len(match.group(0)), text or "")
+    """Mask Markdown fenced code blocks and inline code spans preserving exact indices.
+
+    Follows CommonMark backtick-run and line-start fence rules so multi-backtick
+    inline spans (e.g. `` ` ``) or fenced tokens inside inline code cannot swallow
+    subsequent prose citations and bypass CitationPolicy.
+    """
+    src = text or ""
+    n = len(src)
+    if not src or ("`" not in src and "~" not in src):
+        return src
+
+    out = list(src)
+    i = 0
+    at_line_start = True
+    while i < n:
+        ch = src[i]
+        # 1. Line-start fenced code block (up to 3 leading spaces + >=3 ` or ~)
+        if at_line_start:
+            j = i
+            spaces = 0
+            while j < n and src[j] == " " and spaces < 3:
+                j += 1
+                spaces += 1
+            if j < n and src[j] in ("`", "~"):
+                fence_char = src[j]
+                k = j
+                while k < n and src[k] == fence_char:
+                    k += 1
+                fence_len = k - j
+                if fence_len >= 3:
+                    # CommonMark: backtick info string cannot contain backticks
+                    line_end = src.find("\n", k)
+                    info_end = n if line_end == -1 else line_end
+                    info_str = src[k:info_end]
+                    if fence_char == "~" or "`" not in info_str:
+                        pos = info_end + 1 if line_end != -1 else n
+                        close_end = n
+                        while pos < n:
+                            nl = src.find("\n", pos)
+                            end_of_line = n if nl == -1 else nl
+                            s = pos
+                            sp = 0
+                            while s < end_of_line and src[s] == " " and sp < 3:
+                                s += 1
+                                sp += 1
+                            c = s
+                            while c < end_of_line and src[c] == fence_char:
+                                c += 1
+                            if (c - s) >= fence_len and src[c:end_of_line].strip() == "":
+                                close_end = end_of_line + 1 if nl != -1 else n
+                                break
+                            pos = end_of_line + 1 if nl != -1 else n
+                        for idx in range(i, close_end):
+                            out[idx] = " "
+                        i = close_end
+                        at_line_start = True
+                        continue
+
+        # 2. Inline code span: exact matching run of N backticks
+        if ch == "`":
+            k = i
+            while k < n and src[k] == "`":
+                k += 1
+            run_len = k - i
+            search_pos = k
+            found_end = -1
+            while search_pos < n:
+                nxt = src.find("`", search_pos)
+                if nxt == -1:
+                    break
+                m = nxt
+                while m < n and src[m] == "`":
+                    m += 1
+                if (m - nxt) == run_len:
+                    found_end = m
+                    break
+                search_pos = m
+            if found_end != -1:
+                for idx in range(i, found_end):
+                    out[idx] = " "
+                i = found_end
+                at_line_start = False
+                continue
+            # Unmatched backtick run: literal text, advance past whole run.
+            i = k
+            at_line_start = False
+            continue
+
+        at_line_start = ch == "\n"
+        i += 1
+
+    return "".join(out)
 
 
 def citation_matches(text: str) -> list[re.Match]:
@@ -71,17 +158,20 @@ def format_search_results(results: list[dict]) -> str:
 
     lines = []
     for result in results:
-        source = result.get("source", "")
-        score = result.get("score", 0)
-        text = result.get("text", "").strip()
-        retrievers = result.get("retrievers", [])
+        source = str(result.get("source") or "")
+        score = float(result.get("score") or 0.0)
+        text = str(result.get("text") or "").strip()
+        retrievers = result.get("retrievers") or []
         match_context = result.get("match_context")
 
-        # Build header
-        header_parts = [f"[{cite_label(hit_source_id(result))}] source={source} score={score:.3f}"]
+        # Build header — only emit citation tag when source_id is non-empty so every
+        # emitted label is guaranteed accepted by CitationPolicy (round-trip invariant).
+        sid = hit_source_id(result)
+        prefix = f"[{cite_label(sid)}] " if sid else ""
+        header_parts = [f"{prefix}source={source} score={score:.3f}"]
 
         # Add heading info from metadata
-        meta = result.get("metadata", {})
+        meta = result.get("metadata") or {}
         heading_text = meta.get("heading_text", "")
         if heading_text:
             header_parts.append(f"heading={heading_text}")

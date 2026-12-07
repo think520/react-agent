@@ -59,7 +59,10 @@ def should_compact(
     output_reserve: int = DEFAULT_OUTPUT_RESERVE,
 ) -> bool:
     """True when the context should be compacted to leave room for output."""
-    return estimate_messages_tokens(messages) > context_window - output_reserve
+    budget = context_window - output_reserve
+    if budget <= 0:
+        budget = max(1, context_window // 2)
+    return estimate_messages_tokens(messages) > budget
 
 
 @dataclass
@@ -77,7 +80,8 @@ class Checkpoint:
             line = line.strip()
             for key in fields:
                 if line.startswith(key + ":") or line.startswith(key + "："):
-                    fields[key] = line.split(":", 1)[-1].split("：", 1)[-1].strip()
+                    fields[key] = line[len(key) + 1:].strip()
+                    break
         checkpoint = Checkpoint(
             goal=fields["目标"],
             progress=fields["进展"],

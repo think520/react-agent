@@ -23,21 +23,29 @@ from service.kb_service import KBService
 logger = logging.getLogger(__name__)
 
 
+_BYPASS_PHRASES = (
+    "不查资料",
+    "不要查资料",
+    "不用资料",
+    "通用知识",
+    "without searching",
+    "general knowledge only",
+)
+_EVIDENCE_TOOL_NAMES = frozenset({"rag_search", "web_research"})
+
+
+def _has_bypass_phrase(message: str) -> bool:
+    normalized = (message or "").lower()
+    return any(phrase in normalized for phrase in _BYPASS_PHRASES)
+
+
 def requires_local_evidence(
     message: str,
     *,
     has_document_scope: bool,
 ) -> bool:
-    normalized = message.lower()
-    bypass_phrases = (
-        "不查资料",
-        "不要查资料",
-        "不用资料",
-        "通用知识",
-        "without searching",
-        "general knowledge only",
-    )
-    if any(phrase in normalized for phrase in bypass_phrases):
+    normalized = (message or "").lower()
+    if _has_bypass_phrase(normalized):
         return False
     map_only_phrases = (
         "知识地图里",
@@ -110,7 +118,7 @@ def wants_kb_seed(message: str, *, has_document_scope: bool) -> bool:
 
     出题轮不塞（练习走服务端绑定的卡片）；其余"像在问知识"的轮次才预检索。
     """
-    if requests_practice(message):
+    if requests_practice(message) or _has_bypass_phrase(message):
         return False
     if requires_local_evidence(message, has_document_scope=has_document_scope):
         return True
@@ -219,29 +227,39 @@ def paused_turn_evidence(messages: list[dict]) -> str:
     结果仍在会话里、模型也看得见。不把它算进本轮证据，引用门禁就会把这些真实标签当成
     伪造的剥掉（2026-11-11 合并前审查）。只取最后一条用户消息之后的工具消息：那是同一轮。
     """
-    tail: list[str] = []
+    turn_messages: list[dict] = []
     for message in reversed(messages or []):
         if message.get("role") == "user":
             break
-        if message.get("role") == "tool":
-            tail.append(str(message.get("content") or ""))
-    return "\n".join(reversed(tail))
+        turn_messages.append(message)
+    turn_messages.reverse()
+
+    call_names: dict[str, str] = {}
+    for message in turn_messages:
+        if message.get("role") == "assistant":
+            for call in message.get("tool_calls") or []:
+                cid = str(call.get("id") or "")
+                fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+                cname = str(call.get("name") or fn.get("name") or "")
+                if cid and cname:
+                    call_names[cid] = cname
+
+    tail: list[str] = []
+    for message in turn_messages:
+        if message.get("role") != "tool":
+            continue
+        tool_name = str(message.get("name") or call_names.get(str(message.get("tool_call_id") or ""), ""))
+        # Exclude non-evidence tools (e.g. concept_map_query) so only original
+        # evidence sources enter CitationPolicy._preset.
+        if tool_name and tool_name not in _EVIDENCE_TOOL_NAMES:
+            continue
+        tail.append(str(message.get("content") or ""))
+    return "\n".join(tail)
 
 
 def wants_concept_map_seed(message: str) -> bool:
     """Match reviewed concept-map structure on normal study turns without touching practice/bypass turns."""
-    if requests_practice(message):
-        return False
-    normalized = (message or "").lower()
-    bypass_phrases = (
-        "不查资料",
-        "不要查资料",
-        "不用资料",
-        "通用知识",
-        "without searching",
-        "general knowledge only",
-    )
-    if any(phrase in normalized for phrase in bypass_phrases):
+    if requests_practice(message) or _has_bypass_phrase(message):
         return False
     return len((message or "").strip()) >= 2
 

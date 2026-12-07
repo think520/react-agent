@@ -42,8 +42,8 @@ UNKNOWN = "unknown"
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"sk-[A-Za-z0-9_\-]{6,}"), "sk-***"),
     (re.compile(r"(?i)(bearer)\s+[A-Za-z0-9._\-]{8,}"), r"\1 ***"),
-    (re.compile(r"(?i)((?:authorization|api[_-]?key|x-api-key)\x22?\s*[:=]\s*\x22?)[A-Za-z0-9._\-]{8,}"), r"\1***"),
-    (re.compile(r"(?i)((?:secret|token|password|passwd|access[_-]?key)\s*[:=]\s*\x22?)[A-Za-z0-9._\-]{8,}"), r"\1***"),
+    (re.compile(r"(?i)((?:authorization|api[_-]?key|x-api-key)[\x22']?\s*[:=]\s*[\x22']?)[A-Za-z0-9._\-]{8,}"), r"\1***"),
+    (re.compile(r"(?i)((?:secret|token|password|passwd|access[_-]?key)[\x22']?\s*[:=]\s*[\x22']?)[A-Za-z0-9._\-]{8,}"), r"\1***"),
 )
 
 
@@ -166,8 +166,6 @@ def _build_semantic_status(
             details = ["没有可用的 embedding 后端（当前 provider 是占位实现，未真正配置）。"]
             if provider_reason:
                 details.append(f"provider 自己给的原因：{provider_reason}")
-            if provider and provider != "unavailable":
-                details.append(f"当前 provider 名称：{provider}。")
             return SemanticStatus(
                 code=NOT_CONFIGURED,
                 title="当前是纯文本检索（还没有配置 embedding 后端）",

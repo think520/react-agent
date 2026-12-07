@@ -16,6 +16,7 @@ the agent loop or the user-visible text:
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -53,14 +54,14 @@ def _recover_as_text(buffer: _ToolBuffer) -> str:
 def guard_stream(chunks: Iterator[LLMStreamChunk]) -> Iterator[LLMStreamChunk]:
     """Yield sanitized chunks from a provider stream.
 
-    Content deltas pass through immediately (streaming is preserved). Tool-call
-    deltas are buffered and only resolved when the stream ends, because a name
-    may arrive in a later chunk and we must not execute a nameless tool call.
+    Content deltas and metadata (finish_reason, usage, request_id) pass through
+    immediately. Tool-call deltas are buffered and only resolved when the stream
+    ends, because a name may arrive in a later chunk and we must not execute a
+    nameless tool call.
     """
     buffers: dict[int, _ToolBuffer] = {}
     for chunk in chunks:
-        if chunk.content_delta:
-            yield chunk
+        has_tool_deltas = bool(chunk.tool_call_deltas)
         for delta in chunk.tool_call_deltas:
             buffer = buffers.setdefault(delta.index, _ToolBuffer())
             if delta.id:
@@ -70,15 +71,33 @@ def guard_stream(chunks: Iterator[LLMStreamChunk]) -> Iterator[LLMStreamChunk]:
             if delta.arguments:
                 buffer.arguments.append(delta.arguments)
 
+        has_payload = bool(
+            chunk.content_delta
+            or chunk.finish_reason
+            or chunk.usage is not None
+            or chunk.request_id
+        )
+        if has_payload:
+            if has_tool_deltas:
+                yield LLMStreamChunk(
+                    content_delta=chunk.content_delta,
+                    finish_reason=chunk.finish_reason,
+                    usage=chunk.usage,
+                    request_id=chunk.request_id,
+                )
+            else:
+                yield chunk
+
     for index in sorted(buffers):
         buffer = buffers[index]
-        if buffer.name:
+        clean_name = (buffer.name or "").strip()
+        if clean_name:
             yield LLMStreamChunk(
                 tool_call_deltas=[
                     ToolCallDelta(
                         index=index,
                         id=buffer.id,
-                        name=buffer.name,
+                        name=clean_name,
                         arguments="".join(buffer.arguments),
                     )
                 ]
@@ -150,8 +169,21 @@ class GuardedProvider:
         # Transparently forward anything else the loop may reach for.
         return getattr(self._provider, item)
 
-    def complete(self, messages: list[dict], tools: list[dict] | None = None):
-        response = self._provider.complete(messages, tools=tools)
+    @staticmethod
+    def _filter_kwargs(fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+        if not kwargs:
+            return {}
+        try:
+            sig = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return kwargs
+        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+            return kwargs
+        return {k: v for k, v in kwargs.items() if k in sig.parameters}
+
+    def complete(self, messages: list[dict], tools: list[dict] | None = None, **kwargs: Any):
+        call_kwargs = self._filter_kwargs(self._provider.complete, kwargs)
+        response = self._provider.complete(messages, tools=tools, **call_kwargs)
         try:
             valid, recovered = sanitize_tool_calls(response.tool_calls, response.content)
             response.tool_calls = valid
@@ -161,9 +193,12 @@ class GuardedProvider:
             pass
         return response
 
-    def complete_stream(self, messages: list[dict], tools: list[dict] | None = None):
+    def complete_stream(self, messages: list[dict], tools: list[dict] | None = None, **kwargs: Any):
+        call_kwargs = self._filter_kwargs(self._provider.complete_stream, kwargs)
         try:
-            yield from guard_stream(self._provider.complete_stream(messages, tools=tools))
+            yield from guard_stream(
+                self._provider.complete_stream(messages, tools=tools, **call_kwargs)
+            )
         except (ProviderError, ProviderTimeout, ProviderConnectionError):
             raise
         except Exception as exc:

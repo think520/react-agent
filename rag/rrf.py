@@ -30,41 +30,49 @@ def rrf_fuse(
     """
     if weights is None:
         weights = {"vector": 1.0, "fts5": 1.0}
+    k = max(0, int(k))
 
-    # Build chunk_id → RRF score map
+    # Build chunk_id → RRF score map (dedupe within each list so duplicates cannot inflate scores)
     scores: dict[str, float] = {}
-    # Track which hits we've seen (by chunk_id)
     hit_map: dict[str, RetrievalHit] = {}
+    in_vector_ids: set[str] = set()
+    in_fts_ids: set[str] = set()
 
-    for rank, hit in enumerate(vector_hits):
+    w_vec = float(weights.get("vector", 1.0))
+    vec_rank = 0
+    for hit in vector_hits:
         cid = hit.chunk_id
-        w = weights.get("vector", 1.0)
-        scores[cid] = scores.get(cid, 0.0) + w / (k + rank + 1)
-        if cid not in hit_map:
+        if cid in in_vector_ids:
+            continue
+        in_vector_ids.add(cid)
+        vec_rank += 1
+        scores[cid] = scores.get(cid, 0.0) + w_vec / (k + vec_rank)
+        hit_map[cid] = hit
+
+    w_fts = float(weights.get("fts5", 1.0))
+    fts_rank = 0
+    for hit in fts_hits:
+        cid = hit.chunk_id
+        if cid in in_fts_ids:
+            continue
+        in_fts_ids.add(cid)
+        fts_rank += 1
+        scores[cid] = scores.get(cid, 0.0) + w_fts / (k + fts_rank)
+        if cid not in hit_map or (not hit_map[cid].text and hit.text):
             hit_map[cid] = hit
 
-    for rank, hit in enumerate(fts_hits):
-        cid = hit.chunk_id
-        w = weights.get("fts5", 1.0)
-        scores[cid] = scores.get(cid, 0.0) + w / (k + rank + 1)
-        if cid not in hit_map:
-            hit_map[cid] = hit
-
-    # Sort by RRF score descending
-    sorted_ids = sorted(scores.keys(), key=lambda cid: scores[cid], reverse=True)
+    # Deterministic descending sort with chunk_id tie-breaker (swap-symmetric)
+    sorted_ids = sorted(scores.keys(), key=lambda cid: (-scores[cid], cid))
 
     # Build result
     results: list[RetrievalHit] = []
     for cid in sorted_ids:
         hit = hit_map[cid]
-        # Collect retriever sources
-        retrievers = list(set(hit.retrievers))
-        # Check if this chunk appeared in both lists
-        in_vector = any(h.chunk_id == cid for h in vector_hits)
-        in_fts = any(h.chunk_id == cid for h in fts_hits)
-        if in_vector and "vector" not in retrievers:
+        # Preserve deterministic retriever order (no PYTHONHASHSEED-dependent set order)
+        retrievers = list(dict.fromkeys(hit.retrievers))
+        if cid in in_vector_ids and "vector" not in retrievers:
             retrievers.append("vector")
-        if in_fts and "fts5" not in retrievers:
+        if cid in in_fts_ids and "fts5" not in retrievers:
             retrievers.append("fts5")
 
         results.append(RetrievalHit(

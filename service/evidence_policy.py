@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,8 +25,8 @@ class LocalEvidencePolicy:
             record.get("name") == "rag_search"
             and record.get("ok")
             and (
-                record.get("data", {}).get("evidence_status") == "found"
-                or bool(record.get("data", {}).get("results"))
+                (record.get("data") or {}).get("evidence_status") == "found"
+                or bool((record.get("data") or {}).get("results"))
             )
             for record in tool_history
         )
@@ -36,8 +37,8 @@ class LocalEvidencePolicy:
             record.get("name") == "rag_search"
             and record.get("ok")
             and (
-                record.get("data", {}).get("evidence_status") == "no_hit"
-                or record.get("data", {}).get("hit_count") == 0
+                (record.get("data") or {}).get("evidence_status") == "no_hit"
+                or (record.get("data") or {}).get("hit_count") == 0
             )
             for record in tool_history
         )
@@ -101,7 +102,7 @@ class ConceptMapPolicy:
         return any(
             record.get("name") == "concept_map_query"
             and record.get("ok")
-            and record.get("data", {}).get("operation") in allowed_operations
+            and (record.get("data") or {}).get("operation") in allowed_operations
             for record in tool_history
         )
 
@@ -163,7 +164,10 @@ class InlineQuestionPolicy:
 
         «strict=True» adds the structural requirements described in «__init__».
         """
-        labels = {match.group(1) for match in cls._OPTION_LINE.finditer(response_text)}
+        labels = {
+            unicodedata.normalize("NFKC", match.group(1)).upper()
+            for match in cls._OPTION_LINE.finditer(response_text)
+        }
         if len(labels) < 2:
             return False
         if not strict:
@@ -280,12 +284,15 @@ class CitationPolicy:
         from rag.citations import citation_matches
 
         # 只删正文里的未知标签：位置来自遮掉代码之后的匹配，代码块里的同形文本原样保留。
+        unknown_set = set(unknown)
         cleaned = response_text
+        removed_count = 0
         for match in reversed(citation_matches(response_text)):
-            if match.group(1) in unknown:
+            if match.group(1) in unknown_set:
                 cleaned = cleaned[:match.start()] + cleaned[match.end():]
+                removed_count += 1
         cleaned = cleaned.rstrip()
-        notice = self.removed_notice.format(count=len(unknown))
+        notice = self.removed_notice.format(count=removed_count)
         return EvidenceDecision(allow=False, fallback_content=f"{cleaned}\n\n{notice}" if cleaned else notice)
 
 
@@ -295,6 +302,7 @@ class CombinedResponsePolicy:
     def __init__(self, *policies: Any) -> None:
         self.policies = [policy for policy in policies if policy is not None]
         self.max_retries = sum(int(getattr(policy, "max_retries", 1)) for policy in self.policies)
+        self._policy_retries: dict[int, int] = {}
 
     def validate(
         self,
@@ -302,15 +310,19 @@ class CombinedResponsePolicy:
         response_text: str,
         retry_count: int,
     ) -> EvidenceDecision:
-        for policy in self.policies:
-            decision = policy.validate(tool_history, response_text, 0)
+        if retry_count == 0:
+            self._policy_retries.clear()
+        for idx, policy in enumerate(self.policies):
+            policy_limit = int(getattr(policy, "max_retries", 1))
+            used = self._policy_retries.get(idx, 0)
+            # Stateless callers passing retry_count directly (without prior 0..k calls)
+            # still get bounded fallback once retry_count >= self.max_retries.
+            effective_retry = policy_limit if retry_count >= self.max_retries else used
+            decision = policy.validate(tool_history, response_text, effective_retry)
             if decision.allow:
                 continue
-            if retry_count < self.max_retries and decision.correction_prompt:
+            if retry_count < self.max_retries and effective_retry < policy_limit and decision.correction_prompt:
+                self._policy_retries[idx] = used + 1
                 return decision
-            return policy.validate(
-                tool_history,
-                response_text,
-                int(getattr(policy, "max_retries", 1)),
-            )
+            return policy.validate(tool_history, response_text, policy_limit)
         return EvidenceDecision(allow=True)
