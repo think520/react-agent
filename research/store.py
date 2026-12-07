@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.db import open_connection
+from core.db import SQLiteStoreMixin, mark_schema_migrated, schema_migrated
 from knowledge.paths import knowledge_path
 
 
@@ -15,16 +15,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class ResearchStore:
+class ResearchStore(SQLiteStoreMixin):
     def __init__(self, workspace: str):
         self.path = Path(knowledge_path(workspace, "research.db"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_sqlite_pool(str(self.path))
         self._init_schema()
 
     def _connect(self):
-        return open_connection(str(self.path))
+        return self._managed_conn()
 
     def _init_schema(self) -> None:
+        if schema_migrated("research", str(self.path)):
+            return
         with self._connect() as conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS searches (
@@ -53,7 +56,12 @@ class ResearchStore:
                     candidate_id TEXT NOT NULL REFERENCES candidates(id), snapshot_id TEXT,
                     status TEXT NOT NULL, error TEXT, PRIMARY KEY(research_id, candidate_id)
                 );
+                CREATE INDEX IF NOT EXISTS idx_research_searches_session ON searches(session_id, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_research_candidates_search ON candidates(search_id, rank);
+                CREATE INDEX IF NOT EXISTS idx_research_runs_search ON research_runs(search_id);
+                CREATE INDEX IF NOT EXISTS idx_research_runs_session ON research_runs(session_id, created_at DESC);
             """)
+        mark_schema_migrated("research", str(self.path))
 
     def create_search(self, session_id: str, query: str, provider: str, diagnostics: dict[str, Any]) -> str:
         search_id = uuid.uuid4().hex

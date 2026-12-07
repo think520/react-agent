@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.db import open_connection
+from core.db import SQLiteStoreMixin, mark_schema_migrated, schema_migrated
 
 
 def _home() -> Path:
@@ -16,17 +16,20 @@ def _home() -> Path:
     return Path(configured).expanduser().resolve() if configured else Path.home() / ".bobodan"
 
 
-class UsageService:
+class UsageService(SQLiteStoreMixin):
     def __init__(self, home: str | None = None):
         root = Path(home).expanduser().resolve() if home else _home()
         root.mkdir(parents=True, exist_ok=True)
         self.path = root / "usage.db"
+        self._init_sqlite_pool(str(self.path), wal=False)
         self._init_db()
 
     def _connect(self):
-        return open_connection(str(self.path), wal=False)
+        return self._managed_conn()
 
     def _init_db(self) -> None:
+        if schema_migrated("usage", str(self.path)):
+            return
         with self._connect() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS llm_usage (
@@ -51,6 +54,9 @@ class UsageService:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(llm_usage)")}
             if "cost_usd" not in columns:
                 connection.execute("ALTER TABLE llm_usage ADD COLUMN cost_usd REAL")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_occurred ON llm_usage(occurred_at DESC)")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_provider_model ON llm_usage(provider, model)")
+        mark_schema_migrated("usage", str(self.path))
 
     def record(
         self,

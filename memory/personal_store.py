@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from knowledge.paths import knowledge_path
-from core.db import create_connection, open_connection
+from core.db import (
+    SQLiteStoreMixin,
+    create_connection,
+    mark_schema_migrated,
+    schema_migrated,
+)
 
 
 GLOBAL_DB_FILENAME = "personal-knowledge.db"
@@ -165,23 +170,35 @@ CREATE INDEX IF NOT EXISTS idx_jobs_status_due ON memory_jobs(status, not_before
 """
 
 
+class _ScopedPool(SQLiteStoreMixin):
+    def __init__(self, db_path: str) -> None:
+        self._init_sqlite_pool(db_path)
+
+
 class PersonalKnowledgeStore:
     def __init__(self, workspace: str, home: str | None = None):
         self.workspace = str(Path(workspace).resolve())
         self.home = Path(home).expanduser().resolve() if home else _home()
         self.global_path = self.home / GLOBAL_DB_FILENAME
         self.library_path = Path(knowledge_path(self.workspace, LIBRARY_DB_FILENAME))
+        self._global_pool = _ScopedPool(str(self.global_path))
+        self._library_pool = _ScopedPool(str(self.library_path))
         self._ensure(self.global_path)
         self._ensure(self.library_path)
 
     @contextmanager
     def _conn(self, scope: str):
-        path = self.global_path if scope == "global" else self.library_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open_connection(str(path)) as conn:
+        pool = self._global_pool if scope == "global" else self._library_pool
+        with pool._managed_conn() as conn:
             yield conn
 
+    def close(self) -> None:
+        self._global_pool.close()
+        self._library_pool.close()
+
     def _ensure(self, path: Path) -> None:
+        if schema_migrated("personal_knowledge", str(path)):
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = create_connection(str(path))
         try:
@@ -218,6 +235,7 @@ class PersonalKnowledgeStore:
             except sqlite3.OperationalError:
                 pass
             conn.commit()
+            mark_schema_migrated("personal_knowledge", str(path))
         finally:
             conn.close()
 

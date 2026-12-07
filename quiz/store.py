@@ -2,7 +2,7 @@ import json
 import os
 import sqlite3
 from knowledge.paths import knowledge_path
-from core.db import create_connection, mark_schema_migrated, schema_migrated
+from core.db import SQLiteStoreMixin, create_connection, mark_schema_migrated, open_connection, schema_migrated
 from datetime import datetime, timezone
 
 from .schema import Question, QuizSession, QuizAttempt
@@ -197,10 +197,11 @@ def _write_set_items(conn: sqlite3.Connection, set_id: int, question_ids) -> Non
         )
 
 
-class QuizStore:
+class QuizStore(SQLiteStoreMixin):
     def __init__(self, workspace: str):
         self.db_path = knowledge_path(workspace, DB_FILENAME)
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self._init_sqlite_pool(self.db_path)
         self._ensure_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -209,11 +210,10 @@ class QuizStore:
     def _ensure_db(self) -> None:
         # 以前每次构造都执行建表 + 补列 + 两条 UPDATE 回填并提交 —— 纯读请求也在抢写锁
         # （quiz_service 里每个方法都新建一个 store，2026-11-11 审查）。回填只修旧数据：
-        # 新写入路径本身就会写 updated_at / status，所以按库文件做一次就够。
+        # 新写入路径本身就会写 updated_at / status，所以按库文件做一次就够；建表用完即关。
         if schema_migrated("quiz", self.db_path):
             return
-        conn = self._connect()
-        try:
+        with open_connection(self.db_path) as conn:
             conn.executescript(_SCHEMA_SQL)
             question_columns = {
                 row["name"] for row in conn.execute("PRAGMA table_info(questions)").fetchall()
@@ -267,15 +267,12 @@ class QuizStore:
                    WHERE completed_at IS NOT NULL AND status = 'active'"""
             )
             conn.commit()
-        finally:
-            conn.close()
         mark_schema_migrated("quiz", self.db_path)
 
     # --- Questions ---
 
     def add_question(self, q: Question) -> int:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             cur = conn.execute(
                 """INSERT INTO questions (type, question, options, answer, explanation,
                    concepts, difficulty, source, attribution_kind, sources, created_at)
@@ -296,22 +293,16 @@ class QuizStore:
             )
             conn.commit()
             return cur.lastrowid
-        finally:
-            conn.close()
 
     def get_question(self, question_id: int) -> Question | None:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             row = conn.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
             return _row_to_question(row) if row else None
-        finally:
-            conn.close()
 
     def list_questions(
         self, course: str | None = None, qtype: str | None = None, limit: int = 50
     ) -> list[Question]:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             sql = "SELECT * FROM questions WHERE 1=1"
             params: list = []
             if qtype:
@@ -324,28 +315,22 @@ class QuizStore:
             params.append(limit)
             rows = conn.execute(sql, params).fetchall()
             return [_row_to_question(r) for r in rows]
-        finally:
-            conn.close()
 
     def get_questions_by_ids(self, ids: list[int]) -> list[Question]:
         if not ids:
             return []
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             placeholders = ",".join("?" * len(ids))
             rows = conn.execute(
                 f"SELECT * FROM questions WHERE id IN ({placeholders})", ids
             ).fetchall()
             by_id = {r["id"]: _row_to_question(r) for r in rows}
             return [by_id[i] for i in ids if i in by_id]
-        finally:
-            conn.close()
 
     def find_question_ids_by_concept(self, concept: str, limit: int = 5) -> list[int]:
         if not concept:
             return []
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 """SELECT DISTINCT q.id
                    FROM questions q, json_each(q.concepts) concept_item
@@ -355,8 +340,6 @@ class QuizStore:
                 (concept, max(1, limit)),
             ).fetchall()
             return [int(row["id"]) for row in rows]
-        finally:
-            conn.close()
 
     def last_wrong_attempt_id_for_concept(self, concept: str) -> int | None:
         """这个概念**最近一次答错**是哪次作答（没有就 None）。
@@ -367,8 +350,7 @@ class QuizStore:
         """
         if not concept:
             return None
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             row = conn.execute(
                 f"""SELECT qa.id
                     FROM quiz_attempts qa
@@ -381,18 +363,13 @@ class QuizStore:
                 (concept,),
             ).fetchone()
             return int(row["id"]) if row else None
-        finally:
-            conn.close()
 
     def count_questions(self) -> dict:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 "SELECT type, COUNT(*) as cnt FROM questions GROUP BY type"
             ).fetchall()
             return {r["type"]: r["cnt"] for r in rows}
-        finally:
-            conn.close()
 
     # --- Question bank (E18) ---
 
@@ -532,14 +509,11 @@ class QuizStore:
                    WHERE {' AND '.join(clauses)}
                    ORDER BY q.id DESC
                    LIMIT ? OFFSET ?"""
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 sql, [*params, max(1, limit), max(0, offset)]
             ).fetchall()
             return [self._bank_item(row) for row in rows]
-        finally:
-            conn.close()
 
     def count_bank_questions(
         self,
@@ -563,17 +537,13 @@ class QuizStore:
                     FROM questions q
                     {self._LATEST_ATTEMPT_JOIN}
                    WHERE {' AND '.join(clauses)}"""
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             row = conn.execute(sql, params).fetchone()
             return int(row["total"]) if row else 0
-        finally:
-            conn.close()
 
     def bank_overview(self) -> dict:
         """Counts for the bank header and the agent's bank_overview tool."""
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             row = conn.execute(
                 f"""SELECT COUNT(*) AS total,
                            SUM(CASE WHEN qa.id IS NULL THEN 1 ELSE 0 END) AS unanswered,
@@ -621,8 +591,6 @@ class QuizStore:
                         LIMIT 200"""
                 ).fetchall()
             ]
-        finally:
-            conn.close()
         ints = {
             key: int(row[key] or 0)
             for key in ("total", "unanswered", "partial", "correct", "incorrect", "bookmarked")
@@ -636,22 +604,18 @@ class QuizStore:
         }
 
     def set_bookmark(self, question_id: int, bookmarked: bool = True) -> bool:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             cur = conn.execute(
                 "UPDATE questions SET bookmarked_at = ? WHERE id = ?",
                 (_now_iso() if bookmarked else "", question_id),
             )
             conn.commit()
             return cur.rowcount > 0
-        finally:
-            conn.close()
 
     # --- Named practice sets (E18 / D2 / D8) ---
 
     def list_question_sets(self) -> list[dict]:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 """SELECT s.id, s.name, s.created_at, s.updated_at,
                           (SELECT COUNT(*) FROM question_set_items i
@@ -660,12 +624,9 @@ class QuizStore:
                     ORDER BY s.updated_at DESC, s.id DESC"""
             ).fetchall()
             return [_row_to_dict(row) for row in rows]
-        finally:
-            conn.close()
 
     def get_question_set(self, set_id: int) -> dict | None:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             row = conn.execute(
                 "SELECT id, name, created_at, updated_at FROM question_sets WHERE id = ?",
                 (set_id,),
@@ -675,8 +636,6 @@ class QuizStore:
             item = _row_to_dict(row)
             item["question_ids"] = self._set_question_ids(conn, set_id)
             return item
-        finally:
-            conn.close()
 
     @staticmethod
     def _set_question_ids(conn: sqlite3.Connection, set_id: int) -> list[int]:
@@ -700,8 +659,7 @@ class QuizStore:
         cleaned = (name or "").strip()[:80]
         if not cleaned:
             return None
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             now = _now_iso()
             cur = conn.execute(
                 "INSERT INTO question_sets (name, created_at, updated_at) VALUES (?, ?, ?)",
@@ -712,37 +670,28 @@ class QuizStore:
             conn.commit()
             item = self.get_question_set(set_id)
             return item
-        finally:
-            conn.close()
 
     def rename_question_set(self, set_id: int, name: str) -> bool:
         cleaned = (name or "").strip()[:80]
         if not cleaned:
             return False
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             cur = conn.execute(
                 "UPDATE question_sets SET name = ?, updated_at = ? WHERE id = ?",
                 (cleaned, _now_iso(), set_id),
             )
             conn.commit()
             return cur.rowcount > 0
-        finally:
-            conn.close()
 
     def delete_question_set(self, set_id: int) -> bool:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             conn.execute("DELETE FROM question_set_items WHERE set_id = ?", (set_id,))
             cur = conn.execute("DELETE FROM question_sets WHERE id = ?", (set_id,))
             conn.commit()
             return cur.rowcount > 0
-        finally:
-            conn.close()
 
     def replace_question_set_items(self, set_id: int, question_ids) -> bool:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             if not conn.execute(
                 "SELECT 1 FROM question_sets WHERE id = ?", (set_id,)
             ).fetchone():
@@ -751,12 +700,9 @@ class QuizStore:
             self._touch_set(conn, set_id)
             conn.commit()
             return True
-        finally:
-            conn.close()
 
     def add_question_to_set(self, set_id: int, question_id: int) -> bool:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             if not conn.execute(
                 "SELECT 1 FROM question_sets WHERE id = ?", (set_id,)
             ).fetchone():
@@ -771,12 +717,9 @@ class QuizStore:
                 self._touch_set(conn, set_id)
             conn.commit()
             return True
-        finally:
-            conn.close()
 
     def remove_question_from_set(self, set_id: int, question_id: int) -> bool:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             cur = conn.execute(
                 "DELETE FROM question_set_items WHERE set_id = ? AND question_id = ?",
                 (set_id, question_id),
@@ -785,8 +728,6 @@ class QuizStore:
                 self._touch_set(conn, set_id)
             conn.commit()
             return cur.rowcount > 0
-        finally:
-            conn.close()
 
     # --- Backup / restore (E18 / D7) ---
 
@@ -820,16 +761,13 @@ class QuizStore:
     def dump_bank(self) -> dict:
         """Every row of the bank's own tables, so a bookmark or a named set cannot
         be lost. Answers are included here -- a backup that hid them would not be one."""
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             dump = {}
             for table in self._BACKUP_ORDER:
                 columns = ", ".join(self._BACKUP_COLUMNS[table])
                 rows = conn.execute(f"SELECT {columns} FROM {table}").fetchall()
                 dump[table] = [_row_to_dict(row) for row in rows]
             return dump
-        finally:
-            conn.close()
 
     def restore_bank(self, payload: dict) -> dict:
         """Replace the bank with a dump. Destructive by design: a partial merge would
@@ -839,8 +777,7 @@ class QuizStore:
         for table in self._BACKUP_ORDER:
             if not isinstance(payload.get(table), list):
                 raise ValueError(f"备份内容缺少 {table} 列表。")
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             for table in self._BACKUP_DELETE_ORDER:
                 conn.execute(f"DELETE FROM {table}")
             counts: dict[str, int] = {}
@@ -858,8 +795,6 @@ class QuizStore:
                 counts[table] = len(payload[table])
             conn.commit()
             return counts
-        finally:
-            conn.close()
 
     # --- Quiz Sessions ---
 
@@ -871,8 +806,7 @@ class QuizStore:
     ) -> QuizSession:
         if origin not in {"practice", "review", "chat"}:
             origin = "practice"
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             now = _now_iso()
             cur = conn.execute(
                 """INSERT INTO quiz_sessions
@@ -890,22 +824,16 @@ class QuizStore:
                 origin=origin,
                 personalization=personalization or [],
             )
-        finally:
-            conn.close()
 
     def get_session(self, session_id: int) -> QuizSession | None:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             row = conn.execute(
                 "SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)
             ).fetchone()
             return _row_to_session(row) if row else None
-        finally:
-            conn.close()
 
     def complete_session(self, session_id: int) -> None:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             now = _now_iso()
             conn.execute(
                 """UPDATE quiz_sessions
@@ -914,38 +842,29 @@ class QuizStore:
                 (now, now, session_id),
             )
             conn.commit()
-        finally:
-            conn.close()
 
     def abandon_session(self, session_id: int) -> bool:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             cur = conn.execute(
                 "UPDATE quiz_sessions SET status = 'abandoned', updated_at = ? WHERE id = ?",
                 (_now_iso(), session_id),
             )
             conn.commit()
             return cur.rowcount > 0
-        finally:
-            conn.close()
 
     def list_active_sessions(self, limit: int = 10) -> list[QuizSession]:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 """SELECT * FROM quiz_sessions
                    WHERE status = 'active' ORDER BY updated_at DESC, id DESC LIMIT ?""",
                 (limit,),
             ).fetchall()
             return [_row_to_session(row) for row in rows]
-        finally:
-            conn.close()
 
     # --- Quiz Attempts ---
 
     def record_attempt(self, attempt: QuizAttempt) -> int:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             cur = conn.execute(
                 """INSERT INTO quiz_attempts
                    (session_id, question_id, user_answer, is_correct, verdict, feedback, answered_at)
@@ -966,23 +885,17 @@ class QuizStore:
             )
             conn.commit()
             return cur.lastrowid
-        finally:
-            conn.close()
 
     def get_attempts_for_session(self, session_id: int) -> list[QuizAttempt]:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM quiz_attempts WHERE session_id = ? ORDER BY id",
                 (session_id,),
             ).fetchall()
             return [_row_to_attempt(r) for r in rows]
-        finally:
-            conn.close()
 
     def get_wrong_answers(self, limit: int = 20) -> list[dict]:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 f"""SELECT qa.id as attempt_id, qa.user_answer, qa.feedback, qa.answered_at,
                            q.id as question_id, q.type, q.question, q.options, q.answer,
@@ -1014,12 +927,9 @@ class QuizStore:
                     "source": r["source"],
                 })
             return results
-        finally:
-            conn.close()
 
     def get_wrong_answer(self, attempt_id: int) -> dict | None:
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             row = conn.execute(
                 f"""SELECT qa.id as attempt_id, qa.user_answer, qa.feedback, qa.answered_at,
                            q.id as question_id, q.type, q.question, q.options, q.answer,
@@ -1046,8 +956,6 @@ class QuizStore:
                 "difficulty": row["difficulty"],
                 "source": row["source"],
             }
-        finally:
-            conn.close()
 
     def get_weakness_analysis(self, limit: int = 20) -> list[dict]:
         """只返回**真的错过**的概念，并且给出原因（W1 E9）。
@@ -1058,8 +966,7 @@ class QuizStore:
         - 旧实现**不产出 reason**，而界面读的正是这个字段 —— 所以那句说明永远是兜底句，
           不是后端结论。现在原因由代码算（«_weakness_reason»），界面只负责显示。
         """
-        conn = self._connect()
-        try:
+        with self._managed_conn() as conn:
             rows = conn.execute(
                 f"""SELECT je.value AS concept,
                            COUNT(*) AS total_attempts,
@@ -1085,5 +992,3 @@ class QuizStore:
                 }
                 for r in rows
             ]
-        finally:
-            conn.close()

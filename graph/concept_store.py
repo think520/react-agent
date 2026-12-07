@@ -21,7 +21,13 @@ import time
 import uuid
 from typing import Any
 
-from core.db import begin_immediate, open_connection
+from core.db import (
+    SQLiteStoreMixin,
+    begin_immediate,
+    mark_schema_migrated,
+    open_connection,
+    schema_migrated,
+)
 
 # User-confirmable relationship types (user: prefix = user-defined custom).
 VALID_REL_TYPES = frozenset({"属于", "前置知识", "组成部分", "对比", "应用于", "来源于"})
@@ -116,11 +122,12 @@ CREATE TABLE IF NOT EXISTS concept_positions (
 """
 
 
-class ConceptStore:
+class ConceptStore(SQLiteStoreMixin):
     """SQLite-backed concept graph store."""
 
     def __init__(self, db_path: str) -> None:
         self._db_path = db_path
+        self._init_sqlite_pool(self._db_path, busy_timeout_ms=15000)
         self._ensure_schema()
 
     # ------------------------------------------------------------------
@@ -128,10 +135,12 @@ class ConceptStore:
     # ------------------------------------------------------------------
 
     def _connect(self):
-        return open_connection(self._db_path, busy_timeout_ms=15000)
+        return self._managed_conn()
 
     def _ensure_schema(self) -> None:
-        with self._connect() as con:
+        if schema_migrated("concept_graph", self._db_path):
+            return
+        with open_connection(self._db_path, busy_timeout_ms=15000) as con:
             con.executescript(_DDL)
             run_columns = {
                 row["name"]
@@ -168,6 +177,7 @@ class ConceptStore:
             }
             if "chunk_id" not in evidence_columns:
                 con.execute("ALTER TABLE evidence ADD COLUMN chunk_id TEXT")
+        mark_schema_migrated("concept_graph", self._db_path)
 
     # ------------------------------------------------------------------
     # Concepts

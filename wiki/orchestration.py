@@ -19,7 +19,7 @@ from .utils import parse_wiki_json, safe_filename
 from .reliability import PROCESS_RUNNER_ID, atomic_json
 from .schema import GENERATED_BY
 from .workflow import WikiWorkflow, _canonical_title, _read_frontmatter, _now
-from core.db import open_connection
+from core.db import SQLiteStoreMixin, mark_schema_migrated, schema_migrated
 from service.usage_service import UsageService
 
 
@@ -44,29 +44,35 @@ class WikiRunCancelled(RuntimeError):
     pass
 
 
-class WikiGenerationCache:
+class WikiGenerationCache(SQLiteStoreMixin):
     def __init__(self, workspace: str):
         root = os.path.join(os.path.abspath(workspace), ".bobodan", "wiki")
         os.makedirs(root, exist_ok=True)
         self.path = os.path.join(root, "cache.db")
-        with open_connection(self.path, wal=False) as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS generation_cache (
-                    cache_key TEXT PRIMARY KEY,
-                    pages_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+        self._init_sqlite_pool(self.path, wal=False)
+        if not schema_migrated("wiki_cache", self.path):
+            with self._managed_conn() as connection:
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS generation_cache (
+                        cache_key TEXT PRIMARY KEY,
+                        pages_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                """)
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_wiki_gen_cache_created ON generation_cache(created_at DESC)"
                 )
-            """)
+            mark_schema_migrated("wiki_cache", self.path)
 
     def get(self, key: str) -> list[dict[str, Any]] | None:
-        with open_connection(self.path, wal=False) as connection:
+        with self._managed_conn() as connection:
             row = connection.execute(
                 "SELECT pages_json FROM generation_cache WHERE cache_key = ?", (key,),
             ).fetchone()
         return json.loads(row[0]) if row else None
 
     def put(self, key: str, pages: list[dict[str, Any]]) -> None:
-        with open_connection(self.path, wal=False) as connection:
+        with self._managed_conn() as connection:
             connection.execute(
                 "INSERT OR REPLACE INTO generation_cache(cache_key, pages_json, created_at) VALUES (?, ?, ?)",
                 (key, json.dumps(pages, ensure_ascii=False), _now()),

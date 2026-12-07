@@ -78,3 +78,12 @@ def _no_local_ollama(request, monkeypatch):
     if request.node.module.__name__.endswith("test_ollama_embedding"):
         return
     monkeypatch.setattr("rag.ollama.OllamaEmbeddingClient.check_health", lambda self: False)
+
+
+@pytest.fixture(autouse=True)
+def _close_pooled_sqlite_after_test():
+    """Ensure thread-local SQLite store connections close before Windows tmp_path cleanup."""
+    yield
+    from core.db import close_all_connections
+
+    close_all_connections()
