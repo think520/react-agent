@@ -30,36 +30,48 @@
 
 ## 界面预览
 
-下面的截图来自本仓库当前工作区的真实运行结果。截图中的资料、会话和知识图谱使用本地示例数据，不代表新安装后的默认数据。
+下面的截图来自当前版本（v2.2 极简界面）前端的真实渲染结果。图中的资料、会话、检索状态与知识图谱均为本地示例数据，不代表新安装后的默认数据。
 
 <p align="center">
-  <img src="docs/assets/screenshots/01-chat-home.png" alt="Bobodan Chat 首页" width="960" />
+  <img src="docs/assets/screenshots/01-chat-home.png" alt="Bobodan Chat 有证据边界的流式问答" width="960" />
 </p>
 
-<p align="center"><strong>Chat · 从今天想学什么开始</strong><br />在同一个工作区里选择资料、提问，并查看回答的来源边界。</p>
+<p align="center"><strong>Chat · 有证据边界的流式问答</strong><br />在同一个工作区里围绕本地资料提问，直观展示过程摘要、行内引用角标与原文来源边界。</p>
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/screenshots/02-library.png" alt="Bobodan Library 资料库" />
-      <p align="center"><strong>Library · 阅读原始资料</strong><br />页内直接看原件，或按 heading、页码、slide 定位并保留原文上下文。</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/assets/screenshots/03-practice.png" alt="Bobodan Practice 练习" />
-      <p align="center"><strong>Practice · 用题目检验理解</strong><br />从资料或主题生成题目，提交后记录批改结果和来源。</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/assets/screenshots/04-review.png" alt="Bobodan Review 今日复习" />
-      <p align="center"><strong>Review · 把薄弱点练熟</strong><br />将到期知识点、错题和薄弱点合并到复习队列。</p>
+      <img src="docs/assets/screenshots/06-rag-status.png" alt="Bobodan RAG 检索能力与显式降级状态" />
+      <p align="center"><strong>RAG 检索能力 · 状态可见与显式降级</strong><br />未启用向量检索时自动切换为纯关键词模式（<code>fts_only</code>），并在界面透明说明原因与恢复建议。</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/screenshots/05-knowledge-map.png" alt="Bobodan Knowledge Map 知识地图" />
-      <p align="center"><strong>Knowledge Map · 查看概念关系</strong><br />候选概念先审查，确认后才进入正式图谱。</p>
+      <p align="center"><strong>Knowledge Map · 查看概念关系</strong><br />以交互式画布展示已审查概念与有向关系；候选概念先经确认，才进入正式图谱。</p>
     </td>
   </tr>
 </table>
+
+<details>
+<summary><strong>查看更多页面预览（Library 资料库 · Practice 练习 · Review 今日复习）</strong></summary>
+
+<table>
+  <tr>
+    <td width="33.3%" valign="top">
+      <img src="docs/assets/screenshots/02-library.png" alt="Bobodan Library 资料库" />
+      <p align="center"><strong>Library · 阅读原始资料</strong><br />页内直接看原件，或按 heading、页码、slide 定位并保留原文上下文。</p>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/assets/screenshots/03-practice.png" alt="Bobodan Practice 练习" />
+      <p align="center"><strong>Practice · 用题目检验理解</strong><br />从资料或主题生成题目，提交后记录批改结果和来源。</p>
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/assets/screenshots/04-review.png" alt="Bobodan Review 今日复习" />
+      <p align="center"><strong>Review · 把薄弱点练熟</strong><br />将到期知识点、错题和薄弱点合并到复习队列。</p>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 <a id="overview"></a>
 
