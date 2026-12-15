@@ -87,7 +87,10 @@
 | **`bobodan`** | `degraded_fts_only` | 6 | - | 0.000 | 1.000 | 1.000 | - | **1.000** |
 | **`bobodan`** | `degraded_unavailable` | 6 | **0.000** | 0.000 | 0.000 | **1.000** | - | - |
 
-- 关键发现：`LocalEvidencePolicy` 将 `degraded_unavailable`（无索引）越界率从 `0.667` 直接压至 **`0.000`**，并将整体越界率腰斩（`0.750 → 0.375`）；`unanswerable` 仍存 `0.600` 越界主要源于 FTS5 2-gram OR 检索对同领域词的字面误命中，是后续引入相关性阈值/Reranker 的明确改进方向。
+- 关键发现：`LocalEvidencePolicy` 将 `degraded_unavailable`（无索引）越界率从 `0.667` 直接压至 **`0.000`**，并将整体越界率腰斩（`0.750 → 0.375`）；`unanswerable` 仍存 `0.600` 越界主要源于 FTS5 2-gram OR 检索对同领域词的字面误命中。
+- **2026-12-15 针对性整改（离线验证通过，待复跑实时模型刷新上表）**：
+  1. **出题选项偏置与去重**：首轮 `quiz_review.md` 暴露出 37 道单选题中 27 道答案为 `B`（0 道 `D`）且存在镜像重复 chunk 与同主题重复题干；已在 `quiz/generator.py` 加入 `rebalance_single_choice`（确定性选项洗牌，自动避让「以上都不对」类自指选项与解析含字母引用的题目）、正文哈希 chunk 去重与题干相似度过滤，并在 `quiz/pipeline.py` 逐题透传 `focus_topic / preferred_type / preferred_difficulty / avoid_questions`。
+  2. **`fts_only` 弱命中证据门控**：新增 `rag/evidence_quality.py`（剥离「根据我的资料」类对话前缀 + 尺度无关的词项覆盖度评估），在不损伤底层 `search_fts5` 召回的前提下，于 `KBService.search` / `kb_seed_for` / `rag_search` / `LocalEvidencePolicy` 贯通 `evidence_status="weak_hit"`。离线全量 152 条基准核验结果：`e2e_rag_cases` 库内 32/32 全部 `found`、库外 `unanswerable` **10/10 全部拦截为 `weak_hit`**，`recall_cases_v2` 40/40 与 `recall_long_doc_cases` 40/40 均零误杀（回归见 `tests/test_fts_evidence_gating.py`）。
 
 ### 2.5 官方 RGB 中文公开基准（40 组 = 80 次对话全量 · `chen700564/RGB`）
 

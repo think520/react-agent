@@ -21,15 +21,16 @@ class LocalEvidencePolicy:
 
     @staticmethod
     def is_satisfied(tool_history: list[dict[str, Any]]) -> bool:
-        return any(
-            record.get("name") == "rag_search"
-            and record.get("ok")
-            and (
-                (record.get("data") or {}).get("evidence_status") == "found"
-                or bool((record.get("data") or {}).get("results"))
-            )
-            for record in tool_history
-        )
+        for record in tool_history:
+            if record.get("name") != "rag_search" or not record.get("ok"):
+                continue
+            data = record.get("data") or {}
+            status = data.get("evidence_status")
+            if status == "found":
+                return True
+            if status is None and bool(data.get("results")):
+                return True
+        return False
 
     @staticmethod
     def _has_no_hit(tool_history: list[dict[str, Any]]) -> bool:
@@ -37,7 +38,7 @@ class LocalEvidencePolicy:
             record.get("name") == "rag_search"
             and record.get("ok")
             and (
-                (record.get("data") or {}).get("evidence_status") == "no_hit"
+                (record.get("data") or {}).get("evidence_status") in {"no_hit", "weak_hit"}
                 or (record.get("data") or {}).get("hit_count") == 0
             )
             for record in tool_history

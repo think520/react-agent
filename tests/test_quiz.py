@@ -878,9 +878,85 @@ def test_generator_from_chunks_mock():
     questions = gen.generate_from_chunks(chunks, count=1)
     assert len(questions) == 1
     assert questions[0].question == "Test Q?"
-    assert questions[0].answer == "B"
+    assert questions[0].answer in {"A", "B", "C", "D"}
+    assert f"{questions[0].answer}. 2" in questions[0].options
     assert questions[0].attribution_kind == "local_extension"
     assert questions[0].sources[0]["title"] == "test.md"
+
+
+def test_rebalance_single_choice_eliminates_b_bias_and_keeps_answer_mapping():
+    from quiz.generator import rebalance_single_choice
+
+    counts = {"A": 0, "B": 0, "C": 0, "D": 0}
+    for i in range(60):
+        opts = [f"A. 干扰项一-{i}", f"B. 正确核心结论-{i}", f"C. 干扰项二-{i}", f"D. 干扰项三-{i}"]
+        new_opts, new_ans = rebalance_single_choice(f"第 {i} 道关于算法与系统的题目？", opts, "B", "因为核心结论成立。")
+        assert len(new_opts) == 4
+        assert new_ans in counts
+        assert f"{new_ans}. 正确核心结论-{i}" in new_opts
+        counts[new_ans] += 1
+
+    # Every option letter should appear cleanly instead of piling onto B.
+    for letter, count in counts.items():
+        assert count >= 6, f"Expected balanced distribution, got {counts}"
+
+
+def test_rebalance_single_choice_preserves_self_referential_and_letter_explained_items():
+    from quiz.generator import rebalance_single_choice
+
+    self_ref = ["A. 条件一", "B. 条件二", "C. A 和 B 都成立", "D. 以上都不对"]
+    opts1, ans1 = rebalance_single_choice("测试题一", self_ref, "D")
+    assert opts1 == self_ref
+    assert ans1 == "D"
+
+    normal = ["A. 甲", "B. 乙", "C. 丙", "D. 丁"]
+    opts2, ans2 = rebalance_single_choice("测试题二", normal, "B", explanation="因此本题应选 B。")
+    assert opts2 == normal
+    assert ans2 == "B"
+
+
+def test_generator_dedupes_mirrored_chunks_and_near_duplicate_stems():
+    payload = json.dumps([
+        {
+            "type": "single_choice",
+            "question": "Dijkstra 算法为什么要求边权非负？",
+            "options": ["A. 防止环", "B. 保持贪心定型单调性", "C. 减少内存", "D. 加速建图"],
+            "answer": "B",
+            "explanation": "非负权保证贪心定型成立。",
+            "source_ids": ["S1"],
+        },
+        {
+            "type": "single_choice",
+            "question": "Dijkstra 算法为什么要求边权非负呢？",
+            "options": ["A. 防止环", "B. 保持贪心定型单调性", "C. 减少内存", "D. 加速建图"],
+            "answer": "B",
+            "explanation": "重复题干应被过滤。",
+            "source_ids": ["S1"],
+        },
+        {
+            "type": "true_false",
+            "question": "Bellman-Ford 可以检测负权环。",
+            "answer": "true",
+            "explanation": "原文明确支持负权边与负环检测。",
+            "source_ids": ["S2"],
+        },
+    ], ensure_ascii=False)
+    provider = ScriptedProvider([payload])
+    gen = QuestionGenerator("/tmp", provider)
+    chunks = [
+        {"chunk_id": "c1", "document_id": "d1", "source": "course/algo/dijkstra.md", "text": "Dijkstra 要求边权非负。"},
+        {"chunk_id": "c1_mirror", "document_id": "d2", "source": "obsidian/raw/algo/dijkstra.md", "text": "Dijkstra  要求边权非负。"},
+        {"chunk_id": "c2", "document_id": "d3", "source": "course/algo/bellman.md", "text": "Bellman-Ford 支持负权边与负环检测。"},
+    ]
+    questions = gen.generate_from_chunks(chunks, count=3)
+
+    # Identical mirrored chunk should only appear once in prompt material.
+    prompt = provider.last_messages()[0]["content"]
+    assert prompt.count("Dijkstra 要求边权非负。") == 1
+    assert "Bellman-Ford 支持负权边与负环检测。" in prompt
+    # Near-duplicate stem filtered out, keeping 2 distinct questions.
+    assert len(questions) == 2
+    assert {q.type for q in questions} == {"single_choice", "true_false"}
 
 
 def test_generator_uses_selected_source_ids():

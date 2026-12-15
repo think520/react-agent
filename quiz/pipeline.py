@@ -184,6 +184,7 @@ def run_question_pipeline(
 
     store = QuizStore(workspace)
     question_ids: list[int] = []
+    emitted_stems: list[str] = []
     total = len(plan)
     for index, item in enumerate(plan):
         if cancel_token is not None and cancel_token.is_cancelled():
@@ -200,6 +201,10 @@ def run_question_pipeline(
                 # W1 E5：个性化只调**讲法与难度偏好**，永远不参与来源绑定
                 # （题目来源仍由检索到的 chunk 决定，见 generate_from_chunks）。
                 generator.personalization_context = personalization or ""
+                generator.focus_topic = item.topic
+                generator.preferred_type = item.question_type
+                generator.preferred_difficulty = item.difficulty
+                generator.avoid_questions = list(emitted_stems)
             if generator is None:
                 generated: list[Any] = []
             else:
@@ -215,6 +220,7 @@ def run_question_pipeline(
         question = generated[0]
         question.id = store.add_question(question)
         question_ids.append(question.id)
+        emitted_stems.append(question.question)
         # 先落库再发事件：事件到达时题库里已经有这道题（"每题就绪即渲染"）。
         emit({
             "event": "quiz_question_emitted",

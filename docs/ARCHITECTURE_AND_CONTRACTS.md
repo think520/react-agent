@@ -79,6 +79,7 @@ service/
 
 rag/
   sqlite_store.py         documents/chunks/FTS5 真相源；中文 CJK 2-gram
+  evidence_quality.py     fts_only 弱命中词项覆盖评估与对话前缀剥离
   qdrant_store.py         可降级的向量索引
   hybrid.py               vector + FTS5 → RRF
   directory.py            文档级路由
@@ -128,7 +129,7 @@ web/frontend/             React 19 桌面 UI；Zustand 跨页状态；路由按�
 ### RAG
 
 - SQLite `knowledge.db` 是唯一 RAG 真相源；不存在时返回 `retrieval_mode="unavailable"`，不回退旧 JSON。
-- 无向量能力时返回 `fts_only`，前端必须让降级可见。
+- 无向量能力时返回 `fts_only`，前端必须让降级可见；`fts_only` 模式下由 `rag/evidence_quality.py::assess_fts_evidence_strength` 判定词项覆盖充分度，泛词擦边标为 `evidence_status="weak_hit"`（不截断底层 `search_fts5` 召回，但预检索跳过、`rag_search` 不发误导性引用卡、`LocalEvidencePolicy` 强制要求「资料库中未找到直接依据」声明）。
 - FTS5 索引含 NFKC/casefold 和中文 2-gram 搜索文本；旧索引在打开时按需迁移重建。
 - RetrievalOrchestrator 按 workspace + RAG 配置缓存；缓存连接跨线程使用时必须由管线锁保护，reset 前必须清缓存。
 - `document_id` 是资料稳定 ID；新概念证据尽量带 `chunk_id`。旧证据可空，不强制模糊回填。
@@ -150,7 +151,7 @@ web/frontend/             React 19 桌面 UI；Zustand 跨页状态；路由按�
 
 ### 练习和复习
 
-- Question 的来源由检索结果确定性保存，模型只能选择 `source_ids`，不能自行编造来源。
+- Question 的来源由检索结果确定性保存，模型只能选择 `source_ids`，不能自行编造来源；生成单选题经 `quiz/generator.py::rebalance_single_choice` 确定性均衡选项位置（自动跳过自指选项及解析含字母引用的题目），输入 chunk 按正文指纹去重、批内与逐题管线按题干相似度去重，且 `run_question_pipeline` 透传计划的子主题、题型、难度与前序已出题干。
 - 批改解析失败重试一次；仍失败返回 `grading_unavailable`，不能记为答错。
 - 错题重练使用「原题 + 用户错误答案 + 原文证据」生成不同问法，不能只重放原题。
 - 复习调度使用保守 SM-2：首次 1 天、第二次 6 天、之后按 ease factor 增长；答错重置为 1 天，ease 最低 1.3。

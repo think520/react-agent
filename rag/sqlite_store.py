@@ -796,8 +796,10 @@ def _build_fts_query(query: str) -> str:
       - 每个 token 整体加一层引号，引号内的 `* ( ) : AND OR NOT NEAR` 全是字面量；
       - 完全不含词字符的 token（例如 `***`）直接丢掉，不生成残破表达式。
     """
+    from rag.evidence_quality import strip_retrieval_lead_in
+
     sanitized = _CONTROL_CHARS.sub(" ", str(query or ""))
-    normalized = unicodedata.normalize("NFKC", sanitized).casefold().strip()
+    normalized = strip_retrieval_lead_in(sanitized).casefold().strip()
     tokens = list(dict.fromkeys([*normalized.split(), *_cjk_bigrams(normalized)]))
     atoms: list[str] = []
     for token in tokens:

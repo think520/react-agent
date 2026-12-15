@@ -174,8 +174,14 @@ def test_core_loop_survives_import_practice_review_and_restart(live):
         assert document_id in sources, f"question lost its source: {question}"
 
     by_type = {q["type"]: q for q in generated["questions"]}
-    choice_id = by_type["single_choice"]["id"]
+    choice_q = by_type["single_choice"]
+    choice_id = choice_q["id"]
     short_id = by_type["short_answer"]["id"]
+    correct_letter = next(
+        opt.split(".", 1)[0].strip()
+        for opt in choice_q["options"]
+        if "贪心" in opt
+    )
 
     # 4. 练习：选择题确定性批改，简答题走模型批改。
     session = _ok(client.post("/api/quiz/sessions", headers=headers, json={"count": 2, "question_ids": question_ids}))
@@ -183,14 +189,14 @@ def test_core_loop_survives_import_practice_review_and_restart(live):
     calls_before = provider.call_count
 
     first = _ok(client.post("/api/quiz/answers", headers=headers, json={
-        "practice_session_id": session_id, "question_id": choice_id, "answer": "B",
+        "practice_session_id": session_id, "question_id": choice_id, "answer": correct_letter,
     }))
     assert first["is_correct"] is True, first
     assert provider.call_count == calls_before, "single choice must not call the model"
 
     # 同一题再交一次：只算一条证据，不推进调度。
     again = _ok(client.post("/api/quiz/answers", headers=headers, json={
-        "practice_session_id": session_id, "question_id": choice_id, "answer": "B",
+        "practice_session_id": session_id, "question_id": choice_id, "answer": correct_letter,
     }))
     assert again["is_correct"] is True, again
 
@@ -271,9 +277,14 @@ def test_library_context_does_not_leak_across_libraries(live):
     provider.queue(json.dumps(GENERATED[:1], ensure_ascii=False))
     generated = _ok(client.post("/api/quiz/questions", headers=headers_a, json={"query": "Dijkstra 算法", "count": 1}))
     question_id = generated["question_ids"][0]
+    wrong_letter = next(
+        opt.split(".", 1)[0].strip()
+        for opt in generated["questions"][0]["options"]
+        if "贪心" not in opt
+    )
     session = _ok(client.post("/api/quiz/sessions", headers=headers_a, json={"count": 1, "question_ids": [question_id]}))
     _ok(client.post("/api/quiz/answers", headers=headers_a, json={
-        "practice_session_id": session["practice_session_id"], "question_id": question_id, "answer": "A",
+        "practice_session_id": session["practice_session_id"], "question_id": question_id, "answer": wrong_letter,
     }))
 
     library_b = _ok(client.post("/api/libraries", json={"name": "Other", "parent_path": str(live["parent"])}))

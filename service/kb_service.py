@@ -866,7 +866,21 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
             material_results = [item for item in merged if item.get("collection") == "material"]
             if wiki_results and material_results:
                 merged = wiki_results[:2] + material_results + wiki_results[2:]
-        return _ok(results=merged[:requested_top_k], **retrieval_status)
+        final_results = merged[:requested_top_k]
+        evidence_status = "found" if final_results else "no_hit"
+        evidence_reason = ""
+        if final_results and not retrieval_status.get("semantic_available"):
+            from rag.evidence_quality import assess_fts_evidence_strength
+
+            evidence_status, evidence_reason = assess_fts_evidence_strength(
+                query.strip(), final_results
+            )
+        return _ok(
+            results=final_results,
+            evidence_status=evidence_status,
+            evidence_reason=evidence_reason,
+            **retrieval_status,
+        )
 
     # --- Reset ---
 

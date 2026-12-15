@@ -1,9 +1,12 @@
+import hashlib
 import json
 import logging
+import random
 import re
 import unicodedata
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
+from typing import Sequence
 
 from rag.retriever import search_index
 
@@ -45,6 +48,8 @@ QUESTION_GENERATION_PROMPT = """你是一个题目生成器。请根据末尾提
 7. 分配难度：easy、medium、hard
 8. 每道题提供 source_ids，只能选择课程材料中实际出现的来源编号
 9. 所有内容用中文
+10. 解析直接说明知识原理，不要引用选项字母（例如不要写“选 B”）
+11. 生成多道题时应覆盖不同知识点或侧面，避免重复考察同一结论
 
 严格按以下 JSON 数组格式输出，不要添加 markdown 代码块或其他文字：
 [
@@ -65,7 +70,7 @@ QUESTION_GENERATION_PROMPT = """你是一个题目生成器。请根据末尾提
 
 个性化要求：
 {personalization}
-
+{constraints}
 课程材料：
 {material}"""
 
@@ -123,6 +128,114 @@ def _validate_question(item: dict) -> bool:
     return True
 
 
+_OPTION_PREFIX_RE = re.compile(r"^\s*([A-Ha-h])\s*([.、,，)）:：])\s*(.*)$")
+_SELF_REF_OPTION_RE = re.compile(
+    r"以上(?:都|均|全|选项|说法|各项)|都不对|均正确|均错误|全对|全错|"
+    r"all of the above|none of the above|both\s+[A-H]\s+and\s+[A-H]|"
+    r"(?<![A-Za-z])[A-H]\s*[和与及、/]\s*[A-H](?![A-Za-z])",
+    re.IGNORECASE,
+)
+_EXPLANATION_LETTER_REF_RE = re.compile(
+    r"(?:选项|答案[是为]?|应选|故选|选)\s*[A-Ha-h](?![A-Za-z0-9])|"
+    r"(?<![A-Za-z0-9])[A-H]\s*(?:选项|项|正确|错误|不对)",
+)
+
+
+def rebalance_single_choice(
+    question_text: str,
+    options: list[str],
+    answer: str,
+    explanation: str = "",
+) -> tuple[list[str], str]:
+    """Deterministically shuffle single-choice options to eliminate LLM answer-position bias.
+
+    Skips shuffling when options self-reference other letters (e.g. "以上都对") or
+    when the explanation explicitly refers to an option letter.
+    """
+    if not options or len(options) < 2 or len(options) > 8:
+        return list(options), answer
+    ans_letter = unicodedata.normalize("NFKC", str(answer or "")).strip().upper()
+    if len(ans_letter) != 1 or not ("A" <= ans_letter <= "H"):
+        return list(options), answer
+    ans_idx = ord(ans_letter) - ord("A")
+    if ans_idx >= len(options):
+        return list(options), answer
+    if explanation and _EXPLANATION_LETTER_REF_RE.search(explanation):
+        return list(options), ans_letter
+
+    parsed_bodies: list[str] = []
+    had_labels = False
+    for opt in options:
+        text = str(opt or "").strip()
+        match = _OPTION_PREFIX_RE.match(text)
+        if match:
+            had_labels = True
+            body = match.group(3).strip()
+        else:
+            body = text
+        if not body or _SELF_REF_OPTION_RE.search(body):
+            return list(options), ans_letter
+        parsed_bodies.append(body)
+
+    # Deduplicate check: if option bodies are not distinct, don't scramble blindly
+    if len({b.casefold() for b in parsed_bodies}) < len(parsed_bodies):
+        return list(options), ans_letter
+
+    seed_material = f"{question_text}\n" + "\n".join(parsed_bodies)
+    seed = int.from_bytes(hashlib.sha256(seed_material.encode("utf-8")).digest()[:8], "big")
+    order = list(range(len(parsed_bodies)))
+    random.Random(seed).shuffle(order)
+
+    new_options: list[str] = []
+    new_answer = ans_letter
+    for new_pos, old_pos in enumerate(order):
+        letter = chr(ord("A") + new_pos)
+        body = parsed_bodies[old_pos]
+        new_options.append(f"{letter}. {body}" if had_labels else body)
+        if old_pos == ans_idx:
+            new_answer = letter
+    return new_options, new_answer
+
+
+def _dedupe_chunks_by_text(chunks: Sequence[dict]) -> list[dict]:
+    """Deduplicate identical chunk texts (e.g. synced mirrors) while preserving rank order."""
+    seen_hashes: set[str] = set()
+    unique: list[dict] = []
+    for chunk in chunks:
+        raw = str(chunk.get("text") or "")
+        normalized = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", raw)).strip()
+        if normalized:
+            digest = hashlib.sha1(normalized.encode("utf-8")).hexdigest()
+            if digest in seen_hashes:
+                continue
+            seen_hashes.add(digest)
+        unique.append(chunk)
+    return unique
+
+
+def _is_near_duplicate_stem(
+    candidate: str,
+    existing: Sequence[str],
+    threshold: float = 0.78,
+) -> bool:
+    cand_norm = QuestionGenerator._normalized_label(candidate)
+    if not cand_norm:
+        return False
+    for prior in existing:
+        prior_norm = QuestionGenerator._normalized_label(prior)
+        if not prior_norm:
+            continue
+        if cand_norm == prior_norm:
+            return True
+        if min(len(cand_norm), len(prior_norm)) >= 10 and (
+            cand_norm in prior_norm or prior_norm in cand_norm
+        ):
+            return True
+        if SequenceMatcher(None, cand_norm, prior_norm).ratio() >= threshold:
+            return True
+    return False
+
+
 class QuestionGenerator:
     def __init__(self, workspace: str, llm_provider):
         self.workspace = workspace
@@ -130,12 +243,33 @@ class QuestionGenerator:
         self.resolved_query = ""
         self.failure_kind = ""
         self.personalization_context = ""
+        self.focus_topic = ""
+        self.preferred_type = ""
+        self.preferred_difficulty = ""
+        self.avoid_questions: list[str] = []
+
+    def _plan_constraints_block(self) -> str:
+        lines: list[str] = []
+        if self.focus_topic:
+            lines.append(f"本题聚焦知识点：{self.focus_topic}")
+        if self.preferred_type in ("single_choice", "true_false", "short_answer"):
+            lines.append(f"优先使用题型：{self.preferred_type}")
+        if self.preferred_difficulty in ("easy", "medium", "hard"):
+            lines.append(f"目标难度：{self.preferred_difficulty}")
+        avoid = [q.strip() for q in (self.avoid_questions or []) if str(q).strip()]
+        if avoid:
+            bullet_list = "；".join(avoid[-8:])
+            lines.append(f"避免与以下已出题干重复或高度雷同：{bullet_list}")
+        if not lines:
+            return ""
+        return "\n出题约束：\n" + "\n".join(lines) + "\n"
 
     def _question_items(self, material: str, count: int) -> list[dict]:
         prompt = QUESTION_GENERATION_PROMPT.format(
             count=count,
             material=material,
-            personalization=self.personalization_context or "无。按资料本身生成题目。",
+            personalization=(self.personalization_context or "").strip() or "无。按资料本身生成题目。",
+            constraints=self._plan_constraints_block(),
         )
         for attempt in range(2):
             try:
@@ -225,9 +359,10 @@ class QuestionGenerator:
         if not chunks:
             return []
 
-        # Build material text from chunks (sorted deterministically for KV prefix cache reuse)
+        # Deduplicate mirrored chunks before slicing, then sort deterministically for KV cache reuse
+        deduped_chunks = _dedupe_chunks_by_text(chunks)
         selected_chunks = sorted(
-            chunks[:10],
+            deduped_chunks[:10],
             key=lambda c: (
                 str(c.get("document_id") or ""),
                 str(c.get("chunk_id") or ""),
@@ -256,9 +391,13 @@ class QuestionGenerator:
 
         parsed = self._question_items(material, count)
         questions = []
+        seen_stems: list[str] = list(self.avoid_questions or [])
         for item in parsed:
             if not _validate_question(item):
                 logger.warning("Skipping invalid question item: %s", item.get("question", "?"))
+                continue
+            if _is_near_duplicate_stem(str(item["question"]), seen_stems):
+                logger.info("Skipping near-duplicate generated question: %s", item.get("question", "?"))
                 continue
             selected_sources = [
                 source_refs[source_id]
@@ -268,12 +407,21 @@ class QuestionGenerator:
             if not selected_sources:
                 selected_sources = list(source_refs.values())[:3]
 
+            q_options = list(item.get("options", []))
+            q_answer = item["answer"]
+            q_explanation = item.get("explanation", "")
+            if item["type"] == "single_choice":
+                q_options, q_answer = rebalance_single_choice(
+                    item["question"], q_options, q_answer, q_explanation
+                )
+
+            seen_stems.append(str(item["question"]))
             questions.append(Question(
                 type=item["type"],
                 question=item["question"],
-                options=item.get("options", []),
-                answer=item["answer"],
-                explanation=item.get("explanation", ""),
+                options=q_options,
+                answer=q_answer,
+                explanation=q_explanation,
                 concepts=item.get("concepts", []),
                 difficulty=item.get("difficulty", "medium"),
                 source=selected_sources[0]["title"] if selected_sources else "",
@@ -298,13 +446,24 @@ class QuestionGenerator:
         for index in range(len(sources), 0, -1):
             material = material.replace(f"[Web source {index}:", f"[来源 S{index}:")
         questions = []
+        seen_stems: list[str] = list(self.avoid_questions or [])
         for item in self._question_items(material, count):
+            if _is_near_duplicate_stem(str(item["question"]), seen_stems):
+                continue
             selected_sources = [source_refs[value] for value in item.get("source_ids", []) if value in source_refs]
             if not selected_sources:
                 selected_sources = list(source_refs.values())[:3]
+            q_options = list(item.get("options", []))
+            q_answer = item["answer"]
+            q_explanation = item.get("explanation", "")
+            if item["type"] == "single_choice":
+                q_options, q_answer = rebalance_single_choice(
+                    item["question"], q_options, q_answer, q_explanation
+                )
+            seen_stems.append(str(item["question"]))
             questions.append(Question(
-                type=item["type"], question=item["question"], options=item.get("options", []),
-                answer=item["answer"], explanation=item.get("explanation", ""),
+                type=item["type"], question=item["question"], options=q_options,
+                answer=q_answer, explanation=q_explanation,
                 concepts=item.get("concepts", []), difficulty=item.get("difficulty", "medium"),
                 source=selected_sources[0]["title"] if selected_sources else "",
                 attribution_kind="web" if selected_sources else "unverified",
@@ -408,12 +567,19 @@ class QuestionGenerator:
             for source_id in item.get("source_ids", [])
             if source_id in source_refs
         ] or list(source_refs.values())[:3]
+        q_options = list(item.get("options", []))
+        q_answer = item["answer"]
+        q_explanation = item.get("explanation", "")
+        if item["type"] == "single_choice":
+            q_options, q_answer = rebalance_single_choice(
+                item["question"], q_options, q_answer, q_explanation
+            )
         return Question(
             type=item["type"],
             question=item["question"],
-            options=item.get("options", []),
-            answer=item["answer"],
-            explanation=item.get("explanation", ""),
+            options=q_options,
+            answer=q_answer,
+            explanation=q_explanation,
             concepts=item.get("concepts") or original.concepts,
             difficulty=item.get("difficulty", original.difficulty),
             source=selected_sources[0]["title"] if selected_sources else original.source,

@@ -63,11 +63,19 @@ def rag_search(
                 },
             )
 
-        results = result["results"]
+        raw_results = result["results"]
+        evidence_status = result.get("evidence_status") or ("found" if raw_results else "no_hit")
+        evidence_reason = result.get("evidence_reason") or ""
+        is_weak_hit = evidence_status == "weak_hit"
+        # Weak lexical-only hits under fts_only are not exposed as citable local evidence,
+        # preventing misleading citation cards and enforcing LocalEvidencePolicy disclosure.
+        results = [] if is_weak_hit else raw_results
         data = {
             "results": results,
             "hit_count": len(results),
-            "evidence_status": "found" if results else "no_hit",
+            "weak_hit_count": len(raw_results) if is_weak_hit else 0,
+            "evidence_status": evidence_status,
+            "evidence_reason": evidence_reason,
             "retrieval_mode": result.get("retrieval_mode"),
             "resolved_mode": result.get("resolved_mode"),
             "semantic_available": result.get("semantic_available"),
@@ -107,7 +115,15 @@ def rag_search(
             },
         }]
 
-        content = json.dumps(data, ensure_ascii=False, indent=2) + "\n\n" + format_search_results(results)
+        if is_weak_hit:
+            content = (
+                json.dumps(data, ensure_ascii=False, indent=2)
+                + "\n\n注意：当前处于纯关键词检索模式（fts_only），本地资料库仅出现少量泛词字面重合，"
+                "未命中问题中的核心术语，不足以作为直接本地依据。请以「资料库中未找到直接依据，以下为通用知识。」"
+                "开头明确声明，不要将无关资料表述为你的本地出处。"
+            )
+        else:
+            content = json.dumps(data, ensure_ascii=False, indent=2) + "\n\n" + format_search_results(results)
         unreadable = int(data["grep_unreadable"] or 0)
         if unreadable:
             # P1-22: without this the model reads an empty result as “the material

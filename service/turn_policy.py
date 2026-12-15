@@ -167,6 +167,8 @@ def kb_seed_for(
         return ""
     if not result.get("ok"):
         return ""
+    if result.get("evidence_status") == "weak_hit":
+        return ""
     return build_kb_seed_block(result.get("results") or [])
 
 

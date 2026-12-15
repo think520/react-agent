@@ -423,3 +423,28 @@ def test_the_emitted_question_carries_what_a_card_needs(monkeypatch, tmp_path):
     assert payload["options"] == ["A. 甲", "B. 乙"], payload
     assert payload["type"] == "single_choice", payload
     assert payload["difficulty"] == "hard", payload
+
+
+def test_pipeline_forwards_plan_constraints_and_emitted_stems(monkeypatch, tmp_path):
+    """逐题生成必须透传计划里的子主题、题型、难度，并把前序已出题干传给后续轮次防重复。"""
+    from tests.llm_fake import ScriptedProvider
+
+    _stub_explore(monkeypatch, [{"chunk_id": "c1", "text": "极限与连续的定义与性质……", "document_id": "doc-1"}])
+    llm = ScriptedProvider([
+        PLAN_JSON,
+        _question_json("极限的定义"),
+        '[{"type": "short_answer", "question": "简述极限与连续的区别。", "answer": "连续要求函数值等于极限值", "explanation": "定义不同。", "concepts": ["极限与连续"], "difficulty": "medium"}]',
+    ])
+
+    outcome = run_question_pipeline(workspace=str(tmp_path), topic="极限", count=2, llm=llm)
+    assert outcome["ok"] is True
+    assert len(outcome["question_ids"]) == 2
+    assert llm.call_count == 3
+    first_q_prompt = llm.requests[1]["messages"][0]["content"]
+    second_q_prompt = llm.requests[2]["messages"][0]["content"]
+    assert "本题聚焦知识点：极限的定义" in first_q_prompt
+    assert "优先使用题型：single_choice" in first_q_prompt
+    assert "目标难度：easy" in first_q_prompt
+    assert "本题聚焦知识点：极限与连续" in second_q_prompt
+    assert "优先使用题型：short_answer" in second_q_prompt
+    assert "关于极限的定义，下列哪项正确？" in second_q_prompt
