@@ -17,6 +17,7 @@
 | 改资料库：文件树、分栏阅读、资料范围、归档 | [`LIBRARY_TREE_DESIGN.md`](LIBRARY_TREE_DESIGN.md) | `archive/` 里的旧资料库任务书 |
 | 改题库 / 练习 / 复习取题 | [`QUESTION_BANK_DESIGN.md`](QUESTION_BANK_DESIGN.md) | — |
 | 改流式请求、导入、后台任务的中止 | [`CANCELLATION_DESIGN.md`](CANCELLATION_DESIGN.md) | — |
+| 改 AgentLoop KV 缓存、上下文压缩或扫描 PDF / 图片 OCR | [`AGENT_CACHE_AND_OCR_PLAN.md`](AGENT_CACHE_AND_OCR_PLAN.md) | 换用外部 TS/Node Agent 框架 |
 | 改整库备份、恢复、迁移回滚或数据隐私边界 | [`../PRIVACY.md`](../PRIVACY.md) + [`ARCHITECTURE_AND_CONTRACTS.md`](ARCHITECTURE_AND_CONTRACTS.md) | 旧版「备份待交付」说法 |
 | 改 Agent 人格、教学风格 | [`PERSONA.md`](PERSONA.md) | 调研报告的 prompt 章节 |
 | 配置 MCP / Skills 扩展 | [`MCP.md`](MCP.md) / [`tools/skills.md`](tools/skills.md) | — |
@@ -76,6 +77,7 @@
 | [`LIBRARY_TREE_DESIGN.md`](LIBRARY_TREE_DESIGN.md) | 资料库文件树、分栏阅读、资料范围、归档与 AI 整理 |
 | [`QUESTION_BANK_DESIGN.md`](QUESTION_BANK_DESIGN.md) | 题库边界、组织、收藏、对话/复习联动、数据模型与验收 |
 | [`CANCELLATION_DESIGN.md`](CANCELLATION_DESIGN.md) | 协作取消的边界、原语与接线 |
+| [`AGENT_CACHE_AND_OCR_PLAN.md`](AGENT_CACHE_AND_OCR_PLAN.md) | 方案 A：AgentLoop KV 缓存优化（吸收 dsh / Pi / Manus / Claude Code 经验）与三层能力感知 PDF/图片 OCR 规划 |
 | [`PERSONA.md`](PERSONA.md) | 人格载体与优先级裁决 |
 | [`MCP.md`](MCP.md) / [`tools/skills.md`](tools/skills.md) | MCP 与 Skills 使用说明 |
 
