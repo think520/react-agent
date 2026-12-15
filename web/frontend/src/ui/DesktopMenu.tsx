@@ -83,7 +83,9 @@ export function DesktopMenu({
   const triangleIdleTimerRef = useRef<number | null>(null);
   const submenuAnchorRef = useRef<Point | null>(null);
   const openSubmenuIdRef = useRef<string | null>(null);
-  openSubmenuIdRef.current = openSubmenuId;
+  useEffect(() => {
+    openSubmenuIdRef.current = openSubmenuId;
+  }, [openSubmenuId]);
 
   const actionItems = useMemo(() => items.filter(isActionItem), [items]);
   const openSubmenuParent = useMemo(
