@@ -1,7 +1,9 @@
-import { AlertTriangle, CheckCircle2, Info, RotateCcw, Sparkles, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, RotateCcw, ScanText, Sparkles, X } from "lucide-react";
 
 import { describeImportOutcome } from "../lib/importSummary";
 import type { ImportBatchResult } from "../lib/api";
+
+const OCR_LIBRARY_EXT = /\.(pdf|docx?|pptx?)$/i;
 
 interface ImportReportPanelProps {
   results: ImportBatchResult[];
@@ -11,6 +13,7 @@ interface ImportReportPanelProps {
   onRetryFailed: () => void;
   onDismiss: () => void;
   onBatchExtract?: (filenames: string[]) => void;
+  onOpenForOcr?: (filename: string) => void;
 }
 
 /** 这一份要不要人管：解析失败 / 格式被拒 / 取消了。 */
@@ -32,6 +35,7 @@ export function ImportReportPanel({
   onRetryFailed,
   onDismiss,
   onBatchExtract,
+  onOpenForOcr,
 }: ImportReportPanelProps) {
   if (!results.length) return null;
   const attention = results.filter(needsAttention);
@@ -68,6 +72,12 @@ export function ImportReportPanel({
       <ul className="import-report-list">
         {ordered.map((item) => {
           const flagged = needsAttention(item);
+          const canJumpOcr = Boolean(
+            onOpenForOcr
+            && item.status === "imported"
+            && !item.searchable
+            && OCR_LIBRARY_EXT.test(item.filename || ""),
+          );
           return (
             <li className="import-report-row" data-testid="import-report-row" key={item.filename}>
               {flagged
@@ -77,6 +87,15 @@ export function ImportReportPanel({
                   : <CheckCircle2 size={14} className="import-report-icon is-ok" />}
               <span className="import-report-name">{item.filename}</span>
               <span className="text-faint">{describeImportOutcome(item)}</span>
+              {canJumpOcr && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  onClick={() => onOpenForOcr?.(item.filename)}
+                >
+                  <ScanText size={13} />去阅读器 OCR
+                </button>
+              )}
             </li>
           );
         })}

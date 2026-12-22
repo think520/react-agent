@@ -72,4 +72,17 @@ export const chatApi = {
       body: form,
     });
   },
+  ocrChatAttachment: (
+    file: File,
+    options: { confirmed: boolean; purpose?: "rich_layout_recognition" | "text_recognition" },
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("confirmed", options.confirmed ? "true" : "false");
+    form.append("purpose", options.purpose || "rich_layout_recognition");
+    return request<{ attachment: ChatAttachment }>("/api/chat/attachments/ocr", {
+      method: "POST",
+      body: form,
+    });
+  },
 };

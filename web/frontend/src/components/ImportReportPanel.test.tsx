@@ -82,3 +82,25 @@ it("没有可检索新资料时不显示提取概念按钮", () => {
   );
   expect(screen.queryByRole("button", { name: /提取概念/ })).toBeNull();
 });
+
+it("扫描版或未提取到文本的 PDF 提供去阅读器 OCR 入口，正常文档和不支持格式不显示", () => {
+  const onOpenForOcr = vi.fn();
+  render(
+    <ImportReportPanel
+      results={[
+        { filename: "good.md", status: "imported", searchable: true },
+        { filename: "scanned.pdf", status: "imported", searchable: false, extraction: "empty" },
+        { filename: "notes.exe", status: "rejected", reason: "unsupported_file_type" },
+      ]}
+      canRetry={false}
+      onRetryFailed={() => {}}
+      onDismiss={() => {}}
+      onOpenForOcr={onOpenForOcr}
+    />,
+  );
+
+  const buttons = screen.getAllByRole("button", { name: /去阅读器 OCR/ });
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0]);
+  expect(onOpenForOcr).toHaveBeenCalledWith("scanned.pdf");
+});

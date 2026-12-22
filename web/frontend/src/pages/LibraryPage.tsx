@@ -494,6 +494,21 @@ export function LibraryPage() {
               importDuplicatesAsCopies={importDuplicatesAsCopies} documentImportVersion={documentImportVersion} documentImportProgress={documentImportProgress} documentImportResults={documentImportResults}
               documentImportCanRetry={documentImportCanRetry} cancelDocumentImport={cancelDocumentImport} retryFailedImports={retryFailedImports} dismissImportReport={dismissImportReport}
               onBatchExtract={(filenames) => setBatchExtractFilenames(filenames)}
+              onOpenForOcr={(filename) => {
+                const targetName = filename.split(/[\\/]/).pop()?.toLocaleLowerCase() || filename.toLocaleLowerCase();
+                const found = documents.find((doc) => {
+                  const sourceBase = (doc.source || "").split(/[\\/]/).pop()?.toLocaleLowerCase() || "";
+                  const relBase = (doc.relative_path || "").split(/[\\/]/).pop()?.toLocaleLowerCase() || "";
+                  return doc.collection === "material" && (sourceBase === targetName || relBase === targetName);
+                });
+                if (found) {
+                  if (collection !== "material") selectCollection("material");
+                  selectDocument(found.document_id);
+                  dismissImportReport();
+                } else {
+                  setNotice(`请先在左侧资料树中打开「${filename}」，在阅读器顶栏点击「DeepSeek OCR 识别」。`);
+                }
+              }}
               tree={tree} treeCollapsed={treeCollapsed} setTreeCollapsed={setTreeCollapsed} selected={selected}
               selectedDocumentIds={selectedDocumentIds} uncoveredCount={uncoveredCount} notice={notice} confirmElement={confirmElement}
               syncSummary={syncSummary} syncingFolder={syncingFolder} setSyncSummary={setSyncSummary} maintenanceOpen={maintenanceOpen}

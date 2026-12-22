@@ -45,6 +45,9 @@ export interface ChatAttachment {
   text?: string;
   char_count?: number;
   truncated?: boolean;
+  ocr_method?: string;
+  page_count?: number;
+  warnings?: string[];
 }
 
 export interface ChatMessage {

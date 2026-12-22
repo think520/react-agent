@@ -8,6 +8,11 @@
 
 > 本节记录尚未发布的变更与历史条目；历史条目中的分支、提交和推送状态是撰写时快照。
 
+- **聊天贴图 / 扫描件一键 OCR 确认闭环与导入报告直达入口（2026-12-22）**：
+  - **聊天附件 OCR 确认流**：在 `lib/api/endpoints/chat.ts`、`lib/chatAttachments.ts` 与 `pages/ChatPage.tsx` 接入 `POST /api/chat/attachments/ocr`——拖入无文字层扫描 PDF（`attachment_extract_empty`）时自动弹出暖纸 `.hitl-card` 显式确认卡，图片附件旁提供「OCR 识字」按钮，确认后将扫描件/拍照题图转为文字附件（带 `OCR` 标记），使 `deepseek-chat` 等纯文本模型也能直接解题；未配 DeepSeek Key 时诚实引导直达「设置 → AI 与模型」，绝不静默上传。
+  - **导入报告扫描件跳转**：`ImportReportPanel.tsx` / `LibraryHeader.tsx` / `LibraryPage.tsx` 为刚导入但未提取到文本的 PDF/Office 文件增加「去阅读器 OCR」按钮，一键打开对应文档并落到阅读器 OCR 入口。
+  - **验证**：新增 `ChatPage.ocr.test.tsx`（3 条）与 `ImportReportPanel.test.tsx` 回归，前端 `eslint` / `tsc --noEmit` / Vitest **451 passed** / `vite build` 全部通过。
+
 - **核心学习 Skills 全面升级与安全按需加载（2026-12-22，关闭 Issue #6）**：
   - **打通 Web / 桌面端安全加载链路**：此前 `core/skills.py` 指示模型调用在 Web 运行时被禁用的 `read_file` 并暴露本机 `<location>` 路径，导致普通对话无法加载 `SKILL.md` 正文。现新增只读白名单工具 `tools/skill_tools.py::load_skill`（加入冻结的 `_WEB_TOOL_NAMES`，零路径参数、强校验 `session.active_skill_names`、不破坏前缀 KV 缓存），Web 运行时使用 `loader_tool="load_skill"` 输出无本机路径的技能目录；同时扩展 frontmatter 元数据（`title` / `category` / `capabilities` / `default_enabled`）。
   - **全面重写并扩充 5 个核心桌面学习 Skill**：全部对齐真实 `_WEB_TOOL_NAMES` 工具与证据/练习卡红线——中文重写 `course-learning`（原文引用 + 概念图谱 + 授权联网 + 扫描件 OCR 提示）、新增 `deep-reading`（编排 `delegate_doc_reader` 长文档与多资料精读）、彻底清理 `study-loop` 与 `exam-prep` 中已退役/禁用的 CLI 工具并接入 `learning_status` / `delegate_planner` / `bank_overview` / `bank_list` / `bank_bookmark` / `question_generate` 练习卡、`socratic-persona` 修正为 `default_enabled: false` 默认关闭按需开启。

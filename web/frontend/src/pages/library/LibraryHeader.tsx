@@ -76,6 +76,7 @@ export interface LibraryHeaderProps {
   retryFailedImports: AppOutletContext["retryFailedImports"];
   dismissImportReport: AppOutletContext["dismissImportReport"];
   onBatchExtract?: (filenames: string[]) => void;
+  onOpenForOcr?: (filename: string) => void;
   tree: KnowledgeTree | null;
   treeCollapsed: boolean;
   setTreeCollapsed: Dispatch<SetStateAction<boolean>>;
@@ -162,6 +163,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
     retryFailedImports,
     dismissImportReport,
     onBatchExtract,
+    onOpenForOcr,
     tree,
     treeCollapsed,
     setTreeCollapsed,
@@ -432,6 +434,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
       onRetryFailed={retryFailedImports}
       onDismiss={dismissImportReport}
       onBatchExtract={onBatchExtract}
+      onOpenForOcr={onOpenForOcr}
     />
   )}
     </>
