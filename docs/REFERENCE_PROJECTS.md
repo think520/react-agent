@@ -13,7 +13,7 @@
 |---|---|---|---|---|---|
 | **DeepTutor** | `F:\claude projects\DeepTutor` | HEAD `6e6e56a` | 2026-09-02 | Apache-2.0 | 与 Bobodan 最同构的学习 Agent：Agent 循环契约、暂停/恢复、掌握度引擎、出题管线、题库 |
 | **OpenMAIC** | `F:\claude projects\OpenMAIC` | `1.0.0`，HEAD `f760f58` | 2026-09-02 | MIT | 教育 Agent 系统：前端流式与过程可视化、交互卡、技能系统、e2e 纪律 |
-| **openhanako-reference** | `F:\claude projects\openhanako-reference` | `0.450.0`，HEAD `1d3ef308` | 2026-08-22 | Apache-2.0 | 审美与工程外围的标杆：事件总线、会话恢复、记忆编译、权限与配置、桌面壳 |
+| **openhanako-reference** | `F:\claude projects\openhanako-reference` | `0.450.0`，HEAD `9a6cabf8` | 2026-10-11 | Apache-2.0 | 审美与工程外围的标杆：事件总线、会话恢复、记忆编译、权限与配置、桌面壳 |
 
 > 三份都是本地克隆，**可能不是最新版本**。引用时请带上本表的 HEAD，结论要按读到的代码为准。
 

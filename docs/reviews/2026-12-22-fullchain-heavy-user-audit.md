@@ -320,7 +320,7 @@
 
 ### 3.4 本地主参考仓 `openhanako-reference` 前端 UI / 样式精确同构对照
 
-> 本地路径：`F:\claude projects\openhanako-reference`（`0.450.0`，HEAD `1d3ef308`，Apache-2.0；遵循 [`../REFERENCE_PROJECTS.md`](../REFERENCE_PROJECTS.md) §4：**只借机制与样式思路，不复制品牌资产、不照搬 Electron/Hono 技术栈**）。遇到 Wave A/B 前端 UI、暗色主题或交互体验难题时，优先对照下表：
+> 本地路径：`F:\claude projects\openhanako-reference`（`0.450.0`，HEAD `9a6cabf8`，2026-10-11，Apache-2.0；遵循 [`../REFERENCE_PROJECTS.md`](../REFERENCE_PROJECTS.md) §4：**只借机制与样式思路，不复制品牌资产、不照搬 Electron/Hono 技术栈**）。遇到 Wave A/B 前端 UI、暗色主题或交互体验难题时，优先对照下表：
 
 | Bobodan 当前痛点 | `openhanako-reference` 同构参考入口 | 可直接吸收的设计机制 |
 |---|---|---|
