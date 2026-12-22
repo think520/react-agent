@@ -35,7 +35,18 @@ export function LoadingState({ label = "正在整理…", state }: { label?: str
   ) : line;
 }
 
-export type BrandState = "ready" | "thinking" | "reading" | "writing" | "listening" | "resting";
+export type BrandState =
+  | "ready"
+  | "thinking"
+  | "reading"
+  | "writing"
+  | "listening"
+  | "resting"
+  | "celebrating"
+  | "scanning"
+  | "exploring"
+  | "journaling"
+  | "encouraging";
 
 export function BrandIllustration({ state, size = 72, alt = "" }: { state: BrandState; size?: number; alt?: string }) {
   return <img className="brand-illustration" src={`/assets/brand/states/bobodan-state-${state}.webp`} width={size} height={size} alt={alt} />;

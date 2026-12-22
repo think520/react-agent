@@ -29,7 +29,7 @@ import { GraphCanvas, type ForceParams } from "../components/GraphCanvas";
 import { CandidateReviewPanel } from "../components/CandidateReviewPanel";
 import { useTemporaryHighlight } from "../hooks/useTemporaryHighlight";
 import { DropdownSelect } from "../components/DropdownSelect";
-import { LoadingState } from "../components/common";
+import { BrandIllustration, LoadingState } from "../components/common";
 import { Modal } from "../ui/Modal";
 import { SearchField } from "../ui";
 import type { AppOutletContext } from "../components/AppShell";
@@ -347,7 +347,7 @@ export function KnowledgeMapPage() {
         {/* Empty state */}
         {isEmpty && !error && (
           <div className="km-empty">
-            <MapIcon size={40} />
+            <BrandIllustration state="exploring" size={108} />
             <h3>还没有概念</h3>
             <p>
               挑选核心资料批量提取概念，或在资料阅读页按需提取。AI 识别后会进入候选区，由你确认才加入正式图谱。
@@ -367,7 +367,7 @@ export function KnowledgeMapPage() {
         {view === "map" && !isEmpty && (
           <div className="km-map-wrapper">
             {loading ? (
-              <div className="km-loading" aria-live="polite"><LoadingState label="正在加载图谱…" state="reading" /></div>
+              <div className="km-loading" aria-live="polite"><LoadingState label="正在加载图谱…" state="exploring" /></div>
             ) : (
               <>
                 <GraphCanvas

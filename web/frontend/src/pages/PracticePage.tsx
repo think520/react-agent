@@ -524,11 +524,15 @@ export function PracticePage() {
   if (error && !session) return <section className="page-scroll"><div className="page-container"><ErrorNotice message={error} action={<button className="quiet-button" onClick={() => id && void loadSession(id)}><RotateCcw size={16} />重试</button>} /></div></section>;
 
   if (session && session.progress.completed) {
+    const hasMistakes = session.attempts.some((item) => !item.is_correct && item.verdict !== "partial");
     return (
       <section className="page-scroll"><div className="page-container">
         <div className="practice-summary">
           {/* W1 E15：小结必须与事实一致（partial 不进错题本，就不能说"错题已入队"）。 */}
-          <header><span>练习小结</span><h2>这一轮练习已完成</h2><p>{practiceSummaryLine(session.progress)}</p></header>
+          <header className="practice-summary-header">
+            <BrandIllustration state={hasMistakes ? "encouraging" : "celebrating"} size={84} />
+            <div><span>练习小结</span><h2>这一轮练习已完成</h2><p>{practiceSummaryLine(session.progress)}</p></div>
+          </header>
           {session.attempts.length > 0 && <section className="summary-recap"><h3>逐题回顾</h3>{session.questions.map((question) => {
             const attempt = session.attempts.find((item) => item.question_id === question.id);
             // Three-state recap (E15): a partial short answer is not a failure.

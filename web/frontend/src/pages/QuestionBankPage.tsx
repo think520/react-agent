@@ -548,7 +548,7 @@ export function QuestionBankPage() {
         {loading && !bank ? <LoadingState label="正在整理题库…" state="thinking" />
           : !bank || bank.items.length === 0 ? (
             <EmptyState
-              state="resting"
+              state={query || concept || state !== "all" ? "resting" : "encouraging"}
               title={query || concept || state !== "all" ? "没有符合条件的题目" : "题库还是空的"}
               description={query || concept || state !== "all" ? "换一个筛选条件或清除搜索再试。" : "先开始一轮练习，生成过的题目会自动进入题库。"}
               action={<button className="primary-button" type="button" onClick={() => navigate("/practice")}>开始练习</button>}

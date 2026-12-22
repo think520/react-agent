@@ -8,6 +8,11 @@
 
 > 本节记录尚未发布的变更与历史条目；历史条目中的分支、提交和推送状态是撰写时快照。
 
+- **Bobodan 三花猫 IP 场景资产扩充 & 定制 Duotone 书卷风图标体系升级（2026-12-22）**：
+  - **6 套全新三花猫场景资产**：严格参照 [BOBODAN_MASCOT.md](file:///f:/claude%20projects/openclaw-main/project_class/docs/assets/brand/BOBODAN_MASCOT.md) 主母版生成并做边缘连通去白边抠图，产出 `docs/assets/brand/` 无损母版与 `web/frontend/public/assets/brand/` 透明 WebP（每张 33–39 KB）：`celebrating`（复习清零 / 练习全对庆祝）、`encouraging`（含错题小结 / 题库空态温和陪伴）、`scanning`（扫描 PDF / OCR 空态）、`exploring`（知识地图空态与加载）、`journaling`（个人笔记索引卡空态）与 `hero-night`（无缝 `#1C1B19` 深色台灯夜读横图，接入设置「界面与阅读」双主题可视化预览卡）。
+  - **定制 Duotone 书卷风 SVG 图标体系**：新增 [BobodanIcons.tsx](file:///f:/claude%20projects/openclaw-main/project_class/web/frontend/src/components/icons/BobodanIcons.tsx)（零第三方图标包增重），替换左侧 6 枚一级导航图标为带双色激活态的定制图标（`对话 / 练习 / 复习 / 知识地图 / 笔记 / 资料库`），为资料库文件树接入 7 类分类型微图标（PDF / 扫描件 / PPTX / DOCX / Markdown / 图片），新增纯矢量藏书票徽章 `BobodanEmblem`，并修复 `ShortcutsDialog` 误用 `<Keyboard>` 当关闭键与 `ReaderPage` 重复 `←` 箭头。
+  - **验证**：新增 `BobodanIcons.test.tsx`（2 条），`eslint` / `tsc --noEmit` / `designTokens` / `cssLayers` / 全量 Vitest **457 passed** / `vite build` 全过。
+
 - **全站学习面 KaTeX 数学公式渲染 & 聊天图片直通多模态收口（2026-12-22）**：
   - **KaTeX 数学公式与逻辑箭头渲染**：接入 `remark-math` + `rehype-katex` + `katex`（全部本地离线打包，并通过 `main.tsx` 异步加载 `katex.min.css`，不拖慢首屏关键 CSS、零外链 CDN）；新增 [markdownMath.ts](file:///f:/claude%20projects/openclaw-main/project_class/web/frontend/src/lib/markdownMath.ts) 与复用组件 [MathText.tsx](file:///f:/claude%20projects/openclaw-main/project_class/web/frontend/src/components/MathText.tsx)，在保护代码块与 `[Sxxxxxx]` 引用的前提下自动归一化 DeepSeek OCR 与模型输出的 `\(...\)` / `\[...\]` 及 `$...$` / `$$...$$`，覆盖对话回答（`ChatMessage`）、阅读器原文与分段（`DocumentReader`）、练习题干/选项/解析/AI 辅导（`PracticePage`）、题库题干与答案解析（`QuestionBankPage`）、个人笔记预览（`NotesPage`）、文档编辑与 Wiki 预览全部 8 处学习面，并加上 `.katex-display` 窄屏横向滚动防溢出保护。
   - **聊天图片与 OCR 职责清晰分层**：收掉聊天输入框图片旁的 `OCR 识字` 按钮，让粘贴/上传的图片原生直通多模态模型保留视觉信息；DeepSeek OCR 专注服务无文字层扫描版 PDF / 含图 Office 资料（资料库阅读器、导入报告直达及聊天扫描件兜底确认）。

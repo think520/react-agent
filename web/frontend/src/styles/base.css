@@ -926,3 +926,25 @@ button.source-summary-pill:hover { border-color: color-mix(in srgb, var(--blue) 
 @media (prefers-reduced-transparency: reduce) {
   .topbar, .mobile-nav, .composer { background: var(--paper-soft); backdrop-filter: none; }
 }
+
+/* Bobodan 定制 Duotone 书卷图标、文件类型微标与外观预览卡（2026-12-22）。 */
+.bobo-icon { flex: 0 0 auto; }
+.bobo-icon .bobo-icon-tone { fill: transparent; transition: fill var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.nav-item:hover .bobo-icon .bobo-icon-tone { fill: currentColor; opacity: 0.12; }
+.nav-item.active .bobo-icon .bobo-icon-tone,
+.mobile-nav a.active .bobo-icon .bobo-icon-tone { fill: currentColor; opacity: 0.2; }
+.bobo-emblem { flex: 0 0 auto; color: var(--blue); }
+.bobo-file-icon { flex: 0 0 auto; }
+.bobo-file-icon .bobo-file-tint { fill: currentColor; opacity: 0.14; }
+.bobo-file-pdf, .bobo-file-pdf-scan { color: var(--clay); }
+.bobo-file-pptx { color: var(--clay); }
+.bobo-file-docx, .bobo-file-markdown { color: var(--blue); }
+.bobo-file-image { color: var(--sage-deep); }
+.bobo-file-generic { color: var(--muted); }
+.practice-summary-header { display: flex; align-items: center; gap: var(--space-4); }
+.theme-preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin: var(--space-2) 0 var(--space-3); }
+.theme-preview-card { display: grid; gap: var(--space-2); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 0 var(--space-2); background: var(--paper-soft); color: var(--ink); font-size: 12px; text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.theme-preview-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-soft); }
+.theme-preview-card.active { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-wash); }
+.theme-preview-card img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-bottom: 1px solid var(--border-subtle); }
+.theme-preview-card span { display: inline-flex; align-items: center; gap: 6px; padding: 0 var(--space-3); font-weight: 600; }

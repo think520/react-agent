@@ -70,6 +70,8 @@ describe("没有死选择器（2026-11-11）", () => {
       "level-cluster", "level-core", "level-detail",             // ConceptLevel
       "notice-error", "notice-info", "notice-success",           // NoticeTone
       "state-correct", "state-incorrect", "state-partial",       // QuestionBankState
+      "bobo-file-pdf", "bobo-file-pdf-scan", "bobo-file-pptx",   // LibraryFileKind
+      "bobo-file-docx", "bobo-file-markdown", "bobo-file-image", "bobo-file-generic",
     ]);
     // 测试与契约直接引用、源码里只以前缀出现的类名，以及 KaTeX 运行时生成的公式容器类。
     const ALLOWED = new Set(["skeleton", "katex", "katex-display"]);

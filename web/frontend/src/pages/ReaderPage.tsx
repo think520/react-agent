@@ -14,6 +14,7 @@ import type { AppOutletContext } from "../components/AppShell";
 import { EmptyState, ErrorNotice, LoadingState } from "../components/common";
 import { DocumentEditor } from "../components/DocumentEditor";
 import { DocumentReader } from "../components/DocumentReader";
+import { NavLibraryIcon } from "../components/icons/BobodanIcons";
 import { ApiError, api } from "../lib/api";
 import { shouldIgnoreShortcut } from "../lib/ime";
 import { useReaderTabsStore } from "../stores/readerTabsStore";
@@ -191,7 +192,7 @@ export function ReaderPage() {
             <button className="quiet-button" title="Esc 返回列表" onClick={() => navigate("/library?collection=" + collection)}><ArrowLeft size={15} />返回资料库</button>
           )}
           {returnTo && (
-            <button className="icon-button" aria-label="前往资料库" title="前往资料库" onClick={() => navigate("/library?collection=" + collection)}><ArrowLeft size={15} /></button>
+            <button className="icon-button" aria-label="前往资料库" title="前往资料库" onClick={() => navigate("/library?collection=" + collection)}><NavLibraryIcon size={16} /></button>
           )}
           <div className="reader-topbar-nav">
             <button className="icon-button" aria-label="上一份" title="上一份 · Shift+K" disabled={!documents.length} onClick={() => goTo(-1)}><ArrowLeft size={15} /></button>

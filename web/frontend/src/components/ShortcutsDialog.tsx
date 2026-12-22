@@ -1,4 +1,4 @@
-import { Keyboard } from "lucide-react";
+import { X } from "lucide-react";
 
 import { Modal } from "../ui/Modal";
 import { IconButton } from "./common";
@@ -44,7 +44,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     <Modal onClose={onClose} ariaLabel="键盘快捷键" className="shortcuts-dialog">
       <header className="shortcuts-header">
         <div><span>Shortcuts</span><h2>键盘快捷键</h2></div>
-        <IconButton label="关闭快捷键" onClick={onClose}><Keyboard size={18} /></IconButton>
+        <IconButton label="关闭快捷键" onClick={onClose}><X size={18} strokeWidth={1.65} /></IconButton>
       </header>
       {GROUPS.map((group) => (
         <section className="shortcuts-group" key={group.title}>

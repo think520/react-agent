@@ -115,4 +115,19 @@ web/frontend/public/assets/brand/
 | `bobodan-calico-states-master.png` | 真实 alpha；六个角色对象完整分离 | 用于学习过程与空状态反馈 |
 | `bobodan-chat-hero-master.png` | 暖纸背景、无文字、左侧留白完整 | 用于 Chat 起始页和学习空状态 |
 
+## 8. 2026-12-22 场景资产扩充（Nano Banana 参照主母版生成）
+
+围绕真实学习高频场景补齐 5 张透明底学习状态与 1 张深色台灯夜读横图，全部严格锁定主参考图的三花斑纹（左橘棕 `#B86F4B` / 右墨蓝 `#1B365D`、灰绿眼、墨蓝变粗细钢笔线）并经浅色 `#F5F4ED` + 深色 `#1C1B19` 双底零白边核验：
+
+| 正式母版（`docs/assets/brand/`） | 前端导出（`web/frontend/public/assets/brand/`） | 用途 |
+|---|---|---|
+| `bobodan-state-celebrating-master.png` | `states/bobodan-state-celebrating.webp`（512×512 RGBA） | 练习全对小结、今日复习清零庆祝 |
+| `bobodan-state-encouraging-master.png` | `states/bobodan-state-encouraging.webp`（512×512 RGBA） | 含错题练习小结、题库初始空态温和陪伴 |
+| `bobodan-state-scanning-master.png` | `states/bobodan-state-scanning.webp`（512×512 RGBA） | 扫描 PDF / OCR 空态与手写笔记识字场景 |
+| `bobodan-state-exploring-master.png` | `states/bobodan-state-exploring.webp`（512×512 RGBA） | 知识地图空态与概念提取加载态 |
+| `bobodan-state-journaling-master.png` | `states/bobodan-state-journaling.webp`（512×512 RGBA） | 个人笔记空态与速记卡片场景 |
+| `bobodan-chat-hero-night-master.png` | `hero/bobodan-chat-hero-night-{1536x960,960x600}.webp` | 深色模式台灯夜读横图（无缝 `#1C1B19` 暗底，用于外观预览与暗色门面） |
+
+同期新增轻量定制矢量图标组件 `web/frontend/src/components/icons/BobodanIcons.tsx`：6 枚一级导航 Duotone 书卷风 SVG、资料库分类型文件微标（PDF / 扫描件 / PPTX / DOCX / Markdown / 图片）与纯矢量藏书票徽章 `BobodanEmblem`。
+
 接收检查已覆盖透明角、主体边界、`32px / 64px` 识别度、深色背景白边和横图缩放。正式开发优先使用 Web 目录中的导出文件。

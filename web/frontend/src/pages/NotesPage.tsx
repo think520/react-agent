@@ -342,7 +342,7 @@ export function NotesPage() {
           ))}
           {!filtered.length && (query
             ? <p className="settings-empty">没有匹配的笔记。</p>
-            : <EmptyState title="还没有笔记" description="记录你的思考、结论和摘录。笔记可关联资料，阅读原文时也能看到。" state="thinking" action={<button className="primary-button" onClick={startNew}><Plus size={16} />写第一条笔记</button>} />)}
+            : <EmptyState title="还没有笔记" description="记录你的思考、结论和摘录。笔记可关联资料，阅读原文时也能看到。" state="journaling" action={<button className="primary-button" onClick={startNew}><Plus size={16} />写第一条笔记</button>} />)}
         </div>
       )}
 

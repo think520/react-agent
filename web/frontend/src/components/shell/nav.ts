@@ -1,13 +1,20 @@
-/** 一级导航与页面标题（2026-10-17 从 AppShell.tsx 抽出，M2 拆分）。 */
-import { BookOpen, Library, Map, MessageCircle, NotebookPen, PenLine } from "lucide-react";
+/** 一级导航与页面标题（2026-10-17 从 AppShell.tsx 抽出，M2 拆分；2026-12-22 升级定制 Duotone 书卷图标）。 */
+import {
+  NavChatIcon,
+  NavLibraryIcon,
+  NavMapIcon,
+  NavNotesIcon,
+  NavPracticeIcon,
+  NavReviewIcon,
+} from "../icons/BobodanIcons";
 
 export const navItems = [
-  { to: "/chat", label: "对话", icon: MessageCircle },
-  { to: "/practice", label: "练习", icon: PenLine },
-  { to: "/review", label: "复习", icon: BookOpen },
-  { to: "/knowledge-map", label: "知识地图", icon: Map },
-  { to: "/notes", label: "笔记", icon: NotebookPen },
-  { to: "/library", label: "资料库", icon: Library },
+  { to: "/chat", label: "对话", icon: NavChatIcon },
+  { to: "/practice", label: "练习", icon: NavPracticeIcon },
+  { to: "/review", label: "复习", icon: NavReviewIcon },
+  { to: "/knowledge-map", label: "知识地图", icon: NavMapIcon },
+  { to: "/notes", label: "笔记", icon: NavNotesIcon },
+  { to: "/library", label: "资料库", icon: NavLibraryIcon },
 ];
 
 export const pageMeta: Record<string, [string, string]> = {

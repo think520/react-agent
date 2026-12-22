@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal } from "lucide-react";
 
 import type { KnowledgeTreeFile, KnowledgeTreeFolder } from "../lib/api";
 import { DesktopMenu, type DesktopMenuItem } from "../ui";
+import { LibraryFileIcon } from "./icons/BobodanIcons";
 
 /**
  * 只读 + 写操作的文件夹树（E17 ② ③）。
@@ -216,7 +217,7 @@ function TreeFolder({
           aria-label={open ? `折叠 ${folder.name}` : `展开 ${folder.name}`}
           onClick={() => onToggle(folder.path)}
         >
-          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          {open ? <ChevronDown size={16} strokeWidth={1.65} /> : <ChevronRight size={16} strokeWidth={1.65} />}
         </button>
         {renaming === "folder" ? (
           <input
@@ -237,7 +238,7 @@ function TreeFolder({
           />
         ) : (
           <button className="library-tree-name" type="button" onClick={() => onSelectFolder(folder.path)}>
-            {open ? <FolderOpen size={16} /> : <Folder size={16} />}
+            {open ? <FolderOpen size={16} strokeWidth={1.65} /> : <Folder size={16} strokeWidth={1.65} />}
             <span>{folder.name}</span>
           </button>
         )}
@@ -399,7 +400,7 @@ function TreeFile({
             disabled={!file.document_id}
             onClick={() => file.document_id && onOpenDocument(file.document_id)}
           >
-            <FileText size={16} />
+            <LibraryFileIcon fileName={file.name} extractionStatus={file.extraction_status} size={16} />
             <span className="library-tree-name">{file.name}</span>
             <span className={`library-tree-dot ${tone}`} title={TONE_LABEL[tone]} aria-label={TONE_LABEL[tone]} />
           </button>

@@ -169,7 +169,7 @@ export function ReviewPage() {
               <button className="text-link" type="button" onClick={() => navigate("/practice/bank")}>在题库中查看全部</button>
             </p>
           )}
-        </> : <EmptyState state="resting" title="今天没有到期内容" description={nextReview || "可以开始一轮新练习，或回到资料库继续阅读。"} action={<button className="primary-button" onClick={() => navigate("/practice")}><BookOpenCheck size={16} />开始练习</button>} />}
+        </> : <EmptyState state="celebrating" title="今天没有到期内容" description={nextReview || "可以开始一轮新练习，或回到资料库继续阅读。"} action={<button className="primary-button" onClick={() => navigate("/practice")}><BookOpenCheck size={16} />开始练习</button>} />}
       </div>
     </section>
   );

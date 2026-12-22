@@ -46,6 +46,11 @@ PNG 尺寸：`32 / 64 / 128 / 256 / 512 / 1024`。WebP 尺寸：`256 / 512 / 102
 - `bobodan-state-thinking`
 - `bobodan-state-ready`
 - `bobodan-state-resting`
+- `bobodan-state-celebrating`（完成庆祝：复习清零 / 练习全对）
+- `bobodan-state-encouraging`（温和鼓励：含错题复盘 / 题库空态）
+- `bobodan-state-scanning`（扫公式 / OCR：扫描件与手写识字）
+- `bobodan-state-exploring`（知识地图探索：图谱空态与加载）
+- `bobodan-state-journaling`（笔记索引卡：个人笔记空态）
 
 状态图使用稳定的正方形透明画布和底部基线，可以在同一组件中直接替换，不应改变布局尺寸。
 表情与状态插图按暖纸色界面优化；不要直接放在大面积墨蓝底上，以免抠图边缘显得像白色贴纸。

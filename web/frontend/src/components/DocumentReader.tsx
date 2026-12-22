@@ -984,7 +984,7 @@ export function DocumentReader({
             ) : originalError ? (
               <p className="text-faint">{originalError}</p>
             ) : originalLoaded ? (
-              <EmptyState compact title="原件没有可显示的文字" description="可以切换到按小节阅读，查看已提取的内容。" state="resting" />
+              <EmptyState compact title="原件没有可显示的文字" description="可以切换到按小节阅读，查看已提取的内容。" state="scanning" />
             ) : (
               <LoadingState label="正在读取原文…" state="reading" />
             )}
@@ -1027,7 +1027,7 @@ export function DocumentReader({
               </div>
             </section>
           );
-        })}</div> : <EmptyState compact title={emptyState.title} description={emptyState.description} state="resting" />}
+        })}</div> : <EmptyState compact title={emptyState.title} description={emptyState.description} state={ocrRecommended ? "scanning" : "resting"} />}
 
         {selected.collection === "material" && relatedNotes.length > 0 && (
           <div className="reader-related-notes">

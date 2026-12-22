@@ -1,9 +1,10 @@
 import type { UserPreferences } from "../../../types";
+import { BobodanEmblem } from "../../icons/BobodanIcons";
 import { SettingsRow, SettingsSection, SettingsSegmented, SettingsToggle } from "../SettingsPrimitives";
 
 type Appearance = UserPreferences["appearance"];
 
-/** 设置 · 界面与阅读（2026-10-17 S2；改动即时保存，与迁移前一致）。 */
+/** 设置 · 界面与阅读（2026-10-17 S2；2026-12-22 补全暖纸/深夜台灯双主题可视化预览卡）。 */
 export function AppearanceSection({ appearance, patch }: {
   appearance: Appearance;
   patch: (patch: Record<string, unknown>) => void;
@@ -24,6 +25,24 @@ export function AppearanceSection({ appearance, patch }: {
       <SettingsRow label="主题">
         <SettingsSegmented label="主题" value={appearance.theme} onChange={(value) => patch({ appearance: { theme: value } })} options={[{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }]} />
       </SettingsRow>
+      <div className="theme-preview-grid" role="group" aria-label="主题视觉预览">
+        <button
+          type="button"
+          className={`theme-preview-card ${appearance.theme === "light" ? "active" : ""}`}
+          onClick={() => patch({ appearance: { theme: "light" } })}
+        >
+          <img src="/assets/brand/hero/bobodan-chat-hero-960x600.webp" alt="浅色暖纸主题预览" loading="lazy" />
+          <span><BobodanEmblem size={15} />暖纸浅色 · 日间书桌</span>
+        </button>
+        <button
+          type="button"
+          className={`theme-preview-card ${appearance.theme === "dark" ? "active" : ""}`}
+          onClick={() => patch({ appearance: { theme: "dark" } })}
+        >
+          <img src="/assets/brand/hero/bobodan-chat-hero-night-960x600.webp" alt="深色台灯夜读主题预览" loading="lazy" />
+          <span><BobodanEmblem size={15} />炭棕深色 · 台灯夜读</span>
+        </button>
+      </div>
       <SettingsRow label="高对比度" hint="加粗文字与描边，适合强光环境">
         <SettingsToggle label="高对比度" checked={appearance.contrast === "high"} onChange={(value) => patch({ appearance: { contrast: value ? "high" : "normal" } })} />
       </SettingsRow>
