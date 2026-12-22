@@ -5,6 +5,12 @@
 当前路线和优先级仍看 [`../ROADMAP.md`](../ROADMAP.md)。审查中发现但未进入路线的事项，必须先写入路线图或得到负责人确认，才算进入排期。
 当前前端实施看 [`../FRONTEND_UPGRADE_PLAN.md`](../FRONTEND_UPGRADE_PLAN.md)；本目录中的视觉评审只作论据。
 
+## 2026-12 全链路重度体验与前后端审查
+
+| 文档 | 性质 | 使用方式 |
+|---|---|---|
+| [`2026-12-22-fullchain-heavy-user-audit.md`](2026-12-22-fullchain-heavy-user-audit.md) | 重度用户实机体验 + 前后端源码逐行审计 + 开源学习产品对标优化蓝图 | 针对 `main` HEAD `6b23973`；含 P0/P1 精确定位与 Wave A–D 整改清单，正式排期需写入 `ROADMAP.md` |
+
 ## 2026-10 路线评审
 
 | 文档 | 性质 | 使用方式 |
