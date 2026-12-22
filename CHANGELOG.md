@@ -8,6 +8,12 @@
 
 > 本节记录尚未发布的变更与历史条目；历史条目中的分支、提交和推送状态是撰写时快照。
 
+- **能力感知 DeepSeek OCR 解析（方案 A · M3，2026-12-22，见 [`docs/AGENT_CACHE_AND_OCR_PLAN.md`](docs/AGENT_CACHE_AND_OCR_PLAN.md) §4）**：
+  - **DeepSeek `/v1/tools/ocr` 域适配器**：新增 `rag/ocr_deepseek.py`，复用已配置的 DeepSeek API Key（`~/.bobodan/provider.json` 或 `DEEPSEEK_API_KEY` 回退，零额外安装包权重与零密钥泄露），支持 `rich_layout_recognition` / `text_recognition`、100 MiB 上限校验、分段超时（上传 120s / 总超时 180s）、`CancelToken` 协作取消、逐页 `SourceSection` 与 `ExtractionReport(parser="deepseek_ocr")` 转换，并将 `finish_reason="length"` 记为 `ocr_page_truncated` 显式告警。
+  - **显式确认硬门禁与回滚安全入库**：在 `service/kb_service.py` 新增 `ocr_status()` 与 `run_document_ocr(confirmed=True)`，在 `service/chat_attachment_service.py` 新增 `ocr_chat_attachment(confirmed=True)`，并在 `web/backend/routers/kb.py`、`web/backend/routers/chat.py`、`web/backend/errors.py` 暴露 `GET /api/kb/ocr/status`、`POST /api/kb/documents/{document_id}/ocr`、`POST /api/chat/attachments/ocr`；未确认返回 HTTP 409 `ocr_confirmation_required`，原文件严格只读，失败/空结果/取消不破坏原有 SQLite/Qdrant 索引，部分缺失文档保留已有原生页兜底，且识别后在增量同步中保持 OCR 片段不被清空。
+  - **阅读器显式确认 UI**：`DocumentReader.tsx` 仅在扫描件/缺字资料（`extraction_status` 为 `empty / partial / error` 且含支持原件）展示「DeepSeek OCR 识别」入口，点击后先呈现复用暖纸 `.hitl-card` 规范的确认卡（披露目标接口域名、页数与只读索引边界；未配置 DeepSeek Key 时诚实引导前往「设置 → AI 与模型」），绝不静默上传；`lib/errorHints.ts` 同步补全 `ocr_*` 可行动中文提示。
+  - **验证**：`ruff` ✓、`check_architecture.py` ✓、`check_test_doubles.py` ✓、新增零费用 `httpx` mock 测试 `tests/test_ocr_deepseek.py`（15 条）与前端 `DocumentReader.ocr.test.tsx`（3 条），后端全量 `pytest` **2066 passed** ✓、前端 `eslint` / `tsc --noEmit` / Vitest **446 passed** / `vite build` ✓。
+
 - **方案 A AgentLoop KV 缓存与 Token 效率优化 M1 + M2（2026-12-22，见 [`docs/AGENT_CACHE_AND_OCR_PLAN.md`](docs/AGENT_CACHE_AND_OCR_PLAN.md)）**：
   - **A1 消除 `rag_search` 双份正文冗余**：`tools/rag_search.py` 发给模型的 `ToolResult.content` 改为单行紧凑元信息 JSON 头 + 单份 `format_search_results(results)` 正文（不再把完整 `results` JSON 缩进打印两遍，`ToolResult.data` 与 `artifacts` 保持不变，工具输出体积下降 ≥ 40%）。
   - **A2 严格 Append-only `turn_context`**：在 `core/prompt_blocks.py`、`core/session.py`、`core/agent_loop.py` 中将 `request_prompt`、`before_turn` 钩子与 `memory_injector` 注入统一收口为挂在当轮 `user` 消息上的 `turn_context` 字段，不再在历史中间插删 `system` 消息；`_build_context()` 无副作用投影 `<bobodan_turn_context>` 块，保证多轮对话及磁盘重载后历史前缀 100% 字节一致，同时 `session.messages[*]["content"]` 与前端气泡零泄露。

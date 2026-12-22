@@ -1,6 +1,6 @@
 # Bobodan 路线图
 
-> **v2.6（2026-12-22，方案 A KV 缓存优化 M1+M2 落地：A1–A4 全量验证）** · 分支：`main` · 验证：后端 2051、Vitest 443。剩余发布阻塞见 §4。
+> **v2.7（2026-12-22，方案 A M1–M3 全部落地：KV 缓存 A1–A4 + 能力感知 DeepSeek OCR）** · 分支：`main` · 验证：后端 2066、Vitest 446。剩余发布阻塞见 §4。
 >
 > **这是唯一的"现在做什么"文档，控制在两屏。** 只写四件事：当前基线、当前批次、下一批候选、发布阻塞项。交付经过写进 [`../CHANGELOG.md`](../CHANGELOG.md)；v1.5 及以前的完整路线（W1–W5 交付长表、A0–A4、E1–E18、G1–G5 的复测记录）原样归档在 [`archive/delivery/ROADMAP_HISTORY_2026-09_11.md`](archive/delivery/ROADMAP_HISTORY_2026-09_11.md)，只用于追溯。
 
@@ -40,7 +40,7 @@
 
 同一时间只有**一个主交付批次 + 一个不互相阻塞的验证批次**。
 
-- **主批次：已完成方案 A KV 缓存优化 M1 + M2（`rag_search` 去双份正文、Append-only `turn_context`、冻结会话级 `tools_schema` + 规范化 JSON、锯齿形 Sticky Compaction，详见 [`AGENT_CACHE_AND_OCR_PLAN.md`](AGENT_CACHE_AND_OCR_PLAN.md)）**；下一步待选：M3（DeepSeek `/v1/tools/ocr` 三层能力感知扫描 PDF / 图片解析）、完成 `W1-QUALITY-01` 真实模型抽检与人工签字，或直接进入 `W5-RC-01`（Windows 桌面打包与安装 / 升级 / 退出 / 卸载验收）。
+- **主批次：已完成方案 A 全部代码批次 M1–M3（M1+M2 KV 缓存优化 A1–A4；M3 能力感知 DeepSeek `/v1/tools/ocr` 扫描件/图片解析与显式确认流，详见 [`AGENT_CACHE_AND_OCR_PLAN.md`](AGENT_CACHE_AND_OCR_PLAN.md)）**；下一步待选：进入 **`W5-RC-01`**（Windows 桌面打包与安装 / 升级 / 退出 / 卸载验收，当前唯一剩余发布硬阻塞），或按需手动执行 M4 小样本真机缓存/OCR 对照与 `W1-QUALITY-01` 人工签字。
 - **验证批次：已完成 `W2-EVID-01` 真实模型与真机集中体验抽查**。
 
 ## 3. 下一批候选（按依赖排序）

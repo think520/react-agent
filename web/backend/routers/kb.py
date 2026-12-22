@@ -107,6 +107,11 @@ class WikiRepairDraftRequest(BaseModel):
     provider: str | None = None
 
 
+class DocumentOcrRequest(BaseModel):
+    confirmed: bool = False
+    purpose: Literal["rich_layout_recognition", "text_recognition"] = "rich_layout_recognition"
+
+
 def _service(request: Request) -> KBService:
     return KBService(get_request_workspace(request))
 
@@ -607,12 +612,33 @@ def document_detail(document_id: str, request: Request) -> dict:
     return result
 
 
+@router.get("/ocr/status")
+def ocr_status(request: Request) -> dict:
+    return unwrap_service_result(_service(request).ocr_status(get_config()))
+
+
 @router.get("/documents/{document_id}/extraction")
 def document_extraction(document_id: str, request: Request) -> dict:
     result = _service(request).get_document_extraction(document_id)
     if not result.get("ok"):
         raise APIError(404, "document_not_found", result["error"])
     return result
+
+
+@router.post("/documents/{document_id}/ocr")
+async def document_ocr(
+    document_id: str,
+    body: DocumentOcrRequest,
+    request: Request,
+) -> dict:
+    result = await run_in_threadpool(
+        _service(request).run_document_ocr,
+        document_id,
+        confirmed=body.confirmed,
+        purpose=body.purpose,
+        config=get_config(),
+    )
+    return unwrap_service_result(result)
 
 
 @router.get("/documents/{document_id}/impact")

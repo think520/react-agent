@@ -121,6 +121,7 @@ export interface DocumentSummary {
   vector_status?: string;
   vector_error?: string | null;
   extraction_status?: "complete" | "partial" | "empty" | "error";
+  extraction_parser?: string | null;
   extraction_total_units?: number;
   extraction_extracted_units?: number;
   extraction_empty_units?: number;
@@ -130,6 +131,8 @@ export interface DocumentSummary {
   origin?: "managed" | "workspace" | "legacy_index" | string;
   /** 后端判定有没有原件，用于决定页内原文视图（不泄露路径）。 */
   has_original?: boolean;
+  /** 是否支持按需云端 OCR（原件存在且为 PDF/Office 资料）。 */
+  ocr_supported?: boolean;
   /** 资料库内的真实相对路径（显示层与文件夹树用；不含盘符）。 */
   relative_path?: string;
   chunk_count?: number;
@@ -174,6 +177,36 @@ export interface DocumentSection {
   page_start?: number | null;
   slide_start?: number | null;
   text: string;
+}
+
+export interface OcrCapabilityStatus {
+  available: boolean;
+  provider: string;
+  endpoint_host: string;
+  reason_code: string;
+  reason: string;
+  action: string;
+  supported_extensions: string[];
+  max_file_bytes: number;
+  max_pages: number;
+}
+
+export interface DocumentOcrResult {
+  document: DocumentSummary;
+  sections: DocumentSection[];
+  extraction: DocumentExtractionReport;
+  ocr: {
+    id: string;
+    provider: string;
+    purpose: string;
+    page_count: number;
+    chunk_count: number;
+    usage: {
+      input_tokens?: number;
+      output_tokens?: number;
+    };
+    warnings: string[];
+  };
 }
 
 export interface Question {

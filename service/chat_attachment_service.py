@@ -104,3 +104,76 @@ def extract_chat_file(
             "truncated": truncated,
         }
     )
+
+
+def ocr_chat_attachment(
+    filename: str,
+    content: bytes,
+    mime_type: str = "",
+    *,
+    confirmed: bool = False,
+    purpose: str = "rich_layout_recognition",
+    config: dict[str, Any] | None = None,
+    cancel_token=None,
+) -> dict[str, Any]:
+    """Explicit user-confirmed DeepSeek OCR for a scanned PDF or image attached in chat."""
+    if not confirmed:
+        return _err(
+            "请先确认将附件上传至 DeepSeek OCR 进行文字识别。",
+            code="ocr_confirmation_required",
+        )
+    safe_name = os.path.basename((filename or "").strip())
+    if not safe_name:
+        return _err("文件名不能为空。", code="invalid_attachment")
+    if not content:
+        return _err(f"「{safe_name}」是空文件，无法读取内容。", code="empty_attachment")
+
+    from core.cancellation import RunCancelled
+    from rag.ocr_deepseek import OCRError, recognize_bytes_with_deepseek_ocr
+
+    try:
+        ocr_result = recognize_bytes_with_deepseek_ocr(
+            safe_name,
+            content,
+            purpose=purpose,
+            config=config,
+            cancel_token=cancel_token,
+        )
+    except RunCancelled:
+        return _err("OCR 识别已取消。", code="ocr_cancelled")
+    except OCRError as exc:
+        return _err(exc.message, code=exc.code)
+
+    parts: list[str] = []
+    for page in ocr_result.pages:
+        body = page.text.strip()
+        if not body:
+            continue
+        if len(ocr_result.pages) > 1:
+            parts.append(f"## 第 {page.index + 1} 页\n{body}")
+        else:
+            parts.append(body)
+    extracted = "\n\n".join(parts).strip()
+    if not extracted:
+        return _err(
+            f"DeepSeek OCR 未从「{safe_name}」识别出可读取文字。",
+            code="ocr_empty_result",
+        )
+
+    truncated = len(extracted) > MAX_EXTRACTED_CHARS
+    if truncated:
+        extracted = extracted[:MAX_EXTRACTED_CHARS]
+
+    return _ok(
+        attachment={
+            "type": "file",
+            "name": safe_name,
+            "mime_type": mime_type or "",
+            "text": extracted,
+            "char_count": len(extracted),
+            "truncated": truncated,
+            "ocr_method": "deepseek_ocr",
+            "page_count": ocr_result.page_count,
+            "warnings": list(ocr_result.warnings),
+        }
+    )

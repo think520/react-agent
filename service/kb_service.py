@@ -525,6 +525,7 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
                 document = store.get_document(document_id)
                 if document is not None:
                     chunks = store.get_chunks_by_document(document_id)
+                    document["chunk_count"] = len(chunks)
                     return _ok(
                         document=self._public_document(document),
                         sections=[self._public_section(chunk) for chunk in chunks],
@@ -548,6 +549,266 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
             if report is not None:
                 return _ok(report=report)
         return _err(f"Document not found: {document_id}", code="document_not_found")
+
+    def ocr_status(self, config: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Report whether cloud OCR is configured and ready (no secret leaked)."""
+        from rag.ocr_deepseek import ocr_capability_status
+
+        return _ok(**ocr_capability_status(config))
+
+    def run_document_ocr(
+        self,
+        document_id: str,
+        *,
+        confirmed: bool = False,
+        purpose: str = "rich_layout_recognition",
+        config: dict[str, Any] | None = None,
+        cancel_token: Any = None,
+    ) -> dict[str, Any]:
+        """Run user-confirmed DeepSeek OCR for a single library document and refresh its index.
+
+        Safety invariants:
+        - Hard gate: refuses unless ``confirmed=True``.
+        - Original file on disk is strictly read-only (never modified, moved, or deleted).
+        - Rollback-safe: existing SQLite/Qdrant index is untouched if OCR fails, is cancelled,
+          or returns zero searchable text.
+        """
+        if not confirmed:
+            return _err(
+                "执行云端 DeepSeek OCR 需要明确确认（原文件将上传至 DeepSeek 官方接口进行版面识别）。",
+                code="ocr_confirmation_required",
+            )
+
+        db_path = knowledge_path(self.workspace, "knowledge.db")
+        if not os.path.exists(db_path):
+            return _err(f"Document not found: {document_id}", code="document_not_found")
+
+        from rag.ocr_deepseek import (
+            LIBRARY_OCR_EXTENSIONS,
+            OCRError,
+            ocr_result_to_sections,
+            recognize_file_with_deepseek_ocr,
+        )
+        from rag.sqlite_store import KBSQLiteStore
+
+        store = KBSQLiteStore(self.workspace)
+        store.init_db()
+        try:
+            document = store.get_document(document_id)
+            existing_chunks = store.get_chunks_by_document(document_id) if document is not None else []
+        finally:
+            store.close()
+
+        if document is None:
+            return _err(f"Document not found: {document_id}", code="document_not_found")
+
+        source = str(document.get("source") or "")
+        kind = str(document.get("kind") or "")
+        title = str(document.get("title") or os.path.splitext(os.path.basename(source))[0])
+        classification = _document_classification(source, kind, title)
+        if classification["collection"] != "material":
+            return _err("仅支持对原始资料执行 DeepSeek OCR，不支持对整理页执行。", code="ocr_unsupported_format")
+
+        raw_path = str(document.get("path") or "")
+        candidate = raw_path if os.path.isabs(raw_path) else os.path.join(self.workspace, raw_path) if raw_path else ""
+        resolved = os.path.realpath(candidate) if candidate else ""
+        if not resolved or not os.path.isfile(resolved) or self._is_internal_path(resolved):
+            return _err("找不到可读的原始文件，无法执行 OCR 识别。", code="document_not_found")
+
+        ext = os.path.splitext(resolved)[1].lower()
+        if ext not in LIBRARY_OCR_EXTENSIONS:
+            return _err(
+                "仅支持对 PDF、Word、PowerPoint 原件执行资料库 OCR。",
+                code="ocr_unsupported_format",
+            )
+
+        # Preserve any existing native text per page/slide as fallback if OCR leaves a unit empty.
+        is_slide = ext in {".pptx", ".ppt"}
+        page_buckets: dict[int, list[str]] = {}
+        for chunk in existing_chunks:
+            unit_num = chunk.get("slide_start") if is_slide else chunk.get("page_start")
+            text = str(chunk.get("text") or "").strip()
+            if isinstance(unit_num, int) and unit_num > 0 and text:
+                page_buckets.setdefault(unit_num, []).append(text)
+        existing_page_texts = {num: "\n\n".join(parts) for num, parts in page_buckets.items()}
+
+        try:
+            ocr_result = recognize_file_with_deepseek_ocr(
+                resolved,
+                purpose=purpose,
+                config=config,
+                cancel_token=cancel_token,
+            )
+        except RunCancelled:
+            return _err("已取消本次 OCR 识别，原有索引保持不变。", code="ocr_cancelled")
+        except OCRError as exc:
+            return _err(exc.message, code=exc.code)
+
+        sections, report_obj = ocr_result_to_sections(
+            ocr_result,
+            source=source,
+            doc_title=title,
+            file_type=ext.lstrip("."),
+            existing_page_texts=existing_page_texts,
+        )
+
+        from rag.chunker_v2 import ChunkingConfig, chunk_sections
+
+        cfg = config or {}
+        chunk_cfg_dict = (cfg.get("rag") or {}).get("chunking") or {}
+        chunk_cfg = ChunkingConfig(
+            target_chars=chunk_cfg_dict.get("target_chars", 1800),
+            max_chars=chunk_cfg_dict.get("max_chars", 2600),
+            overlap_chars=chunk_cfg_dict.get("overlap_chars", 350),
+            min_chars=chunk_cfg_dict.get("min_chars", 400),
+        )
+        chunks = chunk_sections(sections, chunk_cfg)
+        if not chunks:
+            return _err(
+                "DeepSeek OCR 未识别到可检索文字，已保留原有索引不变。",
+                code="ocr_empty_result",
+            )
+
+        if cancel_token is not None and cancel_token.is_cancelled():
+            return _err("已取消本次 OCR 识别，原有索引保持不变。", code="ocr_cancelled")
+
+        course = document.get("course")
+        try:
+            raw_tags = json.loads(document.get("tags_json") or "[]")
+            tags = [str(item) for item in raw_tags] if isinstance(raw_tags, list) else []
+        except (TypeError, ValueError):
+            tags = []
+
+        content_hash = str(document.get("content_hash") or "")
+        if not content_hash:
+            with open(resolved, "rb") as handle:
+                content_hash = hashlib.sha256(handle.read()).hexdigest()
+
+        summary_text = " ".join(c["text"] for c in chunks[:3])[:500]
+        for idx, chunk in enumerate(chunks):
+            chunk["document_id"] = document_id
+            chunk["title"] = title
+            chunk["course"] = course or ""
+            chunk["chunk_index"] = idx
+
+        warnings = list(report_obj.warnings)
+        report_dict = report_obj.to_dict()
+
+        store = KBSQLiteStore(self.workspace)
+        store.init_db()
+        try:
+            store.upsert_document(
+                document_id=document_id,
+                source=source,
+                content_hash=content_hash,
+                kind=kind,
+                title=title,
+                path=raw_path or resolved,
+                course=course,
+                tags=tags,
+                summary=summary_text,
+                vector_status="pending",
+                extraction=report_dict,
+            )
+            store.delete_chunks_by_document(document_id)
+            store.insert_chunks(chunks)
+
+            heading_keywords = sorted({
+                h
+                for chunk in chunks
+                for h in (chunk.get("heading_path") or [])
+                if isinstance(h, str) and len(h) > 1
+            })[:20]
+            store.upsert_directory_entry(
+                document_id=document_id,
+                title=title,
+                summary=summary_text,
+                keywords=sorted(set(tags + heading_keywords)),
+                source=source,
+                path=raw_path or resolved,
+                course=course,
+                chunk_count=len(chunks),
+            )
+
+            # Align reviewed concept evidence with newly rebuilt OCR chunks.
+            concept_db_path = knowledge_path(self.workspace, "concept_graph.db")
+            if os.path.exists(concept_db_path):
+                try:
+                    from service.concept_service import ConceptService
+
+                    ConceptService(self.workspace).refresh_document_evidence(document_id, chunks)
+                except Exception as exc:
+                    logger.warning("concept evidence refresh failed after OCR for %s", document_id, exc_info=True)
+                    warnings.append(f"概念证据未能对齐新片段：{exc}")
+
+            # Optional Qdrant vector update — SQLite remains the truth source.
+            try:
+                from rag.embedding_service import EmbeddingService
+                from rag.embedding_signature import write_signature
+                from rag.qdrant_store import shared_qdrant_store
+
+                embedding = EmbeddingService(cfg)
+                if embedding.is_available():
+                    model_info = embedding.get_model_info()
+                    embedding_dim = model_info.get("dim")
+                    if embedding_dim:
+                        qdrant = shared_qdrant_store(self.workspace, cfg)
+                        qdrant.init_collection(embedding_dim)
+                        texts_to_embed = [c.get("embedding_text", c["text"]) for c in chunks]
+                        vectors = embedding.embed_texts(texts_to_embed)
+                        if vectors and len(vectors) == len(chunks):
+                            payloads = [
+                                {
+                                    "chunk_id": c["id"],
+                                    "document_id": document_id,
+                                    "source": source,
+                                    "title": title,
+                                    "course": course or "",
+                                    "heading_path": c.get("heading_path", []),
+                                    "heading_text": c.get("heading_text", ""),
+                                    "section_id": c.get("section_id", ""),
+                                    "chunk_index_in_section": c.get("chunk_index_in_section", 0),
+                                    "page_start": c.get("page_start"),
+                                    "page_end": c.get("page_end"),
+                                    "slide_start": c.get("slide_start"),
+                                    "slide_end": c.get("slide_end"),
+                                }
+                                for c in chunks
+                            ]
+                            qdrant.delete_by_filter(document_id)
+                            qdrant.upsert([c["id"] for c in chunks], vectors, payloads)
+                            store.mark_vector_indexed(document_id, content_hash)
+                            write_signature(self.workspace, model_info)
+                        else:
+                            store.mark_vector_error(document_id, "embedding count mismatch")
+            except Exception as exc:
+                logger.warning("Qdrant upsert failed after OCR for %s: %s", document_id, exc)
+                store.mark_vector_error(document_id, str(exc))
+
+            updated_doc = store.get_document(document_id) or document
+            updated_chunks = store.get_chunks_by_document(document_id)
+            updated_doc["chunk_count"] = len(updated_chunks)
+        finally:
+            store.close()
+
+        from rag.retriever import clear_retrieval_cache
+
+        clear_retrieval_cache(self.workspace)
+
+        return _ok(
+            document=self._public_document(updated_doc),
+            sections=[self._public_section(chunk) for chunk in updated_chunks],
+            extraction=report_dict,
+            ocr={
+                "id": ocr_result.ocr_id,
+                "provider": "deepseek",
+                "purpose": ocr_result.purpose,
+                "page_count": ocr_result.page_count,
+                "chunk_count": len(updated_chunks),
+                "usage": ocr_result.usage,
+                "warnings": sorted(set(warnings)),
+            },
+        )
 
     def delete_document(self, document_id: str, config: dict | None = None) -> dict[str, Any]:
         db_path = knowledge_path(self.workspace, "knowledge.db")
@@ -719,6 +980,10 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
             resolved = os.path.abspath(candidate)
             if self._is_within_workspace(resolved, self.workspace):
                 relative_path = os.path.relpath(resolved, self.workspace).replace(os.sep, "/")
+        from rag.ocr_deepseek import LIBRARY_OCR_EXTENSIONS
+
+        has_original = bool(candidate) and os.path.isfile(candidate)
+        file_ext = os.path.splitext(candidate or str(document.get("source") or ""))[1].lower()
         public = {
             "document_id": document.get("id"),
             "source": document.get("source", ""),
@@ -730,6 +995,7 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
             "vector_status": document.get("vector_status", ""),
             "vector_error": document.get("vector_error"),
             "extraction_status": document.get("extraction_status", "complete"),
+            "extraction_parser": document.get("extraction_parser"),
             "extraction_total_units": document.get("extraction_total_units", 0),
             "extraction_extracted_units": document.get("extraction_extracted_units", 0),
             "extraction_empty_units": document.get("extraction_empty_units", 0),
@@ -738,11 +1004,16 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
             "content_hash": document.get("content_hash", ""),
             "managed": managed,
             "origin": "managed" if managed else "workspace",
-            "has_original": bool(candidate) and os.path.isfile(candidate),
+            "has_original": has_original,
         }
         public.update(_document_classification(
             public["source"], public["kind"], public["title"]
         ))
+        public["ocr_supported"] = bool(
+            public["collection"] == "material"
+            and has_original
+            and file_ext in LIBRARY_OCR_EXTENSIONS
+        )
         return public
 
     def _visible_documents_for_sources(self, sources: list[str]) -> dict[str, dict[str, Any]]:

@@ -80,6 +80,7 @@ service/
 rag/
   sqlite_store.py         documents/chunks/FTS5 真相源；中文 CJK 2-gram
   evidence_quality.py     fts_only 弱命中词项覆盖评估与对话前缀剥离
+  ocr_deepseek.py         DeepSeek `/v1/tools/ocr` 能力感知云端 OCR 适配器（显式确认后调用，零密钥泄露）
   qdrant_store.py         可降级的向量索引
   hybrid.py               vector + FTS5 → RRF
   directory.py            文档级路由
@@ -133,6 +134,7 @@ web/frontend/             React 19 桌面 UI；Zustand 跨页状态；路由按�
 - FTS5 索引含 NFKC/casefold 和中文 2-gram 搜索文本；旧索引在打开时按需迁移重建。
 - RetrievalOrchestrator 按 workspace + RAG 配置缓存；缓存连接跨线程使用时必须由管线锁保护，reset 前必须清缓存。
 - `document_id` 是资料稳定 ID；新概念证据尽量带 `chunk_id`。旧证据可空，不强制模糊回填。
+- 扫描版 PDF / 含图 Office / 聊天图片附件按需调用 DeepSeek `/v1/tools/ocr` 必须通过显式用户确认硬门禁（`confirmed=True`，未确认返回 HTTP 409 `ocr_confirmation_required`），绝不在导入或同步阶段静默上传；原始文件只读不改写，失败 / 空结果 / 取消保持原有 SQLite/Qdrant 索引不变，成功后写入 `extraction_parser="deepseek_ocr"` 且保留原生页兜底，后续增量同步保持 OCR 片段不被清空。
 
 ### 知识地图和迁移
 

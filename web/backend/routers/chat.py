@@ -9,9 +9,9 @@ import time
 import uuid
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
@@ -23,7 +23,11 @@ from core.event_bus import get_default_bus
 from core.memory_injector import MemoryInjector
 from core.prompt_blocks import attach_concept_map_seed
 from service.agent_service import AgentService
-from service.chat_attachment_service import MAX_CHAT_FILE_BYTES, extract_chat_file
+from service.chat_attachment_service import (
+    MAX_CHAT_FILE_BYTES,
+    extract_chat_file,
+    ocr_chat_attachment,
+)
 from core.skills import build_skills_system_prompt, find_skill_by_name
 from web.backend.capabilities import WEB_SKILL_NAMES
 from service.concept_service import ConceptService
@@ -1589,6 +1593,32 @@ async def extract_attachment(file: UploadFile = File(...)) -> dict[str, Any]:
     if not result.get("ok"):
         raise APIError(422, result.get("code") or "invalid_attachment", result.get("error") or "无法解析该文件。")
     return {"attachment": result["attachment"]}
+
+
+@router.post("/attachments/ocr")
+async def ocr_attachment(
+    file: UploadFile = File(...),
+    confirmed: bool = Form(False),
+    purpose: Literal["rich_layout_recognition", "text_recognition"] = Form("rich_layout_recognition"),
+) -> dict[str, Any]:
+    """Run explicit user-confirmed DeepSeek OCR on an ad-hoc chat PDF or image."""
+    raw = await file.read(MAX_CHAT_FILE_BYTES + 1)
+    if len(raw) > MAX_CHAT_FILE_BYTES:
+        raise APIError(
+            413,
+            "attachment_too_large",
+            f"「{file.filename or '文件'}」超过 10 MB 聊天附件上限；大文档建议先导入资料库再执行 OCR。",
+        )
+    result = await run_in_threadpool(
+        ocr_chat_attachment,
+        file.filename or "",
+        raw,
+        file.content_type or "",
+        confirmed=confirmed,
+        purpose=purpose,
+        config=get_config(),
+    )
+    return {"attachment": unwrap_service_result(result)["attachment"]}
 
 
 @router.post("/runs")

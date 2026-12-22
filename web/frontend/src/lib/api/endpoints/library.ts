@@ -2,11 +2,13 @@
 import { json, request } from "../http";
 import { } from "../transport";
 import type {
+  DocumentOcrResult,
   DocumentSection,
   DocumentSummary,
   DocumentImpact,
   LibrarySummary,
   LibraryMigrationPreview,
+  OcrCapabilityStatus,
 } from "../../../types";
 import type { } from "../../chatStreamEvents";
 import type {
@@ -96,6 +98,14 @@ export const libraryApi = {
   ).documents,
   document: (id: string) => request<{ document: DocumentSummary; sections: DocumentSection[] }>(
     `/api/kb/documents/${encodeURIComponent(id)}`,
+  ),
+  ocrStatus: () => request<OcrCapabilityStatus>("/api/kb/ocr/status"),
+  runDocumentOcr: (
+    id: string,
+    body: { confirmed: boolean; purpose?: "rich_layout_recognition" | "text_recognition" },
+  ) => request<DocumentOcrResult>(
+    `/api/kb/documents/${encodeURIComponent(id)}/ocr`,
+    json(body),
   ),
   documentContent: (id: string) => request<{ document: DocumentSummary; content: string; editable: boolean; content_hash: string }>(
     `/api/kb/documents/${encodeURIComponent(id)}/content`,

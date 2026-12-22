@@ -7,17 +7,18 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { BookOpen, Copy, Highlighter, List, MessageSquareText, NotebookPen, X } from "lucide-react";
+import { BookOpen, Copy, Highlighter, List, MessageSquareText, NotebookPen, ScanText, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { createPortal } from "react-dom";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 
 import type { AppOutletContext } from "./AppShell";
 import type { SelectionAnchor } from "../hooks/useTextSelection";
 import { EmptyState, LoadingState } from "./common";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { api, documentAssetUrl, documentRawEmbedUrl, downloadDocumentRaw, fetchDocumentRawText, splitFrontmatter } from "../lib/api";
+import { userMessageFor } from "../lib/errorHints";
 import { HIGHLIGHT_CLASS, highlightQuote, unwrapHighlight } from "../lib/domHighlight";
 import { anchorDraftFromRange } from "../lib/readerAnchors";
 import { READER_VIEW_KEY, resolveReaderView, type ReaderView } from "../lib/readerView";
@@ -34,7 +35,7 @@ import {
 import { useHandoffStore } from "../stores/handoffStore";
 import { notifyInfo } from "../stores/noticeStore";
 import { useReaderTabsStore } from "../stores/readerTabsStore";
-import type { DocumentSection, DocumentSummary, PersonalKnowledgeItem } from "../types";
+import type { DocumentSection, DocumentSummary, OcrCapabilityStatus, PersonalKnowledgeItem } from "../types";
 
 export interface DocumentReaderProps {
   /** 要读的资料 id（外壳从路由参数解析出来的那个）。 */
@@ -65,6 +66,7 @@ export function DocumentReader({
   onSectionsLoaded,
   reloadToken = 0,
 }: DocumentReaderProps) {
+  const location = useLocation();
   const navigate = useNavigate();
   const { selectedDocumentIds, toggleDocumentScope } = useOutletContext<AppOutletContext>();
 
@@ -72,6 +74,13 @@ export function DocumentReader({
   const [detailError, setDetailError] = useState("");
   const [relatedNotes, setRelatedNotes] = useState<PersonalKnowledgeItem[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [ocrDocOverride, setOcrDocOverride] = useState<DocumentSummary | null>(null);
+  const [ocrPanelOpen, setOcrPanelOpen] = useState(false);
+  const [ocrCapability, setOcrCapability] = useState<OcrCapabilityStatus | null>(null);
+  const [ocrChecking, setOcrChecking] = useState(false);
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrError, setOcrError] = useState("");
+  const [ocrNotice, setOcrNotice] = useState("");
   const [highlightedChunk, setHighlightedChunk] = useState<string | null>(null);
   const [selectionQuote, setSelectionQuote] = useState("");
   // W1 E7：这份资料上的划线（每条带 resolution：还能不能指到）。
@@ -150,7 +159,16 @@ export function DocumentReader({
 
   // selectedId / selected 沿用外壳里的名字，搬过来的调用点一行都不用改。
   const selectedId = documentId;
-  const selected = documentSummary;
+  const selected = ocrDocOverride && ocrDocOverride.document_id === documentSummary.document_id
+    ? ocrDocOverride
+    : documentSummary;
+  const ocrSupported = Boolean(
+    collection === "material"
+    && selected?.has_original
+    && (selected?.ocr_supported ?? /\.(pdf|pptx?|docx?)$/i.test(selected?.source || "")),
+  );
+  const ocrRecommended = ocrSupported
+    && ["empty", "partial", "error"].includes(selected?.extraction_status || "");
   // 视图规则是纯函数（src/lib/readerView.ts）：默认原文、pdf 走内嵌阅读器、
   // 浏览器排不了的格式不给切换、跳转时强制分段且不动偏好。
   const readerView = resolveReaderView({
@@ -187,6 +205,10 @@ export function DocumentReader({
     setRelatedNotes([]);
     setPendingNoteAction(null);
     setNoteFeedback("");
+    setOcrDocOverride(null);
+    setOcrPanelOpen(false);
+    setOcrError("");
+    setOcrNotice("");
     if (!chunkId) setHighlightedChunk(null);
     if (!selectedId) { setSections([]); onSectionsLoaded?.([]); return; }
     let cancelled = false;
@@ -640,10 +662,60 @@ export function DocumentReader({
     scrollToChunk(targetChunkId);
   }
 
+  function openModelsSettings() {
+    const next = new URLSearchParams(location.search);
+    next.set("settings", "models");
+    navigate({ pathname: location.pathname, search: `?${next.toString()}` });
+  }
+
+  async function openOcrConfirmation() {
+    setOcrPanelOpen(true);
+    setOcrError("");
+    setOcrNotice("");
+    setOcrChecking(true);
+    try {
+      const status = await api.ocrStatus();
+      setOcrCapability(status);
+    } catch (reason) {
+      setOcrCapability(null);
+      setOcrError(userMessageFor(reason, "暂时无法检查 DeepSeek OCR 配置状态。"));
+    } finally {
+      setOcrChecking(false);
+    }
+  }
+
+  async function confirmRunOcr() {
+    if (!selected || ocrRunning) return;
+    setOcrRunning(true);
+    setOcrError("");
+    setOcrNotice("");
+    try {
+      const result = await api.runDocumentOcr(selected.document_id, {
+        confirmed: true,
+        purpose: "rich_layout_recognition",
+      });
+      setSections(result.sections);
+      onSectionsLoaded?.(result.sections);
+      setOcrDocOverride(result.document);
+      setOcrPanelOpen(false);
+      setForcedSections(true);
+      const truncatedNote = result.ocr.warnings?.includes("ocr_page_truncated")
+        ? "（部分页面内容较长已截断，可对照原文核对）"
+        : "";
+      const summary = `DeepSeek OCR 已完成：识别 ${result.ocr.page_count} 页，生成 ${result.ocr.chunk_count} 个可检索片段${truncatedNote}。`;
+      setOcrNotice(summary);
+      notifyInfo(summary);
+    } catch (reason) {
+      setOcrError(userMessageFor(reason, "DeepSeek OCR 识别失败，原有索引保持不变。"));
+    } finally {
+      setOcrRunning(false);
+    }
+  }
+
   return (
     <>
       <article className="reader-article">
-        {(canShowOriginal || readerView.offerSystemOpen || sections.length > 0) && (
+        {(canShowOriginal || readerView.offerSystemOpen || sections.length > 0 || ocrRecommended) && (
           <div className="reader-view-row">
             {canShowOriginal && (
               <div className="reader-view-switch" role="group" aria-label="阅读视图">
@@ -672,6 +744,17 @@ export function DocumentReader({
                 <List size={15} />目录
               </button>
             )}
+            {ocrRecommended && (
+              <button
+                className="quiet-button"
+                type="button"
+                disabled={ocrRunning}
+                title="需要用户明确确认后，上传至 DeepSeek 官方 OCR 接口解析扫描件文字"
+                onClick={() => void openOcrConfirmation()}
+              >
+                <ScanText size={15} />{ocrRunning ? "正在 OCR 识别…" : "DeepSeek OCR 识别"}
+              </button>
+            )}
             {readerView.offerSystemOpen && (
               <button
                 className="quiet-button reader-original"
@@ -686,6 +769,83 @@ export function DocumentReader({
                 用系统打开
               </button>
             )}
+          </div>
+        )}
+        {ocrPanelOpen && (
+          <section
+            className="web-consent-card hitl-card pending"
+            data-state={ocrCapability && !ocrCapability.available ? "rejected" : "pending"}
+            role="region"
+            aria-label="DeepSeek OCR 识别确认"
+          >
+            <header>
+              <span><ScanText size={15} />DeepSeek OCR 云端解析</span>
+              <strong className="hitl-status-pill">
+                {ocrChecking
+                  ? "正在检查配置"
+                  : ocrCapability && !ocrCapability.available
+                    ? "需先配置 DeepSeek"
+                    : "需明确确认后上传"}
+              </strong>
+            </header>
+            {ocrChecking ? (
+              <p>正在检查 DeepSeek API Key 与 OCR 可用状态…</p>
+            ) : ocrCapability?.available ? (
+              <>
+                <p>
+                  确认后将把原文件上传至 DeepSeek 官方接口（{ocrCapability.endpoint_host}）进行版面与文字识别。
+                  原文件不会被修改或删除；识别结果将写入当前资料库检索索引，失败时保持原有索引不变。
+                </p>
+                <blockquote>
+                  {selected.title || selected.source}
+                  {selected.extraction_total_units
+                    ? ` · 共 ${selected.extraction_total_units} 页${selected.extraction_empty_units ? `（${selected.extraction_empty_units} 页未提取到文字）` : ""}`
+                    : ""}
+                </blockquote>
+              </>
+            ) : ocrCapability ? (
+              <>
+                <p>{ocrCapability.reason}</p>
+                {ocrCapability.action && <p>{ocrCapability.action}</p>}
+              </>
+            ) : null}
+            {ocrError && <p className="error-hint" role="alert">{ocrError}</p>}
+            <footer>
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={ocrRunning}
+                onClick={() => setOcrPanelOpen(false)}
+              >
+                取消
+              </button>
+              {ocrCapability?.available ? (
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={ocrRunning || ocrChecking}
+                  onClick={() => void confirmRunOcr()}
+                >
+                  <ScanText size={15} />{ocrRunning ? "正在识别并建立索引…" : "确认并开始识别"}
+                </button>
+              ) : ocrCapability && !ocrCapability.available ? (
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={openModelsSettings}
+                >
+                  去设置 DeepSeek
+                </button>
+              ) : null}
+            </footer>
+          </section>
+        )}
+        {ocrNotice && (
+          <div className="reader-citation-bar" role="status">
+            <span>{ocrNotice}</span>
+            <button type="button" className="icon-button" aria-label="关闭 OCR 提示" onClick={() => setOcrNotice("")}>
+              <X size={14} />
+            </button>
           </div>
         )}
         {/* W1 E7：我的划线（带"还能不能指到"的现状），点一下回到那一段；W1-RES 一键转个人笔记。 */}

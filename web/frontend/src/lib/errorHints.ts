@@ -27,6 +27,13 @@ const HINTS: Record<string, string> = {
   restore_target_not_empty: "恢复目标文件夹不是空的，请换一个空白目录，以免覆盖已有资料。",
   restore_target_invalid: "恢复目标目录不能与应用数据目录重叠，请选择单独的资料库文件夹。",
   restore_failed: "恢复过程出错，已自动回滚到恢复前状态；原资料与配置未受破坏。",
+  ocr_confirmation_required: "请先在识别确认卡中点击确认，再上传到 DeepSeek OCR 解析。",
+  ocr_not_configured: "尚未配置 DeepSeek API Key：请先到「设置 → AI 与模型」填写 DeepSeek 密钥后再试。",
+  ocr_auth_failed: "DeepSeek API Key 无效或没有 OCR 权限：请到「设置 → AI 与模型」核对密钥。",
+  ocr_file_too_large: "文件体积超过 DeepSeek OCR 单次 100 MB 上限，请先压缩或拆分后再试。",
+  ocr_rate_limited: "DeepSeek OCR 请求过于频繁，请稍候片刻再重试。",
+  ocr_timeout: "DeepSeek OCR 处理超时（单次最长 180 秒），请稍后重试或拆分较长文档。",
+  ocr_empty_result: "DeepSeek OCR 未识别出可检索文字，原有索引保持不变。",
 };
 
 export function errorHint(code?: string): string {

@@ -1,6 +1,6 @@
 # Bobodan AgentLoop KV 缓存优化与能力感知 OCR 规划（方案 A）
 
-> 版本：v1.1（2026-12-22：M1 + M2 / A1–A4 已落地验证，后端 2051 passed）
+> 版本：v1.2（2026-12-22：M1 + M2 / A1–A4 与 M3 能力感知 DeepSeek OCR 均已落地验证，后端 2066 passed、Vitest 446 passed）
 > 权威位置：专题设计与实施规划文档，受 [`ROADMAP.md`](ROADMAP.md) 与 [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md) 约束；排期与发布门禁以 `ROADMAP.md` 为准，不突破 `ROADMAP.md` §6 的「明确不做」红线。
 > 核心拍板：**保留自研轻量 Python `core/agent_loop.py`（方案 A）**，不替换为 TypeScript/Node.js 运行时（DeepSeek Harness / Pi）或重型 Python 编排框架；集中吸收业界高命中 KV 缓存与上下文工程经验，并按三层能力感知模型接入 DeepSeek `/v1/tools/ocr` 解决扫描版 PDF / 图片识别缺口。
 
@@ -139,12 +139,12 @@ flowchart LR
 1. **新增模块 `rag/ocr_deepseek.py`（纯域模块，不依赖 `web/` 或 `cli/`）**：
    - 使用 `httpx.Client` 发送 `multipart/form-data` 到 `{base_url}/v1/tools/ocr`（默认 `https://api.deepseek.com/v1/tools/ocr`），支持 `CancelToken`、上传超时 120s / 总超时 180s；
    - 校验文件大小（≤ 100 MiB）与格式白名单（`.pdf / .png / .jpg / .jpeg / .webp / .gif / .bmp / .tiff / .docx / .pptx`）；
-   - 解析返回的 `pages: [{index, text, finish_reason}]`，逐页映射为 Bobodan 现有 `ParsedUnit(page_start=index+1, page_end=index+1, text=text)`，并把 `finish_reason == "length"` 记入 `extraction_warnings` 如实告知用户（绝不静默截断）。
+   - 解析返回的 `pages: [{index, text, finish_reason}]`，逐页映射为 Bobodan 现有 `SourceSection` + `ExtractionReport(parser="deepseek_ocr")`，合并保留部分页已有原生文本兜底，并把 `finish_reason == "length"` 记入 `warnings`（`ocr_page_truncated`）如实告知用户（绝不静默截断）。
 2. **仅补跑空页 / 显式确认（不重解析已有文本层的文档）**：
-   - 新增服务接口 `KBService.run_ocr_for_document(document_id, backend="deepseek_ocr", cancel_token=...)` 与路由 `POST /api/kb/documents/{document_id}/ocr`；
-   - 前端仅在 `extraction_status in {"empty", "partial"}` 时，在导入报告卡与阅读器空态展示操作按钮，并明确披露：*「将把本文件发送至 DeepSeek OCR 接口（约 N 页），解析后的文本保存在本地索引中」*。
-3. **对话内贴图（`Ctrl+V`）的纯文本模型桥接**：
-   - 当用户粘贴图片但当前会话模型为纯文本模型（如 `deepseek-chat`）时，不再只能报错要求换模型——在检测到已配置 DeepSeek Key 时，提供明确选项：**「用 DeepSeek OCR 提取图中文字并继续提问」**或**「切换到 `deepseek-flash` 视觉模型」**。
+   - 新增服务接口 `KBService.ocr_status()`、`KBService.run_document_ocr(document_id, confirmed=True, purpose=..., cancel_token=...)` 与路由 `GET /api/kb/ocr/status`、`POST /api/kb/documents/{document_id}/ocr`（后端硬门禁：未传 `confirmed=True` 返回 HTTP 409 `ocr_confirmation_required`）；
+   - 阅读器（`DocumentReader.tsx`）仅在 `extraction_status in {"empty", "partial", "error"}` 且存在可识别原件时展示「DeepSeek OCR 识别」入口，点击后先打开暖纸显式确认卡（`.hitl-card`）披露目标域名与页数，未配 DeepSeek Key 时如实引导前往「设置 → AI 与模型」。
+3. **对话内贴图与扫描件附件 OCR 接口**：
+   - 新增 `service/chat_attachment_service.py::ocr_chat_attachment(confirmed=True)` 与 `POST /api/chat/attachments/ocr`，同样执行显式确认硬门禁，支持为纯文本模型（如 `deepseek-chat`）按需提取拍照题图或扫描件文字。
 4. **安全与隐私红线**：
    - OCR 按钮默认关闭自动触发，**绝不在导入/同步阶段静默上传文件**；
    - API Key 继续只从服务端 `~/.bobodan/provider.json`（或环境变量回退）读取，不下发前端、不落日志；
@@ -158,7 +158,7 @@ flowchart LR
 |---|---|---|---|---|
 | **M1（P0 缓存立效）** | ✅ 已验证（2026-12-22）· A1（`rag_search` 去双份正文）+ A2（Append-only `<bobodan_turn_context>`，移除 `finally` 中间删 `system`） | `tools/rag_search.py`、`core/agent_loop.py`、`core/prompt_blocks.py`、`core/session.py` | ① `tests/test_kv_cache_stability.py` 验证 3 轮对话与磁盘重载后前缀 100% 字节重合且 UI `content` 零泄露；② `rag_search` 输出体积缩减 ≥ 40%；③ 全量 `pytest` 2051 passed | 0.5 天 |
 | **M2（P1 缓存固化）** | ✅ 已验证（2026-12-22）· A3（冻结会话级 `tools_schema` + 规范化 JSON 序列化）+ A4（锯齿形 Sticky Compaction） | `web/backend/routers/chat.py`、`providers/openai_compat.py`、`core/session.py`、`core/session_compactor.py`、`core/agent_loop.py` | ① `tests/test_web_backend.py` + `tests/test_kv_cache_stability.py` 验证跨权限切换 `tools_schema` 字节恒定且 `allowlist_gate` 拦截生效；② 锯齿形压缩后连续多轮前缀不变且保留尾部报错采样；③ 全量 `pytest` 2051 passed | 0.5 天 |
-| **M3（能力感知 OCR）** | DeepSeek `/v1/tools/ocr` 适配器 + 按需文档 OCR API + 阅读器/导入报告确认入口（+ 可选 Windows WinRT OCR 抽象口） | `rag/ocr_deepseek.py`、`service/kb_service.py`、`web/backend/routers/kb.py`、`web/frontend/src/components/DocumentReader.tsx` | ① `httpx` mock 覆盖成功逐页入库、超 100 MiB、超时、`finish_reason="length"` 告警、取消回滚；② 验证未确认绝不发外部请求；③ 扫描 PDF 识别后可正常检索与引用定位 | 1–2 天 |
+| **M3（能力感知 OCR）** | ✅ 已验证（2026-12-22）· DeepSeek `/v1/tools/ocr` 适配器 + 按需文档与聊天附件 OCR API（硬确认门禁 + 回滚安全 + 增量同步保留）+ 阅读器暖纸显式确认卡 | `rag/ocr_deepseek.py`、`service/kb_service.py`、`service/chat_attachment_service.py`、`web/backend/routers/kb.py`、`web/backend/routers/chat.py`、`web/backend/errors.py`、`web/frontend/src/components/DocumentReader.tsx` | ① `tests/test_ocr_deepseek.py`（15 条 `httpx` mock）覆盖配置自知、零密钥泄露、未确认 409 拦截、超 100 MiB、超时/401/429、`finish_reason="length"` 告警、部分页原生回退、失败/空结果/取消回滚、扫描 PDF 识别入库可检索且增量同步保留、聊天附件 OCR；② `DocumentReader.ocr.test.tsx`（3 条）验证显式确认卡与未配置密钥引导；③ 后端全量 **2066 passed**、前端 Vitest **446 passed** | 1–2 天 |
 | **M4（论文实测对照，按需手动触发）** | 小样本真机对照：多轮对话 DeepSeek `prompt_cache_hit_tokens / prompt_tokens` 命中率对比（目标 ≥ 80%）+ 扫描版 PDF 实测 | `docs/QUIZ_QUALITY_EVAL.md`、`thesis/` | 由用户手动决定时机执行小预算实测，不自动消耗 API 额度 | 按需 |
 
 ---
