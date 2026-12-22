@@ -381,8 +381,11 @@ export interface SettingsSummary {
   mcp_enabled: boolean;
   skills: Array<{
     name: string;
+    title?: string;
+    category?: "learning" | "persona" | string;
     description: string;
     enabled: boolean;
+    default_enabled?: boolean;
     source: string;
     capabilities: string[];
   }>;

@@ -18,6 +18,10 @@ class Skill:
     description: str
     file_path: str   # absolute path to SKILL.md
     base_dir: str     # skill directory
+    title: str = ""
+    category: str = "learning"  # "learning" | "persona"
+    capabilities: tuple[str, ...] = ()
+    default_enabled: bool = True
 
 
 def parse_frontmatter(content: str) -> dict:
@@ -31,6 +35,16 @@ def parse_frontmatter(content: str) -> dict:
         return yaml.safe_load(parts[1]) or {}
     except yaml.YAMLError:
         return {}
+
+
+def strip_frontmatter(content: str) -> str:
+    """Return the Markdown body of a SKILL.md file without YAML frontmatter."""
+    if not content.startswith("---"):
+        return content.strip()
+    parts = content.split("---", 2)
+    if len(parts) < 3:
+        return content.strip()
+    return parts[2].strip()
 
 
 def load_skills_from_dir(skills_dir: str) -> list[Skill]:
@@ -64,11 +78,27 @@ def load_skills_from_dir(skills_dir: str) -> list[Skill]:
             logger.warning("Skipping %s: missing name or description in frontmatter", skill_md)
             continue
 
+        raw_title = str(frontmatter.get("title") or "").strip()
+        raw_category = str(frontmatter.get("category") or "learning").strip().lower()
+        category = raw_category if raw_category in {"learning", "persona"} else "learning"
+        raw_caps = frontmatter.get("capabilities")
+        capabilities = (
+            tuple(str(item).strip() for item in raw_caps if str(item).strip())
+            if isinstance(raw_caps, list)
+            else ()
+        )
+        raw_default = frontmatter.get("default_enabled")
+        default_enabled = True if raw_default is None else bool(raw_default)
+
         skills.append(Skill(
             name=name,
             description=description,
             file_path=os.path.abspath(skill_md),
             base_dir=os.path.abspath(entry_path),
+            title=raw_title,
+            category=category,
+            capabilities=capabilities,
+            default_enabled=default_enabled,
         ))
 
     return skills
@@ -84,24 +114,42 @@ def _escape_xml(text: str) -> str:
     )
 
 
-def format_skills_for_prompt(skills: list[Skill]) -> str:
+def format_skills_for_prompt(
+    skills: list[Skill],
+    *,
+    include_location: bool = True,
+) -> str:
     """Format skills as an XML catalog for injection into the system prompt."""
     if not skills:
         return ""
 
-    lines = [
-        "",
-        "The following skills provide specialized instructions for specific tasks.",
-        "Use the read_file tool to load a skill's file when the task matches its description.",
-        "When a skill file references a relative path, resolve it against the skill directory.",
-        "",
-        "<available_skills>",
-    ]
+    if include_location:
+        lines = [
+            "",
+            "The following skills provide specialized instructions for specific tasks.",
+            "Use the read_file tool to load a skill's file when the task matches its description.",
+            "When a skill file references a relative path, resolve it against the skill directory.",
+            "",
+            "<available_skills>",
+        ]
+    else:
+        lines = [
+            "",
+            "The following built-in skills provide specialized study protocols for Bobodan.",
+            "Use the load_skill tool with the exact <name> when a skill matches the user's request.",
+            "",
+            "<available_skills>",
+        ]
     for skill in skills:
         lines.append("  <skill>")
         lines.append(f"    <name>{_escape_xml(skill.name)}</name>")
+        if not include_location and skill.title:
+            lines.append(f"    <title>{_escape_xml(skill.title)}</title>")
+        if not include_location and skill.category == "persona":
+            lines.append("    <category>persona</category>")
         lines.append(f"    <description>{_escape_xml(skill.description)}</description>")
-        lines.append(f"    <location>{_escape_xml(skill.file_path)}</location>")
+        if include_location:
+            lines.append(f"    <location>{_escape_xml(skill.file_path)}</location>")
         lines.append("  </skill>")
     lines.append("</available_skills>")
     return "\n".join(lines)
@@ -113,6 +161,8 @@ SKILLS_PROMPT_MARKER = "<!-- [skills_prompt] -->"
 def build_skills_system_prompt(
     skills_dir: str,
     enabled_names: set[str] | None = None,
+    *,
+    loader_tool: str = "read_file",
 ) -> Optional[str]:
     """Load skills and return a complete system prompt string, or None if no skills."""
     skills = load_skills_from_dir(skills_dir)
@@ -121,7 +171,27 @@ def build_skills_system_prompt(
     if not skills:
         return None
 
-    catalog = format_skills_for_prompt(skills)
+    use_load_skill = loader_tool == "load_skill"
+    catalog = format_skills_for_prompt(skills, include_location=not use_load_skill)
+    if use_load_skill:
+        has_persona = any(skill.category == "persona" for skill in skills)
+        persona_line = (
+            "- An enabled `<category>persona</category>` skill governs teaching tone/pacing; "
+            "you may call `load_skill` for it alongside one task skill when guiding the user.\n"
+            if has_persona
+            else ""
+        )
+        return (
+            SKILLS_PROMPT_MARKER + "\n"
+            "Before replying: scan the <available_skills> <description> entries.\n"
+            "- If one task skill clearly applies: call `load_skill(name)` to load its full protocol, then follow it.\n"
+            "- If multiple task skills could apply: choose the single most specific one.\n"
+            "- If none clearly apply: do not call `load_skill`.\n"
+            f"{persona_line}"
+            "Constraints: load at most one task skill up front; only call tools present in your tool list."
+            + catalog
+        )
+
     return (
         SKILLS_PROMPT_MARKER + "\n"
         "Before replying: scan the <available_skills> <description> entries.\n"

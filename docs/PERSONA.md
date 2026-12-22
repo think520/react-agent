@@ -8,10 +8,10 @@ persona 不再新造一套机制，直接落在既有的 skills 通道上：
 
 | 环节 | 位置 |
 | --- | --- |
-| 发现 | `skills/<name>/SKILL.md`（`core/skills.py::load_skills_from_dir`） |
-| 注入 | `build_skills_system_prompt()` 把**启用的**技能作为目录写进 system prompt；模型按需 `read_file` 读 SKILL.md |
-| 过滤 | 偏好 `preferences.skills.enabled_names` |
-| Web 可见性 | `web/backend/capabilities.py::WEB_SKILL_NAMES`（不在白名单里的技能在 Web 设置里看不见） |
+| 发现 | `skills/<name>/SKILL.md`（`core/skills.py::load_skills_from_dir`，`category: persona`、`default_enabled: false`） |
+| 注入 | `build_skills_system_prompt(..., loader_tool="load_skill")` 把**启用的**技能作为无路径目录写进 system prompt；模型按需调用只读白名单工具 `load_skill(name)` 加载正文 |
+| 过滤 | 偏好 `preferences.skills.enabled_names`（默认不启用 persona，用户在「设置 → Skills → 带学风格」按需开启） |
+| Web 可见性 | `web/backend/capabilities.py::WEB_SKILL_NAMES`（不在白名单里的技能在设置里看不见） |
 
 当前 persona 技能：`skills/socratic-persona/SKILL.md`。
 

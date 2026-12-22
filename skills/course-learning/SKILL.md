@@ -1,21 +1,38 @@
 ---
 name: course-learning
-description: Use RAG and knowledge graph tools to answer course-learning questions with sources and related concepts.
+title: 课程精讲与资料问答
+category: learning
+capabilities:
+  - 原文检索引用
+  - 概念关联解析
+  - 授权联网补充
+default_enabled: true
+description: 基于当前资料库原文与已审查知识地图回答课程学习问题：概念定义、公式推导、原出处定位、概念辨析与前置依赖。当用户问"XX 是什么"、"怎么理解这段"、"资料里哪里讲了 XX"、"A 和 B 有什么区别"、"学 XX 前要先懂什么"时使用。不要用于整篇长论文/多份课件通读梳理（用 deep-reading）、不要用于制定每日学习计划（用 study-loop）、不要用于考前错题冲刺（用 exam-prep）。
 ---
 
-# Course Learning Assistant
+# 课程精讲与资料问答（Course Learning）
 
-Use this skill when the user asks about course materials, Obsidian notes, concepts, prerequisites, or learning order.
+围绕当前资料库的原始资料，给出有出处、讲透原理、适合学习消化的回答。
 
-## Tool choice
+## 边界
 
-- For "是什么", definitions, explanations, summaries, or "在哪里出现过", call `rag_search` first.
-- For "和谁有关" or concept relationships, call `concept_map_query` (reviewed concept map only) — it adds structure but is never source evidence.
-- For mixed questions, call both `rag_search` and `concept_map_query`, then separate textual evidence from map relationships.
-- If the user says they added or changed notes, call `obsidian_sync` before searching.
+- 整篇长文档精读、按章梳理或多份资料横向对比：优先使用 `deep-reading`。
+- 制定学习路线、查看今天学什么、安排进度：使用 `study-loop`。
+- 考前冲刺、错题复盘、薄弱点刷题：使用 `exam-prep`。
+- 单个概念讲解、公式与例题理解、资料出处核对、概念关系辨析：使用本 Skill。
 
-## Answer style
+## 工具选用与证据规则
 
-- Cite retrieved text with the `[Sxxxxxx]` label shown at the start of each result, copied exactly; never invent labels (a runtime gate rejects unknown ones).
-- When the concept map and retrieved text disagree, state the difference instead of forcing one answer.
-- Keep answers study-oriented: define the concept, show where it appears, then list related concepts or next steps.
+1. **原文证据骨架（必选）**：先调用 `rag_search` 检索原始资料 chunk。所有知识性结论必须以本轮检索到的原文片段为依据，逐字复制结果里的 `[Sxxxxxx]` 引用标签，**绝不自编、改写或跨轮复用未出现在本轮证据中的标签**。
+2. **知识地图补结构**：当用户问「和谁有关」「前置知识是什么」「知识脉络」时，调用 `concept_map_query`（必要时先用 `concept_map_status` 看图谱是否有已审查概念）。知识地图只补结构关系，**不能冒充原文证据**；若遇到过期（stale）概念证据，可说明关系但必须以 `rag_search` 原文为准。
+3. **证据不足与降级处理**：
+   - 若 `rag_search` 未命中或返回 `fts_only` 弱命中，如实告知当前资料库未找到直接依据，不把通用训练记忆伪装成资料结论。
+   - 若命中提示 `grep_unreadable` 或扫描件缺字，说明该文件缺少可检索文本层，建议用户在阅读器中确认使用 DeepSeek OCR 解析后再查。
+   - 若本地资料不足且用户希望补充外部权威资料：当本轮允许 `request_web_search` 时先发起联网确认卡；若本轮已直接开放 `web_research` 再执行检索，绝不绕过权限拦截。
+4. **歧义澄清**：当问题在不同课程或章节有多种指向且无法从当前范围确定时，用 `ask_user` 提 1 个简短澄清问题，不要靠猜。
+
+## 回答结构
+
+- **核心结论**：先用 1–3 句直白中文给出定义或结论，并附上 `[Sxxxxxx]` 原文出处。
+- **原理拆解**：结合原文例子、公式条件或对比说明「为什么成立」「容易混在哪」。当知识地图与原文表述存在差异时，如实指出差异。
+- **关联与下一步**：顺手点出 1–2 个相关概念或前置知识，给出 1 个自然下一步（如追问某步推导，或用 `question_generate` 出几道检验题）。

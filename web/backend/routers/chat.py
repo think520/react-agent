@@ -28,7 +28,7 @@ from service.chat_attachment_service import (
     extract_chat_file,
     ocr_chat_attachment,
 )
-from core.skills import build_skills_system_prompt, find_skill_by_name
+from core.skills import build_skills_system_prompt, find_skill_by_name, strip_frontmatter
 from web.backend.capabilities import WEB_SKILL_NAMES
 from service.concept_service import ConceptService
 from service.interaction_service import InteractionService
@@ -111,6 +111,7 @@ _WEB_TOOL_NAMES = frozenset({
     "delegate_planner",
     "request_web_search",
     "web_research",
+    "load_skill",
 })
 _MEMORY_TOOL_NAMES = frozenset({
     "request_memory_confirmation",
@@ -822,7 +823,7 @@ def _slash_command_prompt(
         return None
     try:
         with open(skill.file_path, "r", encoding="utf-8") as handle:
-            instructions = handle.read()
+            instructions = strip_frontmatter(handle.read())
     except OSError:
         return None
     task = parts[2].strip() if len(parts) > 2 else "根据当前学习上下文给出下一步建议。"
@@ -1784,8 +1785,10 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
             f"{request_prompt}\n\n{tool_policy_note}" if request_prompt else tool_policy_note
         )
     skills_dir = getattr(runtime, "skills_dir", "")
+    session.active_skills_dir = skills_dir
+    session.active_skill_names = set(enabled_skills) if skills_enabled else set()
     skills_prompt = (
-        build_skills_system_prompt(skills_dir, enabled_skills)
+        build_skills_system_prompt(skills_dir, enabled_skills, loader_tool="load_skill")
         if skills_enabled and skills_dir
         else getattr(runtime, "skills_prompt", None)
     )

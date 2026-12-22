@@ -289,8 +289,11 @@ def test_settings_endpoint_lists_local_skills(backend_client):
     assert response.status_code == 200
     assert response.json()["skills"] == [{
         "name": "study-loop",
+        "title": "study-loop",
+        "category": "learning",
         "description": "帮助整理学习任务。",
         "enabled": True,
+        "default_enabled": True,
         "source": "built-in",
         "capabilities": ["学习对话", "资料理解"],
     }]

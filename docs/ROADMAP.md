@@ -1,6 +1,6 @@
 # Bobodan 路线图
 
-> **v2.7（2026-12-22，方案 A M1–M3 全部落地：KV 缓存 A1–A4 + 能力感知 DeepSeek OCR）** · 分支：`main` · 验证：后端 2066、Vitest 446。剩余发布阻塞见 §4。
+> **v2.7（2026-12-22，方案 A M1–M3 + 核心 Skills 全面升级：KV 缓存 A1–A4 + 能力感知 DeepSeek OCR + `load_skill` 桌面技能体系）** · 分支：`main` · 验证：后端 2071、Vitest 447。剩余发布阻塞见 §4。
 >
 > **这是唯一的"现在做什么"文档，控制在两屏。** 只写四件事：当前基线、当前批次、下一批候选、发布阻塞项。交付经过写进 [`../CHANGELOG.md`](../CHANGELOG.md)；v1.5 及以前的完整路线（W1–W5 交付长表、A0–A4、E1–E18、G1–G5 的复测记录）原样归档在 [`archive/delivery/ROADMAP_HISTORY_2026-09_11.md`](archive/delivery/ROADMAP_HISTORY_2026-09_11.md)，只用于追溯。
 

@@ -14,6 +14,7 @@ from .learning_tools import learning_path, learning_progress, learning_review
 from .wiki_tools import wiki_lint
 from .obsidian_export import obsidian_export_plan, obsidian_export_quiz_summary
 from .web_research import request_web_search, web_research
+from .skill_tools import load_skill
 
 __all__ = ["TOOL_REGISTRY", "get_tools_schema", "execute_tool", "ToolResult",
            "read_file", "write_file", "list_dir", "change_dir", "stat_path",
@@ -25,4 +26,4 @@ __all__ = ["TOOL_REGISTRY", "get_tools_schema", "execute_tool", "ToolResult",
            "learning_path", "learning_progress", "learning_review",
            "wiki_lint",
            "obsidian_export_plan", "obsidian_export_quiz_summary",
-           "request_web_search", "web_research"]
+           "request_web_search", "web_research", "load_skill"]

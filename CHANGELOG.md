@@ -8,6 +8,12 @@
 
 > 本节记录尚未发布的变更与历史条目；历史条目中的分支、提交和推送状态是撰写时快照。
 
+- **核心学习 Skills 全面升级与安全按需加载（2026-12-22，关闭 Issue #6）**：
+  - **打通 Web / 桌面端安全加载链路**：此前 `core/skills.py` 指示模型调用在 Web 运行时被禁用的 `read_file` 并暴露本机 `<location>` 路径，导致普通对话无法加载 `SKILL.md` 正文。现新增只读白名单工具 `tools/skill_tools.py::load_skill`（加入冻结的 `_WEB_TOOL_NAMES`，零路径参数、强校验 `session.active_skill_names`、不破坏前缀 KV 缓存），Web 运行时使用 `loader_tool="load_skill"` 输出无本机路径的技能目录；同时扩展 frontmatter 元数据（`title` / `category` / `capabilities` / `default_enabled`）。
+  - **全面重写并扩充 5 个核心桌面学习 Skill**：全部对齐真实 `_WEB_TOOL_NAMES` 工具与证据/练习卡红线——中文重写 `course-learning`（原文引用 + 概念图谱 + 授权联网 + 扫描件 OCR 提示）、新增 `deep-reading`（编排 `delegate_doc_reader` 长文档与多资料精读）、彻底清理 `study-loop` 与 `exam-prep` 中已退役/禁用的 CLI 工具并接入 `learning_status` / `delegate_planner` / `bank_overview` / `bank_list` / `bank_bookmark` / `question_generate` 练习卡、`socratic-persona` 修正为 `default_enabled: false` 默认关闭按需开启。
+  - **清理退役 CLI Skills 与设置页升级**：移除与桌面学习助手无关或 404 退役的 `skills/aihot/`（关闭 Issue #6）与 `skills/obsidian-workspace/`；`/api/settings` 输出真实中文标题、分组与能力标签，`SkillsSection.tsx` 分「学习技能」与「带学风格（Persona）」两组呈现；`chatPrimitives.tsx` 补齐 `load_skill`、题库、专员等中文过程标签。
+  - **验证**：新增 `tests/test_desktop_skills_contract.py`（含防工具漂移守卫，强制校验所有核心 Skill 仅引用 `_WEB_TOOL_NAMES` 内真实工具且无路径泄露）与 `SkillsSection.test.tsx`，`ruff` / 架构边界 / 测试替身 / 全量 `pytest` / 前端 `lint` + `tsc` + Vitest + `build` 全部通过。
+
 - **能力感知 DeepSeek OCR 解析（方案 A · M3，2026-12-22，见 [`docs/AGENT_CACHE_AND_OCR_PLAN.md`](docs/AGENT_CACHE_AND_OCR_PLAN.md) §4）**：
   - **DeepSeek `/v1/tools/ocr` 域适配器**：新增 `rag/ocr_deepseek.py`，复用已配置的 DeepSeek API Key（`~/.bobodan/provider.json` 或 `DEEPSEEK_API_KEY` 回退，零额外安装包权重与零密钥泄露），支持 `rich_layout_recognition` / `text_recognition`、100 MiB 上限校验、分段超时（上传 120s / 总超时 180s）、`CancelToken` 协作取消、逐页 `SourceSection` 与 `ExtractionReport(parser="deepseek_ocr")` 转换，并将 `finish_reason="length"` 记为 `ocr_page_truncated` 显式告警。
   - **显式确认硬门禁与回滚安全入库**：在 `service/kb_service.py` 新增 `ocr_status()` 与 `run_document_ocr(confirmed=True)`，在 `service/chat_attachment_service.py` 新增 `ocr_chat_attachment(confirmed=True)`，并在 `web/backend/routers/kb.py`、`web/backend/routers/chat.py`、`web/backend/errors.py` 暴露 `GET /api/kb/ocr/status`、`POST /api/kb/documents/{document_id}/ocr`、`POST /api/chat/attachments/ocr`；未确认返回 HTTP 409 `ocr_confirmation_required`，原文件严格只读，失败/空结果/取消不破坏原有 SQLite/Qdrant 索引，部分缺失文档保留已有原生页兜底，且识别后在增量同步中保持 OCR 片段不被清空。

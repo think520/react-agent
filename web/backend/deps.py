@@ -62,12 +62,12 @@ def parse_provider_ref(ref: str | None) -> tuple[str | None, str | None]:
 def get_preferences(config: dict[str, Any] | None = None) -> dict[str, Any]:
     """User preferences with Web defaults — the one construction site for routers."""
     from service.preference_service import PreferenceService
-    from web.backend.capabilities import WEB_SKILL_NAMES
+    from web.backend.capabilities import DEFAULT_ENABLED_WEB_SKILLS
 
     resolved_config = get_config() if config is None else config
     return PreferenceService(
         get_default_provider_name(resolved_config),
-        sorted(WEB_SKILL_NAMES),
+        sorted(DEFAULT_ENABLED_WEB_SKILLS),
     ).get()
 
 

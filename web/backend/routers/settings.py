@@ -122,7 +122,7 @@ def _skills(config: dict[str, Any]) -> list:
 def _service(config: dict[str, Any]) -> PreferenceService:
     return PreferenceService(
         get_default_provider_name(config),
-        [skill.name for skill in _skills(config)],
+        [skill.name for skill in _skills(config) if skill.default_enabled],
     )
 
 
@@ -158,10 +158,13 @@ def _public_settings(config: dict[str, Any]) -> dict[str, Any]:
         "skills": [
             {
                 "name": skill.name,
+                "title": skill.title or skill.name,
+                "category": skill.category,
                 "description": skill.description,
                 "enabled": skill.name in enabled,
+                "default_enabled": skill.default_enabled,
                 "source": "built-in",
-                "capabilities": ["学习对话", "资料理解"],
+                "capabilities": list(skill.capabilities) if skill.capabilities else ["学习对话", "资料理解"],
             }
             for skill in skills
         ],

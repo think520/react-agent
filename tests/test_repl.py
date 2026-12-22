@@ -370,8 +370,8 @@ def test_repl_streaming_strips_markdown_and_ends_with_newline(monkeypatch, capsy
     provider = StreamingProvider([
         [
             LLMStreamChunk(content_delta="我目前有以下 **5 个技能**：\n"),
-            LLMStreamChunk(content_delta="| 技能名称 | 功能描述 |\n|---|---|\n| **aihot** | AI 资讯查询 |\n"),
-            LLMStreamChunk(content_delta="- “帮我查一下今天 AI 圈有什么新闻”"),
+            LLMStreamChunk(content_delta="| 技能名称 | 功能描述 |\n|---|---|\n| **course-learning** | 课程精讲与资料问答 |\n"),
+            LLMStreamChunk(content_delta="- “帮我解释一下动态规划的状态转移方程”"),
         ]
     ])
 
@@ -390,8 +390,8 @@ def test_repl_streaming_strips_markdown_and_ends_with_newline(monkeypatch, capsy
     assert "|---|---|" not in output
     assert "技能名称" in output
     assert "功能描述" in output
-    assert "aihot" in output
-    assert "AI 资讯查询" in output
+    assert "course-learning" in output
+    assert "课程精讲与资料问答" in output
     assert output.endswith("\n")
 
 
