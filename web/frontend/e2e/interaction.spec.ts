@@ -260,8 +260,10 @@ test("a run summary names the material it could not locate", async ({ page }) =>
 
   await page.goto("/chat/s1");
 
-  // The summary is a collapsed <details>; open it like a reader would.
-  await page.locator(".run-summary > summary").click();
+  // Retrieval degradation auto-expands the run-summary disclosure so the reader
+  // sees the unreadable-material notice immediately.
+  const trigger = page.locator(".run-summary .run-summary-trigger");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
 
   const note = page.locator(".run-summary .retrieval-degraded");
   await expect(note).toBeVisible();

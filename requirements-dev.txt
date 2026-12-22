@@ -1,4 +1,5 @@
 -r requirements.txt
 pytest>=8.0
+hypothesis>=6.100  # tests/properties/ 性质测试依赖
 pillow>=10.0  # scripts/make_icon.py 图标生成（开发工具依赖）
 ruff>=0.6
