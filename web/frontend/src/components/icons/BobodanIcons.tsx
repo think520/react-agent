@@ -14,39 +14,41 @@ const BASE = {
   "aria-hidden": true as const,
 };
 
-/** 对话：圆润留白气泡 + 双行书页提示线，选中时带极浅墨蓝 Duotone 铺底。 */
+/** 对话：圆润留白气泡 + 双行书页提示线，悬停/选中时双线轻柔舒展滑出。 */
 export function NavChatIcon({ size = 18, className = "", ...props }: BobodanIconProps) {
   return (
-    <svg width={size} height={size} className={`bobo-icon ${className}`.trim()} {...BASE} {...props}>
-      <path
-        className="bobo-icon-tone"
-        d="M5.5 5.5h13a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6.8l-4 3.1c-.4.3-.95.02-.95-.48V17.5H5.5A2.5 2.5 0 0 1 3 15V8a2.5 2.5 0 0 1 2.5-2.5Z"
-        stroke="none"
-      />
-      <path d="M5.5 5.5h13a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6.8l-4 3.1c-.4.3-.95.02-.95-.48V17.5H5.5A2.5 2.5 0 0 1 3 15V8a2.5 2.5 0 0 1 2.5-2.5Z" />
-      <path d="M8 10.25h8" />
-      <path d="M8 13.5h5" />
+    <svg width={size} height={size} className={`bobo-icon bobo-anim-chat ${className}`.trim()} {...BASE} {...props}>
+      <g className="bobo-part-body">
+        <path
+          className="bobo-icon-tone"
+          d="M5.5 5.5h13a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6.8l-4 3.1c-.4.3-.95.02-.95-.48V17.5H5.5A2.5 2.5 0 0 1 3 15V8a2.5 2.5 0 0 1 2.5-2.5Z"
+          stroke="none"
+        />
+        <path d="M5.5 5.5h13a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6.8l-4 3.1c-.4.3-.95.02-.95-.48V17.5H5.5A2.5 2.5 0 0 1 3 15V8a2.5 2.5 0 0 1 2.5-2.5Z" />
+      </g>
+      <path className="bobo-part-line-a" d="M8 10.25h8" />
+      <path className="bobo-part-line-b" d="M8 13.5h5" />
     </svg>
   );
 }
 
-/** 练习：习题纸页 + 笔尖批注，取代干瘪的斜杠笔。 */
+/** 练习：习题纸页 + 笔尖批注，悬停/选中时笔尖微倾前移落笔。 */
 export function NavPracticeIcon({ size = 18, className = "", ...props }: BobodanIconProps) {
   return (
-    <svg width={size} height={size} className={`bobo-icon ${className}`.trim()} {...BASE} {...props}>
+    <svg width={size} height={size} className={`bobo-icon bobo-anim-practice ${className}`.trim()} {...BASE} {...props}>
       <rect className="bobo-icon-tone" x="4" y="3.5" width="13.5" height="17" rx="2.5" stroke="none" />
       <path d="M14.5 20.5H6.5A2.5 2.5 0 0 1 4 18V6a2.5 2.5 0 0 1 2.5-2.5h8.5A2.5 2.5 0 0 1 17.5 6v3" />
       <path d="M7.5 8.5h6" />
-      <path d="M7.5 12h4" />
-      <path d="m14.2 19.6 5.6-5.6a1.5 1.5 0 0 0-2.12-2.12l-5.6 5.6-.58 2.7 2.7-.58Z" />
+      <path className="bobo-part-line-b" d="M7.5 12h4" />
+      <path className="bobo-part-pen" d="m14.2 19.6 5.6-5.6a1.5 1.5 0 0 0-2.12-2.12l-5.6 5.6-.58 2.7 2.7-.58Z" />
     </svg>
   );
 }
 
-/** 复习：摊开的书页 + 植物绿语义书签带，强化间隔回顾感。 */
+/** 复习：摊开的书页 + 书签带，悬停/选中时书签轻柔垂落露出。 */
 export function NavReviewIcon({ size = 18, className = "", ...props }: BobodanIconProps) {
   return (
-    <svg width={size} height={size} className={`bobo-icon ${className}`.trim()} {...BASE} {...props}>
+    <svg width={size} height={size} className={`bobo-icon bobo-anim-review ${className}`.trim()} {...BASE} {...props}>
       <path
         className="bobo-icon-tone"
         d="M3.5 6.2A2.2 2.2 0 0 1 5.7 4H10a2.5 2.5 0 0 1 2 1 2.5 2.5 0 0 1 2-1h4.3a2.2 2.2 0 0 1 2.2 2.2v11.3a1.8 1.8 0 0 1-1.8 1.8H14a2.5 2.5 0 0 0-2 1 2.5 2.5 0 0 0-2-1H5.3a1.8 1.8 0 0 1-1.8-1.8V6.2Z"
@@ -55,56 +57,65 @@ export function NavReviewIcon({ size = 18, className = "", ...props }: BobodanIc
       <path d="M12 5.2v14.6" />
       <path d="M3.5 6.2A2.2 2.2 0 0 1 5.7 4H10a2.5 2.5 0 0 1 2 1.2V19.8a2.5 2.5 0 0 0-2-1H5.3a1.8 1.8 0 0 1-1.8-1.8V6.2Z" />
       <path d="M20.5 6.2A2.2 2.2 0 0 0 18.3 4H14a2.5 2.5 0 0 0-2 1.2V19.8a2.5 2.5 0 0 1 2-1h4.7a1.8 1.8 0 0 0 1.8-1.8V6.2Z" />
-      <path d="M15.5 4.2v5.4l1.5-1.1 1.5 1.1V4.2" />
+      <path className="bobo-part-bookmark" d="M15.5 4.2v5.4l1.5-1.1 1.5 1.1V4.2" />
     </svg>
   );
 }
 
-/** 知识地图：三节点星图关联网络，直觉表达概念关系而非地理折纸地图。 */
+/** 知识地图：三节点星图关联网络，悬停/选中时中心节点微绽放、双子节点轻展呼吸。 */
 export function NavMapIcon({ size = 18, className = "", ...props }: BobodanIconProps) {
   return (
-    <svg width={size} height={size} className={`bobo-icon ${className}`.trim()} {...BASE} {...props}>
-      <circle className="bobo-icon-tone" cx="12" cy="7.2" r="3" stroke="none" />
-      <circle className="bobo-icon-tone" cx="6.2" cy="17" r="2.6" stroke="none" />
-      <circle className="bobo-icon-tone" cx="17.8" cy="17" r="2.6" stroke="none" />
+    <svg width={size} height={size} className={`bobo-icon bobo-anim-map ${className}`.trim()} {...BASE} {...props}>
       <path d="m10.4 9.7-2.8 4.9" />
       <path d="m13.6 9.7 2.8 4.9" />
       <path d="M9 17h6" strokeDasharray="2.2 2.2" />
-      <circle cx="12" cy="7.2" r="2.9" />
-      <circle cx="6.2" cy="17" r="2.5" />
-      <circle cx="17.8" cy="17" r="2.5" />
+      <g className="bobo-part-node-top">
+        <circle className="bobo-icon-tone" cx="12" cy="7.2" r="3" stroke="none" />
+        <circle cx="12" cy="7.2" r="2.9" />
+      </g>
+      <g className="bobo-part-node-left">
+        <circle className="bobo-icon-tone" cx="6.2" cy="17" r="2.6" stroke="none" />
+        <circle cx="6.2" cy="17" r="2.5" />
+      </g>
+      <g className="bobo-part-node-right">
+        <circle className="bobo-icon-tone" cx="17.8" cy="17" r="2.6" stroke="none" />
+        <circle cx="17.8" cy="17" r="2.5" />
+      </g>
     </svg>
   );
 }
 
-/** 笔记：索引卡片与精装手账本，呼应个人摘录与公式速记。 */
+/** 笔记：精装手账本，悬停/选中时书本微倾、笔记横线轻柔舒展。 */
 export function NavNotesIcon({ size = 18, className = "", ...props }: BobodanIconProps) {
   return (
-    <svg width={size} height={size} className={`bobo-icon ${className}`.trim()} {...BASE} {...props}>
-      <rect className="bobo-icon-tone" x="5.5" y="3.5" width="14" height="17" rx="2.5" stroke="none" />
-      <rect x="5.5" y="3.5" width="14" height="17" rx="2.5" />
-      <path d="M3.5 7.5h2" />
-      <path d="M3.5 12h2" />
-      <path d="M3.5 16.5h2" />
-      <path d="M9.5 8.5h6.5" />
-      <path d="M9.5 12h6.5" />
-      <path d="M9.5 15.5h4" />
+    <svg width={size} height={size} className={`bobo-icon bobo-anim-notes ${className}`.trim()} {...BASE} {...props}>
+      <g className="bobo-part-body">
+        <rect className="bobo-icon-tone" x="5.5" y="3.5" width="14" height="17" rx="2.5" stroke="none" />
+        <rect x="5.5" y="3.5" width="14" height="17" rx="2.5" />
+        <path d="M3.5 7.5h2" />
+        <path d="M3.5 12h2" />
+        <path d="M3.5 16.5h2" />
+        <path className="bobo-part-line-a" d="M9.5 8.5h6.5" />
+        <path className="bobo-part-line-b" d="M9.5 12h6.5" />
+        <path d="M9.5 15.5h4" />
+      </g>
     </svg>
   );
 }
 
-/** 资料库：温润书架档案盒，替代原先僵硬的四条竖线。 */
+/** 资料库：温润书架档案盒，悬停/选中时内页档案轻柔探头滑出。 */
 export function NavLibraryIcon({ size = 18, className = "", ...props }: BobodanIconProps) {
   return (
-    <svg width={size} height={size} className={`bobo-icon ${className}`.trim()} {...BASE} {...props}>
+    <svg width={size} height={size} className={`bobo-icon bobo-anim-library ${className}`.trim()} {...BASE} {...props}>
+      <path className="bobo-part-sheet" d="M7.2 7V5.6a1.4 1.4 0 0 1 1.4-1.4h7.4a1.4 1.4 0 0 1 1.4 1.4V7" />
       <path
         className="bobo-icon-tone"
         d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5h3.6c.7 0 1.35.34 1.75.92l.75 1.08h6.5A2.2 2.2 0 0 1 20.5 9.2v8.1a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2V7.2Z"
         stroke="none"
       />
       <path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5h3.6c.7 0 1.35.34 1.75.92l.75 1.08h6.5A2.2 2.2 0 0 1 20.5 9.2v8.1a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2V7.2Z" />
-      <path d="M7.5 12.2h9" />
-      <path d="M9.5 15.5h5" />
+      <path className="bobo-part-line-a" d="M7.5 12.2h9" />
+      <path className="bobo-part-line-b" d="M9.5 15.5h5" />
     </svg>
   );
 }

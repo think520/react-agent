@@ -927,12 +927,54 @@ button.source-summary-pill:hover { border-color: color-mix(in srgb, var(--blue) 
   .topbar, .mobile-nav, .composer { background: var(--paper-soft); backdrop-filter: none; }
 }
 
-/* Bobodan 定制 Duotone 书卷图标、文件类型微标与外观预览卡（2026-12-22）。 */
-.bobo-icon { flex: 0 0 auto; }
-.bobo-icon .bobo-icon-tone { fill: transparent; transition: fill var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+/* Bobodan 定制 Duotone 书卷图标、丝滑子路径微动效、文件类型微标与外观预览卡（2026-12-22）。 */
+.bobo-icon { flex: 0 0 auto; overflow: visible; }
+.bobo-icon .bobo-icon-tone { fill: transparent; transition: fill var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out); }
+.bobo-icon .bobo-part-body,
+.bobo-icon .bobo-part-pen,
+.bobo-icon .bobo-part-bookmark,
+.bobo-icon .bobo-part-node-top,
+.bobo-icon .bobo-part-node-left,
+.bobo-icon .bobo-part-node-right,
+.bobo-icon .bobo-part-sheet,
+.bobo-icon .bobo-part-line-a,
+.bobo-icon .bobo-part-line-b { transform-box: fill-box; transform-origin: center; transition: transform var(--dur-slow) var(--spring-pop), opacity var(--dur-base) var(--ease-out); }
+.bobo-icon .bobo-part-line-a,
+.bobo-icon .bobo-part-line-b { transform-origin: left center; }
+.bobo-icon .bobo-part-sheet { opacity: 0; transform: translateY(1.8px); }
 .nav-item:hover .bobo-icon .bobo-icon-tone { fill: currentColor; opacity: 0.12; }
 .nav-item.active .bobo-icon .bobo-icon-tone,
 .mobile-nav a.active .bobo-icon .bobo-icon-tone { fill: currentColor; opacity: 0.2; }
+.nav-item:hover .bobo-anim-chat .bobo-part-body,
+.nav-item.active .bobo-anim-chat .bobo-part-body { transform: translateY(-0.6px); }
+.nav-item:hover .bobo-anim-chat .bobo-part-line-a,
+.nav-item.active .bobo-anim-chat .bobo-part-line-a { transform: scaleX(1.06); }
+.nav-item:hover .bobo-anim-chat .bobo-part-line-b,
+.nav-item.active .bobo-anim-chat .bobo-part-line-b { transform: scaleX(1.24); }
+.nav-item:hover .bobo-anim-practice .bobo-part-pen,
+.nav-item.active .bobo-anim-practice .bobo-part-pen { transform: translate(-1.3px, -1.1px) rotate(-8deg); }
+.nav-item:hover .bobo-anim-practice .bobo-part-line-b,
+.nav-item.active .bobo-anim-practice .bobo-part-line-b { transform: scaleX(1.18); }
+.nav-item:hover .bobo-anim-review .bobo-part-bookmark,
+.nav-item.active .bobo-anim-review .bobo-part-bookmark { transform: translateY(1.6px); }
+.nav-item:hover .bobo-anim-map .bobo-part-node-top,
+.nav-item.active .bobo-anim-map .bobo-part-node-top { transform: translateY(-0.7px) scale(1.14); }
+.nav-item:hover .bobo-anim-map .bobo-part-node-left,
+.nav-item.active .bobo-anim-map .bobo-part-node-left { transform: translate(-0.7px, 0.5px); }
+.nav-item:hover .bobo-anim-map .bobo-part-node-right,
+.nav-item.active .bobo-anim-map .bobo-part-node-right { transform: translate(0.7px, 0.5px); }
+.nav-item:hover .bobo-anim-notes .bobo-part-body,
+.nav-item.active .bobo-anim-notes .bobo-part-body { transform: rotate(-2.5deg) translateY(-0.4px); }
+.nav-item:hover .bobo-anim-notes .bobo-part-line-a,
+.nav-item.active .bobo-anim-notes .bobo-part-line-a { transform: translateX(0.6px); }
+.nav-item:hover .bobo-anim-notes .bobo-part-line-b,
+.nav-item.active .bobo-anim-notes .bobo-part-line-b { transform: scaleX(1.08); }
+.nav-item:hover .bobo-anim-library .bobo-part-sheet,
+.nav-item.active .bobo-anim-library .bobo-part-sheet { opacity: 0.9; transform: translateY(-1.5px); }
+.nav-item:hover .bobo-anim-library .bobo-part-line-a,
+.nav-item.active .bobo-anim-library .bobo-part-line-a { transform: translateY(0.5px); }
+.nav-item:hover .bobo-anim-library .bobo-part-line-b,
+.nav-item.active .bobo-anim-library .bobo-part-line-b { transform: scaleX(1.14) translateY(0.5px); }
 .bobo-emblem { flex: 0 0 auto; color: var(--blue); }
 .bobo-file-icon { flex: 0 0 auto; }
 .bobo-file-icon .bobo-file-tint { fill: currentColor; opacity: 0.14; }
