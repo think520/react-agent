@@ -56,11 +56,11 @@ svg[class*="lucide"] { stroke-width: 1.5; flex-shrink: 0; }
 
 .sidebar, .context-panel { min-width: 0; min-height: 0; background: var(--paper-sunken); }
 .sidebar { display: flex; grid-column: 1; flex-direction: column; border-right: 1px solid var(--border); padding: 20px 15px 14px; }
-.brand-row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 7px 18px; }
-.brand-row img { width: 40px; height: 40px; border-radius: 50%; background: var(--parchment); object-fit: contain; }
-.brand-row > div { display: grid; min-width: 0; flex: 1; }
-.brand-row strong { color: var(--blue); font-family: var(--font-brand); font-size: 19px; font-weight: 400; line-height: 1.1; }
-.brand-row span { overflow: hidden; color: var(--faint); font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.brand-row { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 0 5px 18px; }
+.brand-row img { width: 42px; height: 42px; flex: 0 0 auto; border-radius: 50%; background: var(--parchment); box-shadow: 0 0 0 1px var(--border); object-fit: contain; }
+.brand-row > div { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.brand-row strong { color: var(--blue); font-family: var(--font-reading); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.08; }
+.brand-row span { overflow: hidden; color: var(--muted); font-family: var(--font-reading); font-size: 12px; font-style: italic; letter-spacing: 0.01em; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 
 .new-chat-button {
   display: flex; width: 100%; min-height: 42px; align-items: center; justify-content: space-between;

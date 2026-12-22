@@ -480,11 +480,11 @@ export function AppShell() {
           <img
             src="/assets/brand/avatar/bobodan-avatar-64.png"
             srcSet="/assets/brand/avatar/bobodan-avatar-64.png 1x, /assets/brand/avatar/bobodan-avatar-128.png 2x"
-            width="36"
-            height="36"
+            width="42"
+            height="42"
             alt=""
           />
-          <div><strong>Bobodan</strong><span>Local learning companion</span></div>
+          <div><strong>Bobodan</strong><span>Where study takes root</span></div>
           <IconButton label="收起导航" className="mobile-only" onClick={() => setSidebarOpen(false)}><ChevronLeft size={18} /></IconButton>
         </div>
         <button className="new-chat-button" onClick={() => { setLastChatSession(null); navigate("/chat"); }}><span><IconBox><Plus size={18} /></IconBox>新对话</span><kbd>Ctrl N</kbd></button>
