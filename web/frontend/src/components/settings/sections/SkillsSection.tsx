@@ -5,7 +5,7 @@ type SkillItem = SettingsSummary["skills"][number];
 
 function skillHint(skill: SkillItem): string {
   const parts = [skill.description];
-  if (skill.capabilities.length) parts.push(`能力：${skill.capabilities.join(" · ")}`);
+  if (skill.capabilities.length) parts.push(`能力：${skill.capabilities.join("、")}`);
   return parts.join(" ｜ ");
 }
 

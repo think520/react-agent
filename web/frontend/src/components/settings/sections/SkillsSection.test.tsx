@@ -100,7 +100,7 @@ describe("SkillsSection", () => {
     expect(screen.getByText("课程精讲与资料问答")).toBeInTheDocument();
     expect(screen.getByText("长文档与多资料精读")).toBeInTheDocument();
     expect(screen.getByText("苏格拉底式带学法")).toBeInTheDocument();
-    expect(screen.getByText(/原文检索引用 · 概念关联解析/)).toBeInTheDocument();
+    expect(screen.getByText(/原文检索引用、概念关联解析/)).toBeInTheDocument();
 
     // Enable persona skill (off -> on)
     const personaToggle = screen.getByRole("switch", { name: "苏格拉底式带学法 风格" });
