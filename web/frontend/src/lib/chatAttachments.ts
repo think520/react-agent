@@ -5,22 +5,11 @@ export const MAX_CHAT_ATTACHMENTS = 6;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_DIM = 1600;
 const COMPRESS_THRESHOLD_BYTES = 1.5 * 1024 * 1024;
-const OCR_CAPABLE_EXT = /\.(pdf|docx?|pptx?|png|jpe?g|webp|gif|bmp|tiff?)$/i;
+const OCR_DOCUMENT_EXT = /\.(pdf|docx?|pptx?)$/i;
 
+/** 聊天图片直接交给多模态模型；OCR 仅作为无文字层扫描版 PDF / Office 附件的显式兜底。 */
 export function isOcrCapableFile(filename: string): boolean {
-  return OCR_CAPABLE_EXT.test((filename || "").trim());
-}
-
-export function dataUrlToFile(dataUrl: string, filename: string, fallbackMime = "image/png"): File {
-  const [header = "", payload = ""] = dataUrl.split(",", 2);
-  const mimeMatch = header.match(/data:([^;]+);base64/i);
-  const mimeType = mimeMatch?.[1] || fallbackMime;
-  const binary = atob(payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new File([bytes], filename || "image.png", { type: mimeType });
+  return OCR_DOCUMENT_EXT.test((filename || "").trim());
 }
 
 function readAsDataUrl(file: File): Promise<string> {

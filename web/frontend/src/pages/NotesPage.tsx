@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, Eye, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
 import { useOutletContext } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
 import { api } from "../lib/api";
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import type { AppOutletContext } from "../components/AppShell";
 import { IconButton, EmptyState, LoadingState } from "../components/common";
 import { MemoryManagerDialog } from "../components/MemoryManagerDialog";
@@ -294,7 +294,7 @@ export function NotesPage() {
             </div>
           </header>
           {preview ? (
-            <article className="note-preview reader-prose"><ReactMarkdown remarkPlugins={[remarkGfm]}>{draft.markdown || "*还没有内容。*"}</ReactMarkdown></article>
+            <article className="note-preview reader-prose"><ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>{normalizeMathDelimiters(draft.markdown || "*还没有内容。*")}</ReactMarkdown></article>
           ) : (
             <textarea aria-label="笔记正文" className="note-body" autoFocus value={draft.markdown} disabled={working} onKeyDown={handleEditorKeyDown} placeholder={"# 标题\n\n写下你的想法、结论或摘录…（支持 Markdown）"} onChange={(event) => setDraft({ ...draft, markdown: event.target.value })} />
           )}

@@ -2,13 +2,13 @@ import { AlertTriangle, FileText, MessageCircle } from "lucide-react";
 import { memo, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { Link, useLocation } from "react-router-dom";
-import remarkGfm from "remark-gfm";
 import type { PluggableList } from "unified";
 
 import type { ProcessBrandState } from "../../hooks/useChatStream";
 import { buildFollowUpSuggestions } from "../../lib/chatFollowUps";
 import { remarkCitations, type CitationTarget } from "../../lib/citations";
 import { readerLocation } from "../../lib/documentLinks";
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../../lib/markdownMath";
 import { BobodanProcess, PersonalizationChip, RunSummary } from "../../pages/chat/chatPrimitives";
 import { useUiStore } from "../../stores/uiStore";
 import type { Attribution, ChatArtifact, ChatMessage, KnowledgeContextArtifact, RunSummaryArtifact } from "../../types";
@@ -180,9 +180,10 @@ const answerUrlTransform = (url: string, key: string) => (key === "href" && url.
 const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution }: { content: string; attribution?: Attribution }) {
   const targets = useMemo(() => new Map<string, CitationTarget>(), []);
   const remarkPlugins = useMemo<PluggableList>(() => [
-    remarkGfm,
+    ...MARKDOWN_REMARK_PLUGINS,
     [remarkCitations, { sources: attribution?.sources, targets }],
   ], [attribution?.sources, targets]);
+  const normalizedContent = useMemo(() => normalizeMathDelimiters(content), [content]);
   const components = useMemo<Components>(() => ({
     a: ({ href, children }) => {
       if (href?.startsWith("cite:")) {
@@ -192,8 +193,13 @@ const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution }: { 
       return <a href={href}>{children}</a>;
     },
   }), [targets]);
-  return <ReactMarkdown remarkPlugins={remarkPlugins} urlTransform={answerUrlTransform} components={components}>
-    {content}
+  return <ReactMarkdown
+    remarkPlugins={remarkPlugins}
+    rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+    urlTransform={answerUrlTransform}
+    components={components}
+  >
+    {normalizedContent}
   </ReactMarkdown>;
 });
 

@@ -63,7 +63,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe("ChatPage explicit DeepSeek OCR confirmation for scanned files and images", () => {
+describe("ChatPage scanned-document OCR confirmation and native multimodal images", () => {
   it("opens explicit OCR confirmation when an uploaded PDF has no extractable text, then attaches OCR result on confirm", async () => {
     vi.spyOn(api, "extractChatAttachment").mockRejectedValue(
       new ApiError("无法从「scanned.pdf」提取正文：可能是扫描件。", "attachment_extract_empty", 422),
@@ -75,7 +75,7 @@ describe("ChatPage explicit DeepSeek OCR confirmation for scanned files and imag
       reason_code: "ready",
       reason: "已检测到 DeepSeek API Key。",
       action: "",
-      supported_extensions: [".pdf", ".png"],
+      supported_extensions: [".pdf", ".pptx"],
       max_file_bytes: 100 * 1024 * 1024,
       max_pages: 1000,
     });
@@ -101,7 +101,6 @@ describe("ChatPage explicit DeepSeek OCR confirmation for scanned files and imag
 
     expect(await screen.findByRole("region", { name: "聊天附件 DeepSeek OCR 确认" })).toBeInTheDocument();
     await waitFor(() => expect(statusSpy).toHaveBeenCalledTimes(1));
-    // Must not upload before user confirms
     expect(ocrSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: /确认并 OCR 识字/ }));
@@ -119,7 +118,7 @@ describe("ChatPage explicit DeepSeek OCR confirmation for scanned files and imag
     ]);
   });
 
-  it("converts an attached image into an OCR text attachment after explicit confirmation", async () => {
+  it("keeps pasted/attached images as native multimodal attachments without an OCR detour button", () => {
     setAttachments([
       {
         type: "image",
@@ -128,59 +127,17 @@ describe("ChatPage explicit DeepSeek OCR confirmation for scanned files and imag
         data_url: "data:image/png;base64,iVBORw0KGgo=",
       },
     ]);
-    vi.spyOn(api, "ocrStatus").mockResolvedValue({
-      available: true,
-      provider: "deepseek",
-      endpoint_host: "api.deepseek.com",
-      reason_code: "ready",
-      reason: "ok",
-      action: "",
-      supported_extensions: [".png"],
-      max_file_bytes: 100 * 1024 * 1024,
-      max_pages: 1000,
-    });
-    const ocrSpy = vi.spyOn(api, "ocrChatAttachment").mockResolvedValue({
-      attachment: {
-        type: "file",
-        name: "board.png",
-        mime_type: "image/png",
-        text: "板书推导：e^{iπ} + 1 = 0",
-        char_count: 15,
-        truncated: false,
-        ocr_method: "deepseek_ocr",
-        page_count: 1,
-        warnings: [],
-      },
-    });
 
     render(<MemoryRouter initialEntries={["/chat"]}><ChatPage /></MemoryRouter>);
 
-    fireEvent.click(screen.getByRole("button", { name: "OCR 识别 board.png" }));
-    expect(await screen.findByRole("region", { name: "聊天附件 DeepSeek OCR 确认" })).toBeInTheDocument();
-    expect(ocrSpy).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: /确认并 OCR 识字/ }));
-
-    await waitFor(() => expect(ocrSpy).toHaveBeenCalledTimes(1));
-    expect(useChatUiStore.getState().attachments).toEqual([
-      expect.objectContaining({
-        type: "file",
-        name: "board.png",
-        ocr_method: "deepseek_ocr",
-        text: "板书推导：e^{iπ} + 1 = 0",
-      }),
-    ]);
+    expect(screen.getByAltText("board.png")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /OCR/ })).not.toBeInTheDocument();
   });
 
   it("shows honest setup guidance without confirm action when DeepSeek OCR is not configured", async () => {
-    setAttachments([
-      {
-        type: "image",
-        name: "formula.png",
-        mime_type: "image/png",
-        data_url: "data:image/png;base64,iVBORw0KGgo=",
-      },
-    ]);
+    vi.spyOn(api, "extractChatAttachment").mockRejectedValue(
+      new ApiError("无法从「slides.pptx」提取正文。", "attachment_extract_empty", 422),
+    );
     vi.spyOn(api, "ocrStatus").mockResolvedValue({
       available: false,
       provider: "deepseek",
@@ -188,15 +145,19 @@ describe("ChatPage explicit DeepSeek OCR confirmation for scanned files and imag
       reason_code: "ocr_not_configured",
       reason: "尚未配置 DeepSeek API Key，暂不可使用 DeepSeek OCR 云端解析。",
       action: "前往「设置 → AI 与模型」配置 DeepSeek 供应商密钥后再试。",
-      supported_extensions: [".png"],
+      supported_extensions: [".pdf", ".pptx"],
       max_file_bytes: 100 * 1024 * 1024,
       max_pages: 1000,
     });
     const ocrSpy = vi.spyOn(api, "ocrChatAttachment");
 
-    render(<MemoryRouter initialEntries={["/chat"]}><ChatPage /></MemoryRouter>);
+    const { container } = render(<MemoryRouter initialEntries={["/chat"]}><ChatPage /></MemoryRouter>);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const pptxFile = new File([new Uint8Array([80, 75, 3, 4])], "slides.pptx", {
+      type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: "OCR 识别 formula.png" }));
+    fireEvent.change(input, { target: { files: [pptxFile] } });
     expect(await screen.findByText(/尚未配置 DeepSeek API Key/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "去设置 DeepSeek" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /确认并 OCR 识字/ })).not.toBeInTheDocument();

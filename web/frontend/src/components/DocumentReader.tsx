@@ -9,7 +9,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { BookOpen, Copy, Highlighter, List, MessageSquareText, NotebookPen, ScanText, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 
@@ -19,6 +18,7 @@ import { EmptyState, LoadingState } from "./common";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { api, documentAssetUrl, documentRawEmbedUrl, downloadDocumentRaw, fetchDocumentRawText, splitFrontmatter } from "../lib/api";
 import { userMessageFor } from "../lib/errorHints";
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import { HIGHLIGHT_CLASS, highlightQuote, unwrapHighlight } from "../lib/domHighlight";
 import { anchorDraftFromRange } from "../lib/readerAnchors";
 import { READER_VIEW_KEY, resolveReaderView, type ReaderView } from "../lib/readerView";
@@ -967,7 +967,8 @@ export function DocumentReader({
             )}
             {originalParts.body ? (
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
+                remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
                 components={{
                   img: ({ src, alt }) => (
                     <img
@@ -978,7 +979,7 @@ export function DocumentReader({
                   ),
                 }}
               >
-                {originalParts.body}
+                {normalizeMathDelimiters(originalParts.body)}
               </ReactMarkdown>
             ) : originalError ? (
               <p className="text-faint">{originalError}</p>
@@ -1006,7 +1007,8 @@ export function DocumentReader({
               <div className="section-location">{section.page_start ? "第 " + section.page_start + " 页" : section.slide_start ? "第 " + section.slide_start + " 页" : "资料片段"}</div>
               <div className="reader-section-prose">
                 <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
+                  remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                  rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
                   components={{
                     // Relative image paths only resolve through our asset
                     // endpoint: parsing kept the markdown, but the file was
@@ -1020,7 +1022,7 @@ export function DocumentReader({
                     ),
                   }}
                 >
-                  {section.text}
+                  {normalizeMathDelimiters(section.text)}
                 </ReactMarkdown>
               </div>
             </section>

@@ -71,8 +71,8 @@ describe("没有死选择器（2026-11-11）", () => {
       "notice-error", "notice-info", "notice-success",           // NoticeTone
       "state-correct", "state-incorrect", "state-partial",       // QuestionBankState
     ]);
-    // 测试与契约直接引用、源码里只以前缀出现的类名。
-    const ALLOWED = new Set(["skeleton"]);
+    // 测试与契约直接引用、源码里只以前缀出现的类名，以及 KaTeX 运行时生成的公式容器类。
+    const ALLOWED = new Set(["skeleton", "katex", "katex-display"]);
     const css = readAppCss().replace(/\/\*[\s\S]*?\*\//g, "");
     const classes = new Set([...css.matchAll(/\.([a-zA-Z][a-zA-Z0-9_-]*)/g)].map((match) => match[1]));
     const dead = [...classes].filter((name) => !DYNAMIC.has(name) && !ALLOWED.has(name)

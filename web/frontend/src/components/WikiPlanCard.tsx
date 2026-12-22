@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, FilePlus2, GitMerge, ListTree, MinusCircle, RefreshCw, ShieldCheck, Undo2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import type { WikiChangeKind, WikiPlan } from "../types";
 import { IconButton } from "./common";
 
@@ -136,7 +136,7 @@ export function WikiPlanCard({
     return <section className="wiki-plan-card replaced" aria-label="已取消的 Wiki 整理计划">
       <header className="wiki-plan-header"><div><span>Wiki Run</span><h3>本轮整理已取消</h3><p>原始资料和现有 Wiki 页面没有被修改；已完成的精确草稿缓存仍然保留。</p></div></header>
       {changes.length > 0 && <div className="wiki-plan-summary"><span className="add"><strong>{changes.length}</strong>已完成草稿</span></div>}
-      {changes.length > 0 && <details className="wiki-cancelled-review"><summary>审查已完成内容</summary><div>{changes.map((change) => <article key={change.change_id}><strong>{change.title}</strong><small>{pageTypeLabels[change.page_type]} · {change.source_count} 个原文位置</small><ReactMarkdown remarkPlugins={[remarkGfm]}>{change.content}</ReactMarkdown></article>)}</div></details>}
+      {changes.length > 0 && <details className="wiki-cancelled-review"><summary>审查已完成内容</summary><div>{changes.map((change) => <article key={change.change_id}><strong>{change.title}</strong><small>{pageTypeLabels[change.page_type]} · {change.source_count} 个原文位置</small><ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>{normalizeMathDelimiters(change.content)}</ReactMarkdown></article>)}</div></details>}
       {(onResume || onCatalog) && <footer className="wiki-plan-actions"><span>可以稍后继续，也可以改用不调用模型的快速建档。</span><div>{onCatalog && <button className="quiet-button" onClick={onCatalog}>改用快速建档</button>}{onResume && <button className="primary-button" onClick={onResume}>继续本轮</button>}</div></footer>}
     </section>;
   }
@@ -196,7 +196,7 @@ export function WikiPlanCard({
               </summary>
               <div className="wiki-change-preview">
                 {change.summary && <p className="wiki-change-summary">{change.summary}</p>}
-                {change.kind === "split" && !change.content ? <p>页面主题过大或现有内容较长，需要先拆分为小型互链页面；本轮不会写入这一项。</p> : <ReactMarkdown remarkPlugins={[remarkGfm]}>{change.content}</ReactMarkdown>}
+                {change.kind === "split" && !change.content ? <p>页面主题过大或现有内容较长，需要先拆分为小型互链页面；本轮不会写入这一项。</p> : <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>{normalizeMathDelimiters(change.content)}</ReactMarkdown>}
               </div>
             </details>
           );

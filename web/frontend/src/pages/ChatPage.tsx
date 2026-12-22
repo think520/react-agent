@@ -32,7 +32,7 @@ import {} from "../lib/errors";
 import { parseMentionDraft } from "../lib/mention";
 import {} from "../lib/settingsIntent";
 import { useHandoffStore } from "../stores/handoffStore";
-import { dataUrlToFile, isOcrCapableFile, MAX_CHAT_ATTACHMENTS, prepareChatAttachment } from "../lib/chatAttachments";
+import { isOcrCapableFile, MAX_CHAT_ATTACHMENTS, prepareChatAttachment } from "../lib/chatAttachments";
 import {
   setAttachments, setMentionDismissed, setMentionIndex, setMentionTab, setPaletteDismissed, setPaletteIndex,
   setReferences, setWebOnce, setInlineError, useChatUiStore,
@@ -152,8 +152,6 @@ export function ChatPage() {
   const [pendingOcrTarget, setPendingOcrTarget] = useState<{
     file: File;
     filename: string;
-    reason: "scanned_file" | "image_text";
-    replaceIndex?: number;
   } | null>(null);
   const [chatOcrCapability, setChatOcrCapability] = useState<OcrCapabilityStatus | null>(null);
   const [chatOcrChecking, setChatOcrChecking] = useState(false);
@@ -426,8 +424,6 @@ export function ChatPage() {
   const openChatOcrConfirm = useCallback(async (target: {
     file: File;
     filename: string;
-    reason: "scanned_file" | "image_text";
-    replaceIndex?: number;
   }) => {
     setPendingOcrTarget(target);
     setChatOcrError("");
@@ -443,21 +439,6 @@ export function ChatPage() {
     }
   }, []);
 
-  function openImageOcrConfirm(item: ChatAttachment, index: number) {
-    if (!item.data_url) return;
-    try {
-      const file = dataUrlToFile(item.data_url, item.name, item.mime_type || "image/png");
-      void openChatOcrConfirm({
-        file,
-        filename: item.name,
-        reason: "image_text",
-        replaceIndex: index,
-      });
-    } catch {
-      setError(`无法准备图片「${item.name}」进行 OCR 识别。`);
-    }
-  }
-
   async function confirmChatOcr() {
     if (!pendingOcrTarget || chatOcrRunning) return;
     setChatOcrRunning(true);
@@ -468,13 +449,7 @@ export function ChatPage() {
         purpose: "rich_layout_recognition",
       });
       const extracted = result.attachment;
-      const replaceIdx = pendingOcrTarget.replaceIndex;
-      setAttachments((current) => {
-        if (replaceIdx !== undefined && replaceIdx >= 0 && replaceIdx < current.length) {
-          return current.map((item, idx) => (idx === replaceIdx ? extracted : item));
-        }
-        return [...current, extracted].slice(0, MAX_CHAT_ATTACHMENTS);
-      });
+      setAttachments((current) => [...current, extracted].slice(0, MAX_CHAT_ATTACHMENTS));
       setPendingOcrTarget(null);
       const truncatedNote = extracted.warnings?.includes("ocr_page_truncated")
         ? "（部分页面内容较长已截断）"
@@ -515,7 +490,6 @@ export function ChatPage() {
             void openChatOcrConfirm({
               file,
               filename: file.name || "扫描文件",
-              reason: "scanned_file",
             });
             continue;
           }
@@ -682,10 +656,7 @@ export function ChatPage() {
           ) : chatOcrCapability?.available ? (
             <>
               <p>
-                {pendingOcrTarget.reason === "scanned_file"
-                  ? `「${pendingOcrTarget.filename}」未提取到可选文字，可能是扫描件。`
-                  : `可将图片「${pendingOcrTarget.filename}」转为文字附件，纯文本模型（如 deepseek-chat）也能直接解答。`}
-                确认后将上传至 DeepSeek 官方接口（{chatOcrCapability.endpoint_host}）进行识别，结果仅用于本轮对话，不会改动本地文件或资料库。
+                「{pendingOcrTarget.filename}」未提取到可选文字，可能是扫描版 PDF 或含图课件。确认后将上传至 DeepSeek 官方接口（{chatOcrCapability.endpoint_host}）进行版面与文字识别，结果仅用于本轮对话，不会改动本地文件或资料库。
               </p>
               <blockquote>{pendingOcrTarget.filename}</blockquote>
             </>
@@ -756,19 +727,6 @@ export function ChatPage() {
                 <button type="button" aria-label={`移除文件 ${item.name}`} onClick={() => removeAttachment(idx)}><X size={12} /></button>
               </span>
             ))}
-            {attachments.map((item, idx) => item.type === "image" && item.data_url ? (
-              <button
-                key={`att-ocr:${idx}:${item.name}`}
-                type="button"
-                className="quiet-button"
-                disabled={chatOcrRunning || sending}
-                aria-label={`OCR 识别 ${item.name}`}
-                title="确认后用 DeepSeek OCR 提取图片文字（纯文本模型也可直接问答）"
-                onClick={() => openImageOcrConfirm(item, idx)}
-              >
-                <ScanText size={13} />OCR 识字
-              </button>
-            ) : null)}
             {references.map((reference) => (
               <span className="composer-att-file is-ref" key={`${reference.type}:${reference.id}`}>
                 <button type="button" className="composer-att-open" onClick={() => openReference(reference)}>

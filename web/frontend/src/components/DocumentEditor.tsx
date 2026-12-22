@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Columns2, History, Quote, Save, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
 import { ApiError, api } from "../lib/api";
 import { renderHighlightsBlock, upsertManagedBlock } from "../lib/managedBlocks";
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import { Modal } from "../ui/Modal";
 
 interface DocumentEditorProps {
@@ -221,7 +221,7 @@ export function DocumentEditor({ documentId, title, onClose, onSaved }: Document
               style={{ flexBasis: previewPct + "%" }}
             >
               <article className="reader-prose document-editor-preview-body">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{content || "还没有正文。"}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>{normalizeMathDelimiters(content || "还没有正文。")}</ReactMarkdown>
               </article>
             </div>
           </main>

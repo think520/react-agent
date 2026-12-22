@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 import { AttributionBadges, EmptyState, ErrorNotice, LoadingState, formatRelativeDate } from "../components/common";
 import { DropdownSelect } from "../components/DropdownSelect";
+import { MathText } from "../components/MathText";
 import { api } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { useHandoffStore } from "../stores/handoffStore";
@@ -562,7 +563,7 @@ export function QuestionBankPage() {
                     <button type="button" className="bank-concept" key={name} onClick={() => { setConcept(name); setPage(0); }}>{name}</button>
                   ))}
                 </div>
-                <h3>{item.question}</h3>
+                <h3><MathText text={item.question} /></h3>
                 {item.answer && (
                   <details className="bank-reveal">
                     <summary>查看参考答案与解析</summary>
@@ -574,12 +575,12 @@ export function QuestionBankPage() {
                         </div>
                         <div>
                           <span className="bank-answer-label">参考答案</span>
-                          <p className="bank-answer-value">{item.answer}</p>
+                          <p className="bank-answer-value"><MathText text={item.answer} /></p>
                         </div>
                       </div>
                     </div>
-                    {item.explanation && <p>{item.explanation}</p>}
-                    {item.last_attempt?.feedback && <p>上次批改：{item.last_attempt.feedback}</p>}
+                    {item.explanation && <p><MathText text={item.explanation} /></p>}
+                    {item.last_attempt?.feedback && <p>上次批改：<MathText text={item.last_attempt.feedback} /></p>}
                   </details>
                 )}
                 <div className="bank-footer">

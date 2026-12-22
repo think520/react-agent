@@ -18,7 +18,8 @@ import { StreamBuffer } from "../lib/streamBuffer";
 import { toErrorMessage } from "../lib/errors";
 import { distinctExplanation } from "../lib/practiceFeedback";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { MathText } from "../components/MathText";
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import { useHandoffStore } from "../stores/handoffStore";
 import { useUiStore } from "../stores/uiStore";
 import { useConfirm } from "../ui/Modal";
@@ -567,13 +568,13 @@ export function PracticePage() {
         <div className="progress-track"><span style={{ width: `${progress}%` }} /></div>
         {session.personalization?.length ? <details className="personalization-chip practice-personalization"><summary><Brain size={13} />本轮个性化依据 <span>{session.personalization.length}</span></summary><div>{session.personalization.map((reference) => <section key={reference.id}><strong>{reference.title}</strong><p>{reference.content}</p><small>{reference.scope === "global" ? "全局" : "当前资料库"}</small></section>)}</div></details> : null}
         <form className="question-sheet" onSubmit={(event) => void submitAnswer(event)}>
-          <h2>{currentQuestion.question}</h2>
+          <h2><MathText text={currentQuestion.question} /></h2>
           {answerChoices.length ? <div className="answer-options">{answerChoices.map((choice) => (
-            <label className={`${answer === choice.value ? "selected" : ""} ${result ? "locked" : ""}`} key={choice.value}><input type="radio" name="answer" value={choice.value} checked={answer === choice.value} disabled={Boolean(result)} onChange={() => updateAnswer(choice.value)} /><span>{choice.marker}</span><strong>{choice.label}</strong></label>
+            <label className={`${answer === choice.value ? "selected" : ""} ${result ? "locked" : ""}`} key={choice.value}><input type="radio" name="answer" value={choice.value} checked={answer === choice.value} disabled={Boolean(result)} onChange={() => updateAnswer(choice.value)} /><span>{choice.marker}</span><strong><MathText text={choice.label} /></strong></label>
           ))}</div> : <textarea className="short-answer" rows={6} value={answer} disabled={Boolean(result)} onChange={(event) => updateAnswer(event.target.value)} placeholder="用自己的话写下答案。可以不完整，Bobodan 会指出缺少的部分。" />}
           <AttributionBadges attribution={currentQuestion.attribution} />
           {error && <ErrorNotice message={error} />}
-          {result && <div className={`answer-feedback ${result.verdict === "partial" ? "partial" : result.is_correct ? "correct" : "review"}`}><div>{result.verdict === "partial" || result.is_correct ? <img className="brand-expression" src="/assets/brand/expressions/bobodan-expression-content.webp" width="42" height="42" alt="" /> : <CheckCircle2 size={19} />}<strong>{verdictLabel(result)}</strong></div><p>{result.feedback}</p>{visibleExplanation && <p>{visibleExplanation}</p>}{result.verdict !== "correct" && result.correct_answer && <small>参考答案：{result.correct_answer}</small>}{result.mastery_changes?.length ? <div className="mastery-changes">{result.mastery_changes.map((change, index) => change.concept ? <small key={index}>知识点「{change.concept}」：{masteryStatusText(change.status)}</small> : null)}</div> : null}</div>}
+          {result && <div className={`answer-feedback ${result.verdict === "partial" ? "partial" : result.is_correct ? "correct" : "review"}`}><div>{result.verdict === "partial" || result.is_correct ? <img className="brand-expression" src="/assets/brand/expressions/bobodan-expression-content.webp" width="42" height="42" alt="" /> : <CheckCircle2 size={19} />}<strong>{verdictLabel(result)}</strong></div><p><MathText text={result.feedback} /></p>{visibleExplanation && <p><MathText text={visibleExplanation} /></p>}{result.verdict !== "correct" && result.correct_answer && <small>参考答案：<MathText text={result.correct_answer} /></small>}{result.mastery_changes?.length ? <div className="mastery-changes">{result.mastery_changes.map((change, index) => change.concept ? <small key={index}>知识点「{change.concept}」：{masteryStatusText(change.status)}</small> : null)}</div> : null}</div>}
           <footer className="practice-actions">
             <button type="button" className="quiet-button" onClick={() => setAiOpen(true)}><CircleHelp size={16} />问 AI</button>
             {result ? <button type="button" className="primary-button" onClick={() => void nextQuestion()}>{result.session_completed ? "查看小结" : "下一题"}<ArrowRight size={16} /></button>
@@ -583,8 +584,8 @@ export function PracticePage() {
       </div>
       {aiOpen && <aside className="practice-ai-drawer" role="dialog" aria-modal="false" aria-labelledby="practice-ai-title">
         <header><div><span>当前题目辅导</span><strong id="practice-ai-title">问 Bobodan</strong></div><button className="icon-button" type="button" aria-label="关闭问 AI" onClick={() => setAiOpen(false)}><X size={18} /></button></header>
-        <div className="practice-ai-context"><small>只围绕第 {session.progress.current_index + 1} 题</small><p>{currentQuestion.question}</p></div>
-        {aiAnswer && <div className="practice-ai-answer"><ReactMarkdown remarkPlugins={[remarkGfm]}>{aiAnswer}</ReactMarkdown></div>}
+        <div className="practice-ai-context"><small>只围绕第 {session.progress.current_index + 1} 题</small><p><MathText text={currentQuestion.question} /></p></div>
+        {aiAnswer && <div className="practice-ai-answer"><ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>{normalizeMathDelimiters(aiAnswer)}</ReactMarkdown></div>}
         {aiStatus && <div className="practice-ai-status" role="status">{aiStatus}</div>}
         {aiError && <ErrorNotice message={aiError} />}
         <form onSubmit={(event) => void askAi(event)}>

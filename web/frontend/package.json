@@ -14,12 +14,15 @@
   "dependencies": {
     "graphology": "0.25.4",
     "graphology-layout-forceatlas2": "0.10.1",
+    "katex": "^0.19.1",
     "lucide-react": "^1.24.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.1",
+    "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
     "sigma": "3.0.0",
     "zustand": "^5.0.14"
   },
