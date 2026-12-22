@@ -120,6 +120,28 @@ class Checkpoint:
     def is_empty(self) -> bool:
         return not any((self.goal, self.progress, self.blockers, self.next_steps, self.summary))
 
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "goal": self.goal,
+            "progress": self.progress,
+            "blockers": self.blockers,
+            "next_steps": self.next_steps,
+            "summary": self.summary,
+        }
+
+    @staticmethod
+    def from_dict(data: dict | None) -> "Checkpoint | None":
+        if not isinstance(data, dict):
+            return None
+        cp = Checkpoint(
+            goal=str(data.get("goal") or ""),
+            progress=str(data.get("progress") or ""),
+            blockers=str(data.get("blockers") or ""),
+            next_steps=str(data.get("next_steps") or ""),
+            summary=str(data.get("summary") or ""),
+        )
+        return None if cp.is_empty() else cp
+
 
 #: Inserted for a tool call whose response never arrived (pause without resume,
 #: or an exception mid-tool). A strict provider rejects the transcript without
@@ -208,8 +230,18 @@ def structural_checkpoint(dropped: Sequence[dict]) -> Checkpoint:
                 if name and name not in tools:
                     tools.append(str(name))
         if role == "tool" and isinstance(content, str):
+            # Pi compaction lesson: sample both head and tail so trailing errors
+            # in long tool outputs are not silently missed.
             head = content[:200].casefold()
-            if head.startswith("[") or "error" in head or "失败" in head:
+            tail = content[-300:].casefold() if len(content) > 200 else ""
+            if (
+                head.startswith("[")
+                or "error" in head
+                or "失败" in head
+                or "traceback" in tail
+                or "error:" in tail
+                or "失败" in tail
+            ):
                 failures += 1
     separator = "、"
     progress = "已使用工具：" + separator.join(tools) if tools else ""
@@ -245,3 +277,124 @@ def project_context(
         projected.append(checkpoint.to_message())
     projected.extend(rest[start:])
     return projected
+
+
+DEFAULT_LOW_WATERMARK_RATIO = 0.55
+
+
+def _atomic_group_starts(messages: Sequence[dict]) -> list[int]:
+    """Return start indices of atomic message groups in ``messages``.
+
+    An ``assistant(tool_calls)`` message and its immediately following ``role=tool``
+    responses form one atomic group so compaction never orphans a tool message.
+    """
+    starts: list[int] = []
+    i = 0
+    n = len(messages)
+    while i < n:
+        starts.append(i)
+        msg = messages[i]
+        if msg.get("role") == "assistant" and msg.get("tool_calls"):
+            i += 1
+            while i < n and messages[i].get("role") == "tool":
+                i += 1
+        else:
+            i += 1
+    return starts
+
+
+def _align_cut_boundary(messages: Sequence[dict], cut_index: int) -> int:
+    """Clamp and align ``cut_index`` so it never lands inside a tool-call group."""
+    n = len(messages)
+    idx = max(0, min(int(cut_index or 0), n))
+    while idx > 0 and idx < n and messages[idx].get("role") == "tool":
+        idx -= 1
+    return idx
+
+
+def compute_sticky_compaction(
+    messages: Sequence[dict],
+    *,
+    context_window: int,
+    cut_index: int = 0,
+    checkpoint: Checkpoint | None = None,
+    output_reserve: int = DEFAULT_OUTPUT_RESERVE,
+    low_watermark_ratio: float = DEFAULT_LOW_WATERMARK_RATIO,
+) -> tuple[list[dict], int, Checkpoint | None]:
+    """Hysteresis (sawtooth) context projection that preserves KV cache prefixes.
+
+    Unlike sliding-window projection (which shifts ``rest[-tail:]`` on every
+    step once over budget and causes 0% history cache hit), this pins a
+    ``(cut_index, checkpoint)`` boundary and stays strictly append-only until
+    the projected view crosses ``context_window - output_reserve`` again. When
+    triggered, it advances ``cut_index`` in one batch down to
+    ``low_watermark_ratio`` of the budget so subsequent turns stay cache-warm.
+    """
+    sys_count = 0
+    while sys_count < len(messages) and messages[sys_count].get("role") == "system":
+        sys_count += 1
+    system_msgs = list(messages[:sys_count])
+    rest = list(messages[sys_count:])
+
+    safe_cut = _align_cut_boundary(rest, cut_index)
+    active_cp = checkpoint if (checkpoint is not None and not checkpoint.is_empty()) else None
+
+    def _assemble(cut: int, cp: Checkpoint | None) -> list[dict]:
+        out = list(system_msgs)
+        if cp is not None and not cp.is_empty():
+            out.append(cp.to_message())
+        out.extend(rest[cut:])
+        return out
+
+    projected = _assemble(safe_cut, active_cp)
+    if not should_compact(projected, context_window, output_reserve=output_reserve):
+        return projected, safe_cut, active_cp
+
+    budget = context_window - output_reserve
+    if budget <= 0:
+        budget = max(1, context_window // 2)
+    sys_tokens = estimate_messages_tokens(system_msgs)
+    # Target low watermark for the kept tail (~55% of total budget) so the next
+    # dozen+ turns append cleanly without re-compacting.
+    target_tail_tokens = max(1, int(budget * low_watermark_ratio) - sys_tokens - 160)
+
+    active_rest = rest[safe_cut:]
+    group_starts = _atomic_group_starts(active_rest)
+    if len(group_starts) <= 1:
+        return projected, safe_cut, active_cp
+
+    # Walk backward across atomic groups, always keeping at least the newest group.
+    kept_tokens = 0
+    keep_from_local = group_starts[-1]
+    for idx in range(len(group_starts) - 1, -1, -1):
+        g_start = group_starts[idx]
+        g_end = group_starts[idx + 1] if idx + 1 < len(group_starts) else len(active_rest)
+        g_tokens = estimate_messages_tokens(active_rest[g_start:g_end])
+        if idx == len(group_starts) - 1:
+            kept_tokens = g_tokens
+            keep_from_local = g_start
+            continue
+        if kept_tokens + g_tokens <= target_tail_tokens:
+            kept_tokens += g_tokens
+            keep_from_local = g_start
+        else:
+            break
+
+    # Ensure forward progress whenever there are >= 2 groups above watermark.
+    if keep_from_local == 0 and len(group_starts) > 1:
+        keep_from_local = group_starts[1]
+
+    new_cut = safe_cut + keep_from_local
+    newly_dropped = rest[safe_cut:new_cut]
+    if newly_dropped:
+        delta_cp = structural_checkpoint(newly_dropped)
+        if active_cp is not None and not delta_cp.is_empty():
+            new_cp: Checkpoint | None = active_cp.merge(delta_cp)
+        elif not delta_cp.is_empty():
+            new_cp = delta_cp
+        else:
+            new_cp = active_cp
+    else:
+        new_cp = active_cp
+
+    return _assemble(new_cut, new_cp), new_cut, new_cp

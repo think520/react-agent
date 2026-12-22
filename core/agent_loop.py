@@ -8,7 +8,11 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 
-from core.prompt_blocks import attach_kb_seed
+from core.prompt_blocks import (
+    attach_kb_seed,
+    attach_turn_context,
+    build_turn_context_block,
+)
 from core.skills import SKILLS_PROMPT_MARKER
 from core.hooks import (
     AFTER_TOOL,
@@ -25,7 +29,11 @@ from core.cancellation import RunCancelled
 
 from core.prompt_layout import mark_dynamic_tail
 from tools.timeouts import run_with_timeout as run_with_tool_timeout, tool_timeout
-from core.session_compactor import project_context, repair_tool_pairing, should_compact
+from core.session_compactor import (
+    Checkpoint,
+    compute_sticky_compaction,
+    repair_tool_pairing,
+)
 from tools import get_tools_schema, execute_tool
 from tools.base import ToolResult
 from providers.stop_reason import was_truncated
@@ -294,7 +302,6 @@ class AgentLoop:
         with self._tool_cache_lock:
             self._tool_result_cache.clear()
         final_response = ""
-        request_message = None
         guard_messages: list[dict] = []
         turn_injections: list[dict] = []
         tool_history: list[dict] = []
@@ -310,27 +317,29 @@ class AgentLoop:
                 self._inject_base_prompt()
                 self._inject_skills_prompt()
                 self._inject_mcp_prompt()
-                if self.request_prompt:
-                    # Dynamic tail is marked with the cache boundary (AG-3.2).
-                    request_message = {"role": "system", "content": mark_dynamic_tail(self.request_prompt)}
-                    self.session.messages.append(request_message)
-                # before_turn hooks (memory injection, review reminders) — AG-2.1.
-                turn_injection_texts = list(
+                # Plan A (A2): fold per-turn dynamic context (request_prompt,
+                # before_turn hooks, memory_injector) onto the trailing user
+                # message as an append-only ``turn_context`` field instead of
+                # inserting and later deleting mid-history system messages.
+                # This keeps every prior turn byte-identical for KV caching while
+                # keeping ``message["content"]`` clean for UI display.
+                turn_context_parts: list[str] = []
+                if self.request_prompt and self.request_prompt.strip():
+                    turn_context_parts.append(mark_dynamic_tail(self.request_prompt))
+                turn_context_parts.extend(
                     before_turn_results(session=self.session, user_input=user_input)
                 )
                 if self.memory_injector is not None:
                     injected = self.memory_injector.before_turn(self.session, user_input)
                     if injected:
-                        turn_injection_texts.append(injected)
-                for injection in turn_injection_texts:
-                    message = {"role": "system", "content": injection}
-                    self.session.messages.append(message)
-                    turn_injections.append(message)
+                        turn_context_parts.append(injected)
+                turn_context = build_turn_context_block(turn_context_parts)
                 # W1 E12：预检索块追加到末尾 user 消息（attach_kb_seed 自己保证幂等）。
                 self.session.add_message(
                     "user",
                     attach_kb_seed(user_input, self.kb_seed or ""),
                     attachments=user_attachments,
+                    turn_context=turn_context or None,
                 )
             else:
                 # Prompts and injections are already persisted from the paused
@@ -524,11 +533,6 @@ class AgentLoop:
                 self.trace_writer.write({"type": "error", "error": str(exc)})
             raise
         finally:
-            if request_message is not None:
-                self.session.messages = [
-                    message for message in self.session.messages
-                    if message is not request_message
-                ]
             if guard_messages:
                 self.session.messages = [
                     message for message in self.session.messages
@@ -782,16 +786,55 @@ class AgentLoop:
 
         return result, time.monotonic() - start_ts, False
 
+    @staticmethod
+    def _project_turn_contexts(messages: list[dict]) -> list[dict]:
+        """Project each user message's ``turn_context`` onto its model-visible content.
+
+        Non-mutating: ``session.messages[*]["content"]`` remains clean for UI
+        rendering, while the projected payload replays every historical turn's
+        exact byte sequence for prefix KV caching.
+        """
+        projected: list[dict] = []
+        for msg in messages:
+            tc = msg.get("turn_context")
+            if msg.get("role") == "user" and isinstance(tc, str) and tc:
+                copied = dict(msg)
+                copied["content"] = attach_turn_context(str(msg.get("content") or ""), tc)
+                copied.pop("turn_context", None)
+                projected.append(copied)
+            else:
+                projected.append(msg)
+        return projected
+
     def _build_context(self) -> list[dict]:
         """Return the message list sent to the model for this turn.
 
-        When a context window is configured and the session exceeds the
-        compaction threshold, the context is projected to [stable prefix +
-        checkpoint + recent tail] (AG-3.3). History is never mutated here.
+        When a context window is configured, uses hysteresis (sticky) compaction
+        so the [stable prefix + pinned checkpoint + recent tail] stays
+        append-only between compaction sweeps for KV prefix caching (Plan A A4).
+        History is never deleted here.
         """
-        messages = self.session.messages
-        if self.context_window is not None and should_compact(messages, self.context_window):
-            messages = project_context(messages, self.checkpoint)
+        messages = self._project_turn_contexts(self.session.messages)
+        if self.context_window is not None:
+            saved_cut = int(getattr(self.session, "compaction_cut_index", 0) or 0)
+            saved_cp_dict = getattr(self.session, "compaction_checkpoint", None)
+            active_cp = self.checkpoint or Checkpoint.from_dict(saved_cp_dict)
+            messages, new_cut, new_cp = compute_sticky_compaction(
+                messages,
+                context_window=self.context_window,
+                cut_index=saved_cut,
+                checkpoint=active_cp,
+            )
+            if new_cut != saved_cut or (
+                new_cp is not None and saved_cp_dict is None and new_cut > 0
+            ):
+                if hasattr(self.session, "compaction_cut_index"):
+                    self.session.compaction_cut_index = new_cut
+                if hasattr(self.session, "compaction_checkpoint"):
+                    self.session.compaction_checkpoint = (
+                        new_cp.to_dict() if (new_cp and not new_cp.is_empty()) else None
+                    )
+                self.checkpoint = new_cp
         # P0-8 / P1-11: repair at the very last layer, on the payload the provider
         # actually sees. A dangling tool_call (pause without resume, exception
         # mid-tool) or an orphan tool response is a hard 400 from a strict API,

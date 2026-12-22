@@ -115,15 +115,42 @@ def rag_search(
             },
         }]
 
+        meta_summary: dict = {
+            "retrieval_mode": data["retrieval_mode"],
+            "resolved_mode": data["resolved_mode"],
+            "semantic_available": data["semantic_available"],
+            "evidence_status": data["evidence_status"],
+            "hit_count": data["hit_count"],
+        }
+        if data.get("fallback_from"):
+            meta_summary["fallback_from"] = data["fallback_from"]
+        if data.get("semantic_reason"):
+            sr = data["semantic_reason"]
+            meta_summary["semantic_reason"] = (
+                {"code": sr.get("code"), "title": sr.get("title")}
+                if isinstance(sr, dict)
+                else sr
+            )
+        if is_weak_hit:
+            meta_summary["weak_hit_count"] = data["weak_hit_count"]
+            if data.get("evidence_reason"):
+                meta_summary["evidence_reason"] = data["evidence_reason"]
+        if data["grep_unreadable"]:
+            meta_summary["grep_unreadable"] = data["grep_unreadable"]
+            meta_summary["grep_unreadable_sources"] = data["grep_unreadable_sources"]
+        meta_line = json.dumps(
+            meta_summary, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+
         if is_weak_hit:
             content = (
-                json.dumps(data, ensure_ascii=False, indent=2)
+                meta_line
                 + "\n\n注意：当前处于纯关键词检索模式（fts_only），本地资料库仅出现少量泛词字面重合，"
                 "未命中问题中的核心术语，不足以作为直接本地依据。请以「资料库中未找到直接依据，以下为通用知识。」"
                 "开头明确声明，不要将无关资料表述为你的本地出处。"
             )
         else:
-            content = json.dumps(data, ensure_ascii=False, indent=2) + "\n\n" + format_search_results(results)
+            content = meta_line + "\n\n" + format_search_results(results)
         unreadable = int(data["grep_unreadable"] or 0)
         if unreadable:
             # P1-22: without this the model reads an empty result as “the material

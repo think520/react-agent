@@ -1,6 +1,6 @@
 # Bobodan 路线图
 
-> **v2.5（2026-12-15，四柱底层优化合入 + 出题选项均衡与去重 + `fts_only` 弱命中证据门控）** · 分支：`main` · 验证：后端 2044、Vitest 443。剩余发布阻塞见 §4。
+> **v2.6（2026-12-22，方案 A KV 缓存优化 M1+M2 落地：A1–A4 全量验证）** · 分支：`main` · 验证：后端 2051、Vitest 443。剩余发布阻塞见 §4。
 >
 > **这是唯一的"现在做什么"文档，控制在两屏。** 只写四件事：当前基线、当前批次、下一批候选、发布阻塞项。交付经过写进 [`../CHANGELOG.md`](../CHANGELOG.md)；v1.5 及以前的完整路线（W1–W5 交付长表、A0–A4、E1–E18、G1–G5 的复测记录）原样归档在 [`archive/delivery/ROADMAP_HISTORY_2026-09_11.md`](archive/delivery/ROADMAP_HISTORY_2026-09_11.md)，只用于追溯。
 
@@ -40,7 +40,7 @@
 
 同一时间只有**一个主交付批次 + 一个不互相阻塞的验证批次**。
 
-- **主批次：已完成四柱底层优化合并（SQLite 线程局部连接池、不变量修复、Hypothesis 性质测试、死代码清理与 `DesktopMenu` lint 修复）以及第一步质量治理（出题选项均衡/去重、`fts_only` 弱命中证据门控）**；下一步待选：完成 `W1-QUALITY-01` 真实模型复跑与人工签字，或直接进入 `W5-RC-01`（Windows 桌面打包与安装 / 升级 / 退出 / 卸载验收）。
+- **主批次：已完成方案 A KV 缓存优化 M1 + M2（`rag_search` 去双份正文、Append-only `turn_context`、冻结会话级 `tools_schema` + 规范化 JSON、锯齿形 Sticky Compaction，详见 [`AGENT_CACHE_AND_OCR_PLAN.md`](AGENT_CACHE_AND_OCR_PLAN.md)）**；下一步待选：M3（DeepSeek `/v1/tools/ocr` 三层能力感知扫描 PDF / 图片解析）、完成 `W1-QUALITY-01` 真实模型抽检与人工签字，或直接进入 `W5-RC-01`（Windows 桌面打包与安装 / 升级 / 退出 / 卸载验收）。
 - **验证批次：已完成 `W2-EVID-01` 真实模型与真机集中体验抽查**。
 
 ## 3. 下一批候选（按依赖排序）

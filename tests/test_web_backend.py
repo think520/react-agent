@@ -1211,7 +1211,12 @@ def test_chat_run_maps_safe_events_and_injects_runtime(backend_client, monkeypat
     schema_names = {
         item["function"]["name"] for item in captured["tools_schema"]
     }
-    assert schema_names == set(captured["allowed_tool_names"])
+    # Plan A (A3): tools_schema stays frozen at the web tool allowlist for KV
+    # prefix stability while per-turn allowed_tool_names enforces ToolGate.
+    assert set(captured["allowed_tool_names"]).issubset(schema_names)
+    assert "write_file" not in schema_names
+    assert "graph_query" not in schema_names
+    assert "knowledge_status" not in schema_names
 
 
 def test_chat_run_pumps_the_producer_and_owns_the_cancel_token(backend_client, monkeypatch):
@@ -1676,9 +1681,13 @@ def test_chat_web_tool_changes_with_search_permission(backend_client, monkeypatc
         create_trace=lambda _session_id: object(),
     )
     captured = []
+    captured_schemas = []
+    captured_prompts = []
 
     def fake_run_stream(**kwargs):
         captured.append(kwargs["allowed_tool_names"])
+        captured_schemas.append(kwargs["tools_schema"])
+        captured_prompts.append(kwargs.get("request_prompt") or "")
         kwargs["session"].add_message("user", kwargs["user_input"])
         kwargs["session"].add_message("assistant", "ok")
         yield {"type": "assistant_delta", "content": "ok"}
@@ -1691,6 +1700,7 @@ def test_chat_web_tool_changes_with_search_permission(backend_client, monkeypatc
     assert asked.status_code == 200
     assert "request_web_search" in captured[-1]
     assert "web_research" not in captured[-1]
+    assert "web_research" in captured_prompts[-1]
 
     preferences = backend_client.get("/api/settings").json()["preferences"]
     updated = backend_client.patch("/api/settings/preferences", json={
@@ -1703,6 +1713,9 @@ def test_chat_web_tool_changes_with_search_permission(backend_client, monkeypatc
     assert automatic.status_code == 200
     assert "web_research" in captured[-1]
     assert "request_web_search" not in captured[-1]
+    assert "request_web_search" in captured_prompts[-1]
+    # Plan A (A3): tools_schema sent at token 0 must remain byte-identical across permission toggles.
+    assert json.dumps(captured_schemas[0], sort_keys=True) == json.dumps(captured_schemas[1], sort_keys=True)
 
 
 def test_practice_ready_artifact_starts_once_and_persists(backend_client, monkeypatch):

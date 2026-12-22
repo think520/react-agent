@@ -8,6 +8,13 @@
 
 > 本节记录尚未发布的变更与历史条目；历史条目中的分支、提交和推送状态是撰写时快照。
 
+- **方案 A AgentLoop KV 缓存与 Token 效率优化 M1 + M2（2026-12-22，见 [`docs/AGENT_CACHE_AND_OCR_PLAN.md`](docs/AGENT_CACHE_AND_OCR_PLAN.md)）**：
+  - **A1 消除 `rag_search` 双份正文冗余**：`tools/rag_search.py` 发给模型的 `ToolResult.content` 改为单行紧凑元信息 JSON 头 + 单份 `format_search_results(results)` 正文（不再把完整 `results` JSON 缩进打印两遍，`ToolResult.data` 与 `artifacts` 保持不变，工具输出体积下降 ≥ 40%）。
+  - **A2 严格 Append-only `turn_context`**：在 `core/prompt_blocks.py`、`core/session.py`、`core/agent_loop.py` 中将 `request_prompt`、`before_turn` 钩子与 `memory_injector` 注入统一收口为挂在当轮 `user` 消息上的 `turn_context` 字段，不再在历史中间插删 `system` 消息；`_build_context()` 无副作用投影 `<bobodan_turn_context>` 块，保证多轮对话及磁盘重载后历史前缀 100% 字节一致，同时 `session.messages[*]["content"]` 与前端气泡零泄露。
+  - **A3 冻结会话级 `tools_schema` + 确定性 JSON 序列化**：`web/backend/routers/chat.py` 跨轮固定发送排序后的 `_WEB_TOOL_NAMES` schema，联网/记忆权限差异由后端 `allowlist_gate` 硬拦截并在当轮尾部声明（`bobodan:tool-policy`）；`providers/openai_compat.py` 新增 `_canonicalize_json` 递归按键排序，消除字典键序漂移。
+  - **A4 锯齿形 Sticky Compaction**：`core/session.py` 持久化 `compaction_cut_index` / `compaction_checkpoint`，`core/session_compactor.py` 新增 `compute_sticky_compaction`（达高水位一次压至低水位 55% 并锁定切分点，后续轮次保持纯 Append-only），同时增强 `structural_checkpoint` 采样工具输出尾部 300 字符防止漏掉末尾报错。
+  - **验证**：`ruff` ✓、`check_architecture.py` ✓、`check_test_doubles.py` ✓、新增零费用字节级回归 `tests/test_kv_cache_stability.py`（7 条）与 `tests/test_web_backend.py` 冻结 schema 断言、后端全量 `pytest` **2051 passed** ✓。
+
 - **出题质量修复、`fts_only` 弱命中证据门控与四柱优化合入（2026-12-15）**：
   - **四柱优化合入 `main`**：合并 `perf/four-pillar-optimization`（线程局部 `SQLiteStoreMixin` 连接池与索引优化、学习/RAG/门禁/流守卫不变量修复、5 套 Hypothesis 性质测试、死代码/未用字体权重清理），并修复合并前门禁拦出的 `DesktopMenu.tsx:86` `react-hooks/refs` 报错（改为 `useEffect` 同步 `openSubmenuIdRef`）。
   - **出题选项偏置与去重**：针对 `quiz_review.md` 暴露的单选题 73% 落位 B（0% 为 D）、镜像重复 chunk 挤占上下文与同主题重复出题问题，在 `quiz/generator.py` 新增确定性 `rebalance_single_choice`（自动跳过自指选项与解析含字母引用的题目）、正文指纹 chunk 去重及题干相似度去重；在 `quiz/pipeline.py` 将 `PlanItem` 的子主题、题型、难度与前序已出题干透传给逐题生成器（不破坏「无个性化」提示与 KV 前缀缓存结构）。

@@ -16,6 +16,15 @@ from .types import LLMResponse, LLMStreamChunk, ToolCall, ToolCallDelta
 logger = logging.getLogger(__name__)
 
 
+def _canonicalize_json(value):
+    """Recursively sort dict keys so JSON serialization is byte-deterministic for KV cache."""
+    if isinstance(value, dict):
+        return {k: _canonicalize_json(value[k]) for k in sorted(value)}
+    if isinstance(value, list):
+        return [_canonicalize_json(item) for item in value]
+    return value
+
+
 def _retry_pause(attempt: int, cancel_token: CancelToken | None) -> None:
     """Pause before the next attempt, unless the turn was cancelled.
 
@@ -162,9 +171,10 @@ class OpenAICompatibleProvider:
             name = getattr(tc, "name", "") or ""
             args_str = getattr(tc, "args", "{}")
             tc_id = getattr(tc, "id", None) or f"call_{name}"
-        # Normalize arguments to JSON string
+        # Normalize non-string arguments to deterministic JSON string; keep
+        # model-emitted raw strings verbatim for exact KV cache replay.
         if not isinstance(args_str, str):
-            args_str = json.dumps(args_str)
+            args_str = json.dumps(args_str, ensure_ascii=False, sort_keys=True)
         return tc_id, name, args_str
 
     @staticmethod
@@ -235,7 +245,7 @@ class OpenAICompatibleProvider:
         if stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
-        return payload
+        return _canonicalize_json(payload)
 
     def _headers(self) -> dict:
         return {

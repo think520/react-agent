@@ -1,6 +1,6 @@
 # Bobodan AgentLoop KV 缓存优化与能力感知 OCR 规划（方案 A）
 
-> 版本：v1.0（2026-12-15）
+> 版本：v1.1（2026-12-22：M1 + M2 / A1–A4 已落地验证，后端 2051 passed）
 > 权威位置：专题设计与实施规划文档，受 [`ROADMAP.md`](ROADMAP.md) 与 [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md) 约束；排期与发布门禁以 `ROADMAP.md` 为准，不突破 `ROADMAP.md` §6 的「明确不做」红线。
 > 核心拍板：**保留自研轻量 Python `core/agent_loop.py`（方案 A）**，不替换为 TypeScript/Node.js 运行时（DeepSeek Harness / Pi）或重型 Python 编排框架；集中吸收业界高命中 KV 缓存与上下文工程经验，并按三层能力感知模型接入 DeepSeek `/v1/tools/ocr` 解决扫描版 PDF / 图片识别缺口。
 
@@ -156,8 +156,8 @@ flowchart LR
 
 | 批次 | 内容 | 涉及文件 | 本地验收方式（零真实 LLM 费用） | 粗估 |
 |---|---|---|---|---|
-| **M1（P0 缓存立效）** | A1（`rag_search` 去双份正文）+ A2（Append-only `<bobodan_turn_context>`，移除 `finally` 中间删 `system`） | `tools/rag_search.py`、`core/agent_loop.py`、`core/prompt_blocks.py`、`web/backend/routers/chat.py` | ① 新增多轮字节级前缀一致性单测（Turn 1→2→3 前缀 100% 重合）；② `rag_search` 输出体积缩减 ≥ 40%；③ 全量 `pytest` + Vitest 绿灯 | 0.5 天 |
-| **M2（P1 缓存固化）** | A3（冻结会话级 `tools_schema` + 规范化 JSON 序列化）+ A4（锯齿形 Sticky Compaction） | `web/backend/routers/chat.py`、`providers/openai_compat.py`、`core/session.py`、`core/session_compactor.py`、`core/agent_loop.py` | ① 跨联网确认轮 `tools` 字节一致且 `ToolGate` 拦截生效单测；② 25 轮长会话压缩后连续 5 轮前缀不变单测；③ 现有 Hypothesis 性质测试全绿 | 0.5 天 |
+| **M1（P0 缓存立效）** | ✅ 已验证（2026-12-22）· A1（`rag_search` 去双份正文）+ A2（Append-only `<bobodan_turn_context>`，移除 `finally` 中间删 `system`） | `tools/rag_search.py`、`core/agent_loop.py`、`core/prompt_blocks.py`、`core/session.py` | ① `tests/test_kv_cache_stability.py` 验证 3 轮对话与磁盘重载后前缀 100% 字节重合且 UI `content` 零泄露；② `rag_search` 输出体积缩减 ≥ 40%；③ 全量 `pytest` 2051 passed | 0.5 天 |
+| **M2（P1 缓存固化）** | ✅ 已验证（2026-12-22）· A3（冻结会话级 `tools_schema` + 规范化 JSON 序列化）+ A4（锯齿形 Sticky Compaction） | `web/backend/routers/chat.py`、`providers/openai_compat.py`、`core/session.py`、`core/session_compactor.py`、`core/agent_loop.py` | ① `tests/test_web_backend.py` + `tests/test_kv_cache_stability.py` 验证跨权限切换 `tools_schema` 字节恒定且 `allowlist_gate` 拦截生效；② 锯齿形压缩后连续多轮前缀不变且保留尾部报错采样；③ 全量 `pytest` 2051 passed | 0.5 天 |
 | **M3（能力感知 OCR）** | DeepSeek `/v1/tools/ocr` 适配器 + 按需文档 OCR API + 阅读器/导入报告确认入口（+ 可选 Windows WinRT OCR 抽象口） | `rag/ocr_deepseek.py`、`service/kb_service.py`、`web/backend/routers/kb.py`、`web/frontend/src/components/DocumentReader.tsx` | ① `httpx` mock 覆盖成功逐页入库、超 100 MiB、超时、`finish_reason="length"` 告警、取消回滚；② 验证未确认绝不发外部请求；③ 扫描 PDF 识别后可正常检索与引用定位 | 1–2 天 |
 | **M4（论文实测对照，按需手动触发）** | 小样本真机对照：多轮对话 DeepSeek `prompt_cache_hit_tokens / prompt_tokens` 命中率对比（目标 ≥ 80%）+ 扫描版 PDF 实测 | `docs/QUIZ_QUALITY_EVAL.md`、`thesis/` | 由用户手动决定时机执行小预算实测，不自动消耗 API 额度 | 按需 |
 

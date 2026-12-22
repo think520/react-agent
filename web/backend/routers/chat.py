@@ -124,10 +124,13 @@ def _preferences(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _web_tools_schema(allowed_tool_names: frozenset[str] = _WEB_TOOL_NAMES) -> list[dict]:
-    return [
-        schema for schema in get_tools_schema()
-        if schema.get("function", {}).get("name") in allowed_tool_names
-    ]
+    return sorted(
+        (
+            schema for schema in get_tools_schema()
+            if schema.get("function", {}).get("name") in allowed_tool_names
+        ),
+        key=lambda item: str((item.get("function") or {}).get("name") or ""),
+    )
 
 
 def _load_or_create_session(
@@ -1731,6 +1734,25 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
         allowed_tool_names = allowed_tool_names - {"web_research"}
     if web_evidence:
         allowed_tool_names = allowed_tool_names - {"request_web_search", "web_research"}
+    # Plan A (A3): freeze the tools schema sent at token 0 across turns (Manus
+    # tool-masking pattern) so toggling web/memory permissions never invalidates
+    # prefix KV cache; per-turn restrictions are enforced by allowlist_gate and
+    # declared in the trailing turn context.
+    frozen_tools_schema = _web_tools_schema(_WEB_TOOL_NAMES)
+    schema_tool_names = {
+        str((item.get("function") or {}).get("name") or "")
+        for item in frozen_tools_schema
+    }
+    disabled_tools = sorted(schema_tool_names - set(allowed_tool_names))
+    if disabled_tools:
+        tool_policy_note = (
+            "<!-- bobodan:tool-policy -->\n"
+            "本轮已停用以下工具（请勿调用，调用将被拦截）："
+            + "、".join(disabled_tools)
+        )
+        request_prompt = (
+            f"{request_prompt}\n\n{tool_policy_note}" if request_prompt else tool_policy_note
+        )
     skills_dir = getattr(runtime, "skills_dir", "")
     skills_prompt = (
         build_skills_system_prompt(skills_dir, enabled_skills)
@@ -1818,7 +1840,7 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                 provider=provider,
                 skills_prompt=skills_prompt,
                 trace_writer=runtime.create_trace(session.session_id),
-                tools_schema=_web_tools_schema(allowed_tool_names),
+                tools_schema=frozen_tools_schema,
                 allowed_tool_names=allowed_tool_names,
                 request_prompt=request_prompt,
                 kb_seed=kb_seed,

@@ -166,3 +166,34 @@ def attach_concept_map_seed(prompt: str | None, block: str) -> str | None:
     if CONCEPT_MAP_CONTEXT_HEADER in base:
         return base
     return f"{base}\n\n{block}" if base else block
+
+
+TURN_CONTEXT_START = "<bobodan_turn_context>"
+TURN_CONTEXT_END = "</bobodan_turn_context>"
+TURN_CONTEXT_NOTE = (
+    "（以下上下文仅对本轮请求生效；若后续轮次出现新的 <bobodan_turn_context>，以最新一轮为准。）"
+)
+
+
+def build_turn_context_block(parts: Iterable[str | None]) -> str:
+    """Wrap per-turn dynamic prompt parts into a single append-only tail block.
+
+    Attaching this block to the turn's user message (instead of inserting and
+    later deleting mid-history system messages) keeps all prior turns
+    byte-identical for DeepSeek/OpenAI prefix KV caching.
+    """
+    cleaned = [str(part).strip() for part in parts if part and str(part).strip()]
+    if not cleaned:
+        return ""
+    body = "\n\n".join(cleaned)
+    return f"{TURN_CONTEXT_START}\n{TURN_CONTEXT_NOTE}\n{body}\n{TURN_CONTEXT_END}"
+
+
+def attach_turn_context(message: str, block: str) -> str:
+    """Idempotently append a ``<bobodan_turn_context>`` block to a user message."""
+    if not block or not block.strip():
+        return message
+    if TURN_CONTEXT_START in (message or ""):
+        return message
+    separator = "\n\n" if message and not message.endswith("\n") else ""
+    return f"{message}{separator}{block}"

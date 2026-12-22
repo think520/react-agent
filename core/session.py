@@ -26,6 +26,10 @@ class Session:
     # 但它们不该出现在主会话列表里 —— 用户会看到一堆自己没开过的会话。
     # 老会话文件没有这个字段，一律当作 "chat"。
     kind: str = "chat"
+    # Plan A (A4): sticky compaction boundary pinned across turns so KV cache
+    # stays append-only between hysteresis compaction sweeps.
+    compaction_cut_index: int = 0
+    compaction_checkpoint: Optional[dict] = None
 
     @staticmethod
     def new(cwd: str, max_messages: Optional[int] = None) -> "Session":
@@ -68,6 +72,9 @@ class Session:
             else:
                 break  # can't fit this group, stop
 
+        dropped_count = max(0, len(rest) - len(trimmed))
+        if dropped_count and self.compaction_cut_index > 0:
+            self.compaction_cut_index = max(0, self.compaction_cut_index - dropped_count)
         self.messages = system_msgs + trimmed
 
     def _group_messages(self, messages: list[dict]) -> list[list[dict]]:
@@ -100,10 +107,13 @@ class Session:
         content: str,
         *,
         attachments: list[dict] | None = None,
+        turn_context: str | None = None,
     ) -> None:
         msg: dict = {"role": role, "content": content}
         if attachments:
             msg["attachments"] = attachments
+        if turn_context:
+            msg["turn_context"] = turn_context
         self.messages.append(msg)
         self.last_active = datetime.now().isoformat()
         self._trim_messages()
@@ -216,6 +226,10 @@ class Session:
             data["model_name"] = None
         if not data.get("kind"):
             data["kind"] = "chat"
+        if "compaction_cut_index" not in data:
+            data["compaction_cut_index"] = 0
+        if "compaction_checkpoint" not in data:
+            data["compaction_checkpoint"] = None
         return Session(**data)
 
     @staticmethod
