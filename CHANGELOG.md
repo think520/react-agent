@@ -8,6 +8,10 @@
 
 > 本节记录尚未发布的变更与历史条目；历史条目中的分支、提交和推送状态是撰写时快照。
 
+- **真机浏览器全流程实测（M4）与 3 处实测缺陷修复（2026-12-22）**：
+  - **实测结果**：在隔离资料库中用真实 DeepSeek API 与内置浏览器走通「设置 Skills 分组 → 导入 2 页纯图扫描 PDF → 导入报告跳阅读器 → 显式确认 DeepSeek OCR 入库 → 同会话 3 轮问答与 `[Sxxxxxx]` 引用 → 聊天板书题图一键 OCR 识字解题」全链路；`usage.db` 实测 9 次调用总 KV 缓存命中率 **80.8%**（排除首包冷启动后 8 次平均 **86.2%**，第 3 轮跨轮最高 **96.3%**，跨新会话首轮 **82.0%**），且首轮自动调用 `load_skill("course-learning")`。
+  - **实测抓出的 3 处修复**：① `rag/ocr_deepseek.py` 新增 `clean_deepseek_ocr_text` 清洗 DeepSeek OCR 真实返回的全角 `<｜ref｜>...<｜/ref｜><｜box｜>...<｜/box｜>` 定位标签并将 `title` 块转为 Markdown 标题（自动生成扫描件目录）；② `styles/base.css` 将 `.notice-center` 由右下角调整到右上角，避免通知条遮挡聊天发送按钮；③ `ModelSelect.tsx` 保留回显当前会话/配置模型，不再在自定义模型列表未包含该 ID 时误显「请选择」。
+
 - **聊天贴图 / 扫描件一键 OCR 确认闭环与导入报告直达入口（2026-12-22）**：
   - **聊天附件 OCR 确认流**：在 `lib/api/endpoints/chat.ts`、`lib/chatAttachments.ts` 与 `pages/ChatPage.tsx` 接入 `POST /api/chat/attachments/ocr`——拖入无文字层扫描 PDF（`attachment_extract_empty`）时自动弹出暖纸 `.hitl-card` 显式确认卡，图片附件旁提供「OCR 识字」按钮，确认后将扫描件/拍照题图转为文字附件（带 `OCR` 标记），使 `deepseek-chat` 等纯文本模型也能直接解题；未配 DeepSeek Key 时诚实引导直达「设置 → AI 与模型」，绝不静默上传。
   - **导入报告扫描件跳转**：`ImportReportPanel.tsx` / `LibraryHeader.tsx` / `LibraryPage.tsx` 为刚导入但未提取到文本的 PDF/Office 文件增加「去阅读器 OCR」按钮，一键打开对应文档并落到阅读器 OCR 入口。

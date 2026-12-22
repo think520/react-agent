@@ -14,6 +14,7 @@ from core.cancellation import CancelToken, RunCancelled
 from rag.ocr_deepseek import (
     MAX_OCR_FILE_BYTES,
     OCRError,
+    clean_deepseek_ocr_text,
     ocr_capability_status,
     recognize_bytes_with_deepseek_ocr,
     resolve_deepseek_ocr_config,
@@ -202,6 +203,22 @@ def test_recognize_bytes_success_keepalive_and_length_warning(monkeypatch, tmp_p
     assert result.pages[0].text.startswith("# 第一页")
     assert "ocr_page_truncated" in result.warnings
     assert result.usage == {"input_tokens": 120, "output_tokens": 340}
+
+
+def test_clean_deepseek_ocr_text_strips_fullwidth_and_ascii_grounding_tags():
+    raw = (
+        "<｜ref｜>title<｜/ref｜><｜box｜>[[75,65,754,93]]<｜/box｜> 机器学习讲义：梯度下降法\n"
+        "<｜ref｜>list<｜/ref｜><｜box｜>[[75,158,937,244]]<｜/box｜>\n"
+        "<｜ref｜>text<｜/ref｜><｜box｜>[[74,158,933,212]]<｜/box｜> 学习率过小会导致收敛极慢。\n"
+        "<|ref|>equation<|/ref|><|box|>[[100,222,381,244]]<|/box|> θ_{t+1} = θ_t - η∇L(θ_t)\n"
+    )
+    cleaned = clean_deepseek_ocr_text(raw)
+    assert "<｜ref｜>" not in cleaned
+    assert "<｜box｜>" not in cleaned
+    assert "<|ref|>" not in cleaned
+    assert cleaned.startswith("## 机器学习讲义：梯度下降法")
+    assert "学习率过小会导致收敛极慢。" in cleaned
+    assert "θ_{t+1} = θ_t - η∇L(θ_t)" in cleaned
 
 
 def test_recognize_bytes_local_validation_and_cancel_without_network(monkeypatch, tmp_path):

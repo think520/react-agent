@@ -42,6 +42,19 @@ describe("ModelSelect capability filtering", () => {
     expect(screen.queryByRole("option", { name: "Qwen3 Embedding" })).toBeNull();
   });
 
+  it("keeps showing an active session model even if omitted from provider's custom list", () => {
+    render(
+      <ModelSelect
+        providers={providers}
+        value="siliconflow::deepseek-chat"
+        onChange={() => {}}
+        label="当前模型"
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "当前模型" }).textContent).toContain("deepseek-chat");
+  });
+
   it("toggles model kind in ProviderFormFields and hides set-default on embedding rows", () => {
     const setForm = vi.fn();
     const form: ProviderForm = {

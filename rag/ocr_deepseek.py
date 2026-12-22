@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,46 @@ SUPPORTED_OCR_EXTENSIONS = frozenset({
 LIBRARY_OCR_EXTENSIONS = frozenset({".pdf", ".docx", ".doc", ".pptx", ".ppt"})
 IMAGE_OCR_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif"})
 VALID_OCR_PURPOSES = frozenset({"rich_layout_recognition", "text_recognition"})
+
+# DeepSeek `/v1/tools/ocr` (`rich_layout_recognition`) emits layout grounding tokens using
+# full-width vertical bars (`｜`, U+FF5C) or ASCII `|`, e.g.:
+#   <｜ref｜>title<｜/ref｜><｜box｜>[[75,65,754,93]]<｜/box｜> Heading text
+#   <｜ref｜>text<｜/ref｜><｜box｜>[[74,158,933,212]]<｜/box｜> Body text
+_GROUNDING_LINE_RE = re.compile(
+    r"^[ \t]*<[|｜]ref[|｜]>(?P<kind>[^<]+)<[|｜]/ref[|｜]>"
+    r"(?:<[|｜](?:box|det)[|｜]>.*?<[|｜]/(?:box|det)[|｜]>)?[ \t]*(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_INLINE_GROUNDING_RE = re.compile(
+    r"<[|｜](?:ref|box|det)[|｜]>.*?<[|｜]/(?:ref|box|det)[|｜]>",
+    re.IGNORECASE,
+)
+
+
+def clean_deepseek_ocr_text(raw: str) -> str:
+    """Strip DeepSeek OCR grounding markup and convert title blocks into Markdown headings."""
+    if not raw:
+        return ""
+    cleaned_lines: list[str] = []
+    for raw_line in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        match = _GROUNDING_LINE_RE.match(raw_line)
+        if match:
+            kind = match.group("kind").strip().lower()
+            rest = _INLINE_GROUNDING_RE.sub("", match.group("rest")).strip()
+            if not rest:
+                # Drop empty container markers such as `<｜ref｜>list<｜/ref｜><｜box｜>...`
+                continue
+            if kind in {"title", "sub_title", "subtitle", "heading"} and not rest.startswith("#"):
+                cleaned_lines.append(f"## {rest}")
+            else:
+                cleaned_lines.append(rest)
+            continue
+        stripped_inline = _INLINE_GROUNDING_RE.sub("", raw_line)
+        cleaned_lines.append(stripped_inline.rstrip())
+
+    merged = "\n".join(cleaned_lines)
+    merged = re.sub(r"\n{3,}", "\n\n", merged)
+    return merged.strip()
 
 
 class OCRError(RuntimeError):
@@ -303,7 +344,7 @@ def recognize_bytes_with_deepseek_ocr(
             continue
         raw_index = raw_page.get("index")
         page_index = int(raw_index) if isinstance(raw_index, int) else pos
-        text = str(raw_page.get("text") or "").strip()
+        text = clean_deepseek_ocr_text(str(raw_page.get("text") or ""))
         finish_reason = str(raw_page.get("finish_reason") or "stop").strip() or "stop"
         if finish_reason == "length" and "ocr_page_truncated" not in warnings:
             warnings.append("ocr_page_truncated")
