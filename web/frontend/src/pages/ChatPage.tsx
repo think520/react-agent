@@ -343,10 +343,13 @@ export function ChatPage() {
 
   function startPreviewResize(event: React.MouseEvent<HTMLDivElement>) {
     event.preventDefault();
+    const pageEl = event.currentTarget.closest(".chat-page") as HTMLElement | null;
+    const available = pageEl?.clientWidth || 1000;
+    const maxAllowed = Math.max(320, Math.min(640, available - 420));
     const startX = event.clientX;
-    const startWidth = previewWidth;
+    const startWidth = Math.min(previewWidth, maxAllowed);
     const onMove = (moveEvent: MouseEvent) => {
-      const next = Math.max(320, Math.min(680, startWidth + (startX - moveEvent.clientX)));
+      const next = Math.max(320, Math.min(maxAllowed, startWidth + (startX - moveEvent.clientX)));
       setPreviewWidth(next);
     };
     const onUp = () => {
@@ -1319,7 +1322,7 @@ export function ChatPage() {
         {messages.length > 0 && composer}
       </div>
       {previewCitation && previewCitation.document_id && previewDocumentSummary && (
-        <aside className="chat-split-preview" style={{ width: `${previewWidth}px` }} aria-label="引用原文分栏预览">
+        <aside className="chat-split-preview" style={{ width: `min(48%, calc(100% - 420px), ${previewWidth}px)` }} aria-label="引用原文分栏预览">
           <div
             className="chat-split-resizer"
             role="separator"

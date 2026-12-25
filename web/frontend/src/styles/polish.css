@@ -47,7 +47,7 @@
 
 /* ① 练习页出题区：卡片表面，而不是两条全宽分隔线夹一条空白 */
 .practice-create { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); margin-top: 6px; padding: 16px 18px; background: var(--surface-2); }
-.practice-start { max-width: none; }
+.practice-start { max-width: 800px; }
 
 /* ① 出题方式：与设置页一致的分段控件（原来是大圆角 chip，视觉不一致） */
 .practice-mode { display: inline-flex; width: fit-content; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 16px; padding: 2px; background: rgba(46,43,39,.025); }
@@ -93,14 +93,14 @@
 /* ── 视觉返工（2026-10-17 用户反馈）──
    ① 练习出题卡：限制到舒适阅读宽度，不再拉满整页（右侧大片空白 ✗）；
    ② 复习「下一步」提示：去掉整块蓝色洗底 + 蓝色竖条（太抢眼 ✗），改成安静的中性卡。 */
-.practice-create { max-width: 720px; padding: 18px 20px; }
+.practice-create { max-width: none; padding: 18px 20px; }
 .practice-create .practice-mode { margin-bottom: 12px; }
 .practice-create .practice-stepwise { margin: 0 0 12px; }
 .review-objective { margin: 0 0 16px; border: 1px solid var(--border-subtle); border-left: 2px solid var(--clay-wash); border-radius: var(--radius-md); padding: 10px 14px; background: var(--surface-2); color: var(--muted); font-size: 13px; }
 
 /* ── 练习页「逐题生成」：原生 checkbox 与全站开关不一致 ✗（2026-10-17）──
    改成与设置页同一套轨道+滑块开关，并与上方分段控件左边缘对齐。 */
-.practice-stepwise { display: flex; align-items: flex-start; gap: 10px; width: 100%; border: 0; margin: 0 0 14px; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.practice-stepwise { display: inline-flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; border: 0; margin: 0 0 12px; padding: 4px 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .practice-stepwise:disabled { cursor: not-allowed; opacity: .6; }
 .practice-stepwise .setting-toggle { pointer-events: none; }
 .practice-stepwise > span { display: grid; gap: 2px; }

@@ -157,10 +157,12 @@
 .bank-mine { color: var(--muted); }
 .bank-mine strong { color: var(--ink); font-weight: 500; }
 .bank-row-meta { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12.5px; }
-.bank-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bank-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bank-row-actions .quiet-button, .bank-row-actions .primary-button { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.bank-row-actions .icon-button { width: 30px; height: 30px; }
 .bank-row .source-row { margin-top: 0; }
 .bank-row .source-chip { font-size: 12.5px; }
-.bank-row .dropdown-trigger { min-height: 40px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 0 12px; background: transparent; color: var(--muted); font-size: 13px; }
+.bank-row .dropdown-trigger { min-height: 30px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 0 10px; background: transparent; color: var(--muted); font-size: 12.5px; }
 .bank-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 2px 0; color: var(--muted); font-size: 12.5px; }
 .bank-pager > span:last-child { display: flex; gap: 8px; }
 @media (min-width: 768px) { .bank-answer-grid { grid-template-columns: repeat(2, minmax(0,1fr)); } }
@@ -181,18 +183,18 @@
 
 .reader-view-switch button {
   display: inline-flex;
-  min-height: 40px;
+  min-height: 32px;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  padding: 0 13px;
+  padding: 0 11px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
   transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--spring-micro);
 }
@@ -217,6 +219,7 @@
 /* 阅读控件行：视图切换（原文/按小节）与「用系统打开」跟着正文列宽右对齐
    （控件由 components/DocumentReader.tsx 持有）。 */
 .reader-view-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 800px; margin: 0 auto 12px; }
+.reader-view-row .quiet-button { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
 
 /* 从引用跳进来时的定位提示：同样走墨蓝浅底，与选中态同一族。 */
 .reader-citation-bar {

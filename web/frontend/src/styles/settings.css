@@ -11,6 +11,7 @@
 .settings-section-footer { display: flex; justify-content: flex-end; gap: var(--space-2); border-top: 0; background: transparent; padding: var(--space-2) 18px var(--space-4); }
 .settings-dialog-footer { display: flex; flex: 0 0 auto; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); padding: 10px 20px; background: color-mix(in oklab, var(--paper-soft) 94%, var(--paper)); box-shadow: 0 -10px 24px color-mix(in srgb, var(--paper) 72%, transparent); }
 .settings-section-body .setting-row:first-child { padding-top: 0; border-top: 0; }
+.settings-section .quiet-button, .settings-section .primary-button { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
 
 /* ── 设置区 v2 · S3：供应商主从 + 模型区 ── */
 .providers-pane { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; align-items: start; }

@@ -144,6 +144,9 @@
 .library-tree-row.active { background: var(--blue-wash); color: var(--blue); font-weight: 650; }
 .library-tree-row.file:disabled { cursor: default; color: var(--muted); }
 .library-tree-row .library-tree-name { display: block; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-tree-row button.library-tree-name { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.library-tree-row button.library-tree-name svg { flex: 0 0 auto; color: var(--blue); }
+.library-tree-row button.library-tree-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-tree-row .library-tree-meta { flex: 0 0 auto; color: var(--muted); font-size: 12px; }
 .library-tree-row .library-tree-meta em { font-style: normal; color: var(--clay); }
 .library-tree-pending { display: none; }
@@ -162,7 +165,7 @@
 /* ④：阅读区目录浮层（每份资料自己的小节列表，点击跳段）。 */
 /* ④：工具条只放「读」的动作，「改」的收进 ⋯ 菜单。 */
 .reader-more-actions { position: relative; }
-.reader-more-actions > summary { display: inline-flex; min-height: 40px; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 11px; background: var(--paper); color: var(--muted); font-size: 14px; list-style: none; cursor: pointer; }
+.reader-more-actions > summary { display: inline-flex; min-height: 32px; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 10px; background: var(--paper); color: var(--muted); font-size: 13px; list-style: none; cursor: pointer; }
 .reader-more-actions > summary::-webkit-details-marker { display: none; }
 .reader-more-actions > summary:hover { background: var(--paper-soft); color: var(--ink); }
 .reader-more-actions > div { position: absolute; z-index: 30; right: 0; top: 44px; display: grid; min-width: 180px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 4px; background: var(--paper); box-shadow: var(--shadow-float); }
@@ -186,7 +189,7 @@
 /* 桌面端多级菜单原语（DesktopMenu）：统一发丝环 + 开启/关闭延时 + 安全三角区 */
 .desktop-menu { position: relative; display: inline-flex; align-items: center; }
 .desktop-menu-trigger { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.desktop-menu-trigger-toolbar { min-height: 36px; border-color: var(--border); padding: 0 var(--space-3); }
+.desktop-menu-trigger-toolbar { min-height: 34px; border-color: var(--border); padding: 0 var(--space-3); }
 .desktop-menu-trigger-toolbar:hover,
 .desktop-menu.is-open .desktop-menu-trigger-toolbar { border-color: var(--border-strong); color: var(--blue); }
 .desktop-menu-trigger-compact { width: 24px; height: 24px; padding: 0; }
@@ -224,6 +227,10 @@
 /* 资料库分栏：文件夹树 | 正文。排在 list-only 之后确保同优先级生效。 */
 .library-workspace.with-tree,
 .library-workspace.list-only.with-tree { grid-template-columns: 280px minmax(0, 1fr); }
+@media (max-width: 1180px) {
+  .library-workspace.with-tree,
+  .library-workspace.list-only.with-tree { grid-template-columns: 228px minmax(0, 1fr); }
+}
 .library-reader-placeholder { display: flex; align-items: center; justify-content: center; min-width: 0; }
 
 .reader-container { max-width: 900px; padding-top: 0; }
@@ -235,6 +242,8 @@
 .reader-topbar-title span { color: var(--clay); font-size: 12px; font-weight: 700; text-transform: uppercase; }
 .reader-topbar-title h2 { margin: var(--space-1) 0 0; overflow: hidden; color: var(--blue); font-family: var(--font-reading); font-size: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .reader-topbar-actions { display: flex; align-items: center; gap: 6px; }
+.reader-topbar .quiet-button { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
+.reader-topbar .icon-button { width: 32px; height: 32px; }
 .reader-article { padding: 24px 0 60px; }
 /* 阅读量度（2026-09-24 用户反馈"文章不够大"）：正文列 720 → 800px 保留；
    字号不再写死 18px（2026-10-28 修）：那会让设置里的「正文字号」15/16/17/18 全部失效，

@@ -251,6 +251,8 @@ export function AppShell() {
   }, [navigate]);
 
   function openSettings(section = "assistant") {
+    setPreview("left", false);
+    setPreview("right", false);
     const next = new URLSearchParams(searchParams);
     next.set("settings", section);
     setSearchParams(next, { replace: true });

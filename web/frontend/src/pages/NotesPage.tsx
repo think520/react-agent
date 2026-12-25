@@ -1354,7 +1354,7 @@ export function NotesPage() {
             {filtered.map((item) => (
               <article key={item.id} className={viewingNote?.id === item.id ? "is-viewing" : undefined}>
                 <div className="note-item-head">
-                  <IconButton label={item.pinned ? "取消置顶" : "置顶"} className={item.pinned ? "active" : ""} onClick={() => void togglePin(item)}><Pin size={16} /></IconButton>
+                  {item.pinned && <Pin size={14} className="note-pin-mark" aria-hidden="true" />}
                   <button
                     type="button"
                     className="note-card-trigger"
@@ -1401,6 +1401,7 @@ export function NotesPage() {
                 <div className="note-item-actions">
                   <small>更新于 {new Date(item.updated_at).toLocaleString("zh-CN")}</small>
                   <div>
+                    <IconButton label={item.pinned ? "取消置顶" : "置顶"} className={item.pinned ? "active" : ""} onClick={() => void togglePin(item)}><Pin size={16} /></IconButton>
                     <IconButton label="导出 .md" onClick={() => void exportNoteMarkdown(item)}><Download size={16} /></IconButton>
                     <IconButton label="基于此笔记出题" onClick={() => practiceFromNote(item.title, item.content)}><Sparkles size={16} /></IconButton>
                     <IconButton label="编辑" onClick={() => startEdit(item)}><Pencil size={16} /></IconButton>
