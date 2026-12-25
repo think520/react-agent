@@ -11,7 +11,6 @@ from .knowledge_status import knowledge_status
 from .quiz_tools import question_generate, quiz_start, quiz_submit
 from .question_bank import bank_overview, bank_list, bank_bookmark
 from .learning_tools import learning_path, learning_progress, learning_review
-from .wiki_tools import wiki_lint
 from .obsidian_export import obsidian_export_plan, obsidian_export_quiz_summary
 from .web_research import request_web_search, web_research
 from .skill_tools import load_skill
@@ -24,6 +23,5 @@ __all__ = ["TOOL_REGISTRY", "get_tools_schema", "execute_tool", "ToolResult",
            "knowledge_status", "question_generate", "quiz_start", "quiz_submit",
            "bank_overview", "bank_list", "bank_bookmark",
            "learning_path", "learning_progress", "learning_review",
-           "wiki_lint",
            "obsidian_export_plan", "obsidian_export_quiz_summary",
            "request_web_search", "web_research", "load_skill"]

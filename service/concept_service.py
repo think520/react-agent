@@ -929,7 +929,7 @@ class ConceptService:
         incremental: bool = False,
     ) -> dict[str, Any]:
         """Run LLM extraction and store results as pending candidates."""
-        from wiki.extractor import ConceptExtractor
+        from graph.extractor import ConceptExtractor
         extractor = ConceptExtractor(llm_provider)
         result = extractor.extract(
             document_id=document_id,

@@ -19,15 +19,11 @@ def setup_logging(verbose: bool = False) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="波波蛋 - Interactive tool-assisted agent")
+    parser = argparse.ArgumentParser(description="波波蛋 - Local-first personal learning assistant")
     parser.add_argument(
         "-c", "--config",
         default="config.yaml",
         help="Path to config file (default: config.yaml)"
-    )
-    parser.add_argument(
-        "--session-id",
-        help="Resume from a saved session"
     )
     parser.add_argument(
         "-v", "--verbose",
@@ -98,9 +94,7 @@ def main():
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return
 
-    from cli.repl import REPL
-    repl = REPL(config_path=args.config, resume_session_id=args.session_id)
-    repl.run()
+    parser.print_help()
 
 
 if __name__ == "__main__":

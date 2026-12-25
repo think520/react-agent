@@ -1,19 +1,14 @@
 import { ArrowRight, BookOpen, BookOpenCheck, FilePlus2, FolderOpen } from "lucide-react";
 
-import type { ProcessBrandState } from "../../hooks/useChatStream";
-import { BobodanProcess } from "../../pages/chat/chatPrimitives";
 import { BrandIllustration, ErrorNotice } from "../common";
 import type { ActivePracticeSummary, DataLoadStatus, DocumentSummary, ReviewQueue } from "../../types";
 import { selectWelcomePrimaryAction, type WelcomePrimaryAction } from "../../lib/welcomeAction";
 
 /** Chat 的空态（W-F7）：欢迎语 + 快捷入口。 */
-export function ChatWelcome({ libraryName, error, composer, wikiPlanLoading, status, brandState, documentImporting, documents, documentsUnavailable, review, reviewStatus, activePractices, activePracticeStatus, onApplyPrompt, onImport, onOpenPractice, onOpenExperience, onPrimaryAction }: {
+export function ChatWelcome({ libraryName, error, composer, documentImporting, documents, documentsUnavailable, review, reviewStatus, activePractices, activePracticeStatus, onApplyPrompt, onImport, onOpenPractice, onOpenExperience, onPrimaryAction }: {
   libraryName: string;
   error: string;
   composer: React.ReactNode;
-  wikiPlanLoading: boolean;
-  status: string | null;
-  brandState: ProcessBrandState;
   documentImporting: boolean;
   documents: DocumentSummary[];
   documentsUnavailable?: boolean;
@@ -38,7 +33,6 @@ export function ChatWelcome({ libraryName, error, composer, wikiPlanLoading, sta
     </div>
     {error && <ErrorNotice message={error} />}
     {composer}
-    {wikiPlanLoading && <BobodanProcess state={brandState} detail={status || "正在生成 Wiki 计划"} />}
     <button className="primary-button welcome-primary-action" type="button" disabled={primaryAction.kind === "loading"} onClick={() => onPrimaryAction(primaryAction)}>
       {primaryAction.label}<ArrowRight size={16} />
     </button>

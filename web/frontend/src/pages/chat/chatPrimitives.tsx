@@ -2,39 +2,13 @@
  * Chat 页的纯展示原语与工具函数（2026-10-17 M2 拆分：从 ChatPage.tsx 抽出第 38–147 行，行为不变）。
  * 这里不放状态：只接收 props，或做不依赖 React 的格式转换。
  */
-import {} from "../../lib/documentLinks";
 import { Fragment, useState } from "react";
 import { Brain, Check, ChevronRight } from "lucide-react";
-import {} from "react-router-dom";
 
-import type {} from "../../components/AppShell";
 import { BrandIllustration } from "../../components/common";
-import {} from "../../components/WikiPlanCard";
-import {} from "../../components/ModelSelect";
-import {} from "../../components/DropdownSelect";
-import {} from "../../components/artifacts/AskUserCard";
 import { RetrievalDegradedNotice } from "../../components/RetrievalDegradedNotice";
-import {} from "../../components/artifacts/KnowledgeContextCard";
-import {} from "../../components/artifacts/MemoryConfirmationCard";
-import {} from "../../components/artifacts/PracticeReadyCard";
-import {} from "../../components/artifacts/SettingsChangeCard";
-import {} from "../../components/artifacts/WebCandidatesCard";
-import {} from "../../components/artifacts/WebConsentCard";
-import {} from "../../components/artifacts/WebEvidenceCard";
-import {} from "../../components/artifacts/WikiFocusCard";
-import {} from "../../components/artifacts/WikiResultCard";
-import {} from "../../components/ProcessFoldBlock";
 import { type ProcessBrandState } from "../../hooks/useChatStream";
-import {} from "../../hooks/useStickyBottomScroll";
-import {} from "../../ui";
-import {} from "../../lib/api";
-import {} from "../../lib/commandRouter";
-import {} from "../../lib/errors";
-import {} from "../../lib/mention";
-import {} from "../../lib/settingsIntent";
 import { useHandoffStore } from "../../stores/handoffStore";
-import {} from "../../stores/noticeStore";
-import {} from "../../stores/uiStore";
 import type { PersonalizationRef, RunSummaryArtifact } from "../../types";
 
 
@@ -48,10 +22,6 @@ export interface SlashItem {
 export const WEB_COMMANDS: SlashItem[] = [
   { value: "/new", label: "/new", description: "开始新对话", kind: "command" },
   { value: "/library", label: "/library", description: "打开学习资料", kind: "command" },
-  { value: "/wiki", label: "/wiki", description: "打开 Wiki 与维护工具", kind: "command" },
-  { value: "/wiki plan ", label: "/wiki plan", description: "为当前资料生成 Wiki 整理计划", kind: "command" },
-  { value: "/wiki update ", label: "/wiki update", description: "为当前资料拟定 Wiki 增量更新计划", kind: "command" },
-  { value: "/wiki generate", label: "/wiki generate", description: "确认并执行当前 Wiki 计划", kind: "command" },
   { value: "/practice", label: "/practice", description: "开始一轮练习", kind: "command" },
   { value: "/review", label: "/review", description: "查看今日复习", kind: "command" },
   { value: "/kb search ", label: "/kb search", description: "只检索本地资料", kind: "command" },

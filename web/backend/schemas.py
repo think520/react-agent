@@ -85,43 +85,6 @@ class MemoryProposalResolutionRequest(BaseModel):
     warning_acknowledged: bool = False
 
 
-class WikiFocusRequest(BaseModel):
-    chat_session_id: str | None = None
-    action: Literal["generate", "update", "repair", "migrate"] = "generate"
-    scope_mode: Literal["uncovered", "smart_library", "selected_only", "course"] = "smart_library"
-    document_ids: list[str] = Field(default_factory=list, max_length=200)
-    wiki_document_ids: list[str] = Field(default_factory=list, max_length=20)
-    course: str | None = None
-    topic: str = Field(default="", max_length=500)
-    instruction: str = Field(default="", max_length=1000)
-    provider: str | None = None
-
-
-class WikiFocusReviseRequest(BaseModel):
-    chat_session_id: str
-    revision: str = Field(..., min_length=1, max_length=2000)
-    provider: str | None = None
-
-
-class WikiFocusConfirmRequest(BaseModel):
-    chat_session_id: str
-    provider: str | None = None
-
-
-class WikiPlanApplyRequest(BaseModel):
-    chat_session_id: str
-
-
-class WikiPlanRecoveryRequest(BaseModel):
-    chat_session_id: str
-    strategy: Literal["keep_existing", "regenerate"]
-    provider: str | None = None
-
-
-class WikiCheckpointRestoreRequest(BaseModel):
-    chat_session_id: str
-
-
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str

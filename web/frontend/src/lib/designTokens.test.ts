@@ -402,7 +402,6 @@ describe("M3 表面阶梯落位（DESIGN.md §4.4）", () => {
     [".context-panel", "--surface-0"],
     [".settings-nav", "--surface-0"],
     [".library-tree-pane", "--surface-0"],
-    [".document-rail", "--surface-0"],
     [".settings-section", "--surface-2"],
     [".ui-modal-panel", "--surface-3"],
     [".slash-palette", "--surface-3"],

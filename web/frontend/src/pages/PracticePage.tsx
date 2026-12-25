@@ -418,7 +418,7 @@ export function PracticePage() {
       {confirmElement}
       <div className="page-container practice-start">
         <header className="page-heading"><div><h2>开始一轮练习</h2></div></header>
-        <nav className="wiki-view-tabs practice-view-tabs" aria-label="练习视图">
+        <nav className="practice-view-tabs" aria-label="练习视图">
           <button type="button" className="active" aria-current="page">开始练习</button>
           <button type="button" onClick={() => navigate("/practice/bank")}>题库</button>
         </nav>

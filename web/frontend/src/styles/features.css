@@ -221,16 +221,10 @@
 .library-archive li span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .library-workspace.list-only { grid-template-columns: minmax(0, 1fr); }
-.library-workspace.list-only .document-rail { max-width: 880px; margin: 0 auto; }
-/* 资料库分栏（④，2026-09-24 按用户要求收敛）：
-   · **资料**：文件夹树 | 正文 —— 原来中间还有一栏"我的资料"平铺列表，
-     它和树功能重复、还白占一栏，已经删掉；搜索框搬进了树面板；
-   · **wiki**：列表 | 正文（树只在资料集合里渲染）。
-   这条必须排在 list-only 那条之后：同优先级下后写的才生效。 */
+/* 资料库分栏：文件夹树 | 正文。排在 list-only 之后确保同优先级生效。 */
 .library-workspace.with-tree,
 .library-workspace.list-only.with-tree { grid-template-columns: 280px minmax(0, 1fr); }
 .library-reader-placeholder { display: flex; align-items: center; justify-content: center; min-width: 0; }
-.library-workspace.list-only.with-tree .document-rail { max-width: none; margin: 0; }
 
 .reader-container { max-width: 900px; padding-top: 0; }
 .reader-topbar { position: sticky; top: 0; z-index: 15; display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: blur(12px); }

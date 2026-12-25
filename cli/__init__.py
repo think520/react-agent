@@ -1,3 +1,1 @@
-from .repl import REPL
-
-__all__ = ["REPL"]
+"""Command-line entry helpers (web server & diagnostics)."""

@@ -26,7 +26,6 @@ export interface LibraryTreePanelProps {
   /** 检索已完成且 0 命中：给出换关键词与转对话的下一步入口（W2-ZERORESULT-01）。 */
   hitsEmpty?: boolean;
   navigate: NavigateFunction;
-  collection: "material" | "wiki";
   selectedFolder: string;
   setSelectedFolder: (value: string) => void;
   selectedId: string | null;
@@ -55,7 +54,6 @@ export function LibraryTreePanel(props: LibraryTreePanelProps) {
     hitsError,
     hitsEmpty,
     navigate,
-    collection,
     selectedFolder,
     setSelectedFolder,
     selectedId,
@@ -111,7 +109,7 @@ export function LibraryTreePanel(props: LibraryTreePanelProps) {
               navigate(
                 readerLocation({
                   document_id: hit.document_id,
-                  collection: hit.collection ?? collection,
+                  collection: hit.collection ?? "material",
                   chunk_id: hit.chunk_id,
                 }) || "/library",
               )
@@ -138,22 +136,21 @@ export function LibraryTreePanel(props: LibraryTreePanelProps) {
       onCreateFolder={(path) => void createFolder(path)}
       onDeleteFolder={(path) => void deleteFolder(path)}
     />
-    {collection === "material" && (
-      <details className="library-organize">
-        <summary>整理建议{organizeProposals?.length ? `（${organizeProposals.length} 组）` : ""}</summary>
-        <div>
-          <div className="migration-actions">
-            <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadOrganizeProposals()}>
-              {organizeProposals === null ? "看看有什么可以整理的" : "规则检查"}
-            </button>
-            <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadAiProposals()}>
-              让 AI 归类
-            </button>
-          </div>
-          {organizeProposals === null ? null : organizeProposals.length === 0 ? (
-            <p className="text-faint">资料库已经很整齐了。</p>
-          ) : (
-            <>
+    <details className="library-organize">
+      <summary>整理建议{organizeProposals?.length ? `（${organizeProposals.length} 组）` : ""}</summary>
+      <div>
+        <div className="migration-actions">
+          <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadOrganizeProposals()}>
+            {organizeProposals === null ? "看看有什么可以整理的" : "规则检查"}
+          </button>
+          <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadAiProposals()}>
+            让 AI 归类
+          </button>
+        </div>
+        {organizeProposals === null ? null : organizeProposals.length === 0 ? (
+          <p className="text-faint">资料库已经很整齐了。</p>
+        ) : (
+          <>
             <p className="text-faint">
               {organizeSource === "model"
                 ? "AI 提议 —— 执行前由你确认，执行后可一键撤销。"
@@ -174,12 +171,11 @@ export function LibraryTreePanel(props: LibraryTreePanelProps) {
                 </button>
               </div>
             ))}
-            </>
-          )}
-        </div>
-      </details>
-    )}
-    {collection === "material" && organizePending && (
+          </>
+        )}
+      </div>
+    </details>
+    {organizePending && (
       <div className="library-organize-undo">
         <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void undoOrganize()}>
           撤销这一步整理

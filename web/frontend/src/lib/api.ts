@@ -5,7 +5,6 @@
 import { chatApi } from "./api/endpoints/chat";
 import { libraryApi } from "./api/endpoints/library";
 import { practiceApi } from "./api/endpoints/practice";
-import { wikiApi } from "./api/endpoints/wiki";
 import { workspaceApi } from "./api/endpoints/workspace";
 
 export * from "./api/http";
@@ -15,7 +14,6 @@ export * from "./api/transport";
 export const api = {
   ...libraryApi,
   ...chatApi,
-  ...wikiApi,
   ...practiceApi,
   ...workspaceApi,
 };

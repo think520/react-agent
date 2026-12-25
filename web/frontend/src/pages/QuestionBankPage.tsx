@@ -432,7 +432,7 @@ export function QuestionBankPage() {
             <button className="quiet-button" type="button" onClick={() => void load()}><RefreshCw size={16} />刷新</button>
           </div>
         </header>
-        <nav className="wiki-view-tabs practice-view-tabs" aria-label="练习视图">
+        <nav className="practice-view-tabs" aria-label="练习视图">
           <button type="button" onClick={() => navigate("/practice")}>开始练习</button>
           <button type="button" className="active" aria-current="page">题库</button>
         </nav>

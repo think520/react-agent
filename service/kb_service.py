@@ -19,7 +19,6 @@ from core.cancellation import RunCancelled
 from knowledge.paths import knowledge_dir, knowledge_path
 from service._result import err as _err, ok as _ok
 from service.library_files import LibraryFilesMixin
-from service.wiki_maintenance import WikiMaintenanceMixin
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +60,7 @@ def _document_classification(source: str, kind: str = "", title: str = "") -> di
     }
 
 
-class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
+class KBService(LibraryFilesMixin):
     """Stateless service: each method creates its own stores/managers."""
 
     def __init__(self, workspace: str = "."):
@@ -911,6 +910,19 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
             affected_count=len(affected),
         )
 
+    def _wiki_target_vault(self) -> str:
+        """Locate any pre-existing read-only legacy wiki vault without creating new dirs."""
+        if self.is_portable_library:
+            return self.workspace
+        roots = self._load_source_roots()
+        configured = roots.get("vault_path")
+        if configured and os.path.isdir(configured):
+            return os.path.abspath(configured)
+        workspace_vault = os.path.join(self.workspace, "note", "vault")
+        if os.path.isdir(workspace_vault):
+            return workspace_vault
+        return self.managed_vault_dir
+
     def _mark_wiki_sources_stale(self, document_id: str, source: str) -> None:
         """Mark generated pages for review when an original source is archived."""
         import yaml
@@ -947,9 +959,9 @@ class KBService(WikiMaintenanceMixin, LibraryFilesMixin):
                     continue
                 metadata["status"] = "needs_update"
                 rendered = yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False).strip()
-                from wiki.reliability import atomic_text
+                from core.atomic_io import atomic_write_text
 
-                atomic_text(path, f"---\n{rendered}\n---{content[end + 3:]}")
+                atomic_write_text(path, f"---\n{rendered}\n---{content[end + 3:]}")
 
     @staticmethod
     def _public_section(chunk: dict[str, Any]) -> dict[str, Any]:

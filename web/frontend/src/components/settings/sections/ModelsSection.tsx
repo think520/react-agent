@@ -4,7 +4,6 @@ import { Search } from "lucide-react";
 import { api } from "../../../lib/api";
 import { formatRetrievalBadge } from "../../../lib/retrievalStatus";
 import type { RagSettingsResponse, SettingsSummary, UserPreferences } from "../../../types";
-import { DropdownSelect } from "../../DropdownSelect";
 import { ModelSelect } from "../../ModelSelect";
 import { SettingsRow, SettingsSection, SettingsSegmented, SettingsToggle } from "../SettingsPrimitives";
 import { ProvidersPane } from "../providers/ProvidersPane";
@@ -55,7 +54,7 @@ export function ModelsSection({
   const ragBadge = formatRetrievalBadge(rag);
 
   return <>
-    <SettingsSection title="供应商" description="这里管理的密钥主要用于聊天与 Wiki 整理；标注「对话 + 向量」的平台，密钥可直接被「检索与 RAG」复用。密钥仅保存在本地应用数据目录。">
+    <SettingsSection title="供应商" description="这里管理的密钥主要用于聊天与练习；标注「对话 + 向量」的平台，密钥可直接被「检索与 RAG」复用。密钥仅保存在本地应用数据目录。">
       <ProvidersPane
         providers={settings.providers}
         onChanged={async () => {
@@ -67,15 +66,9 @@ export function ModelsSection({
       />
     </SettingsSection>
 
-    <SettingsSection title="模型与任务" description="不同岗位需要不同种类的模型：对话与 Wiki 整理用聊天模型，资料语义召回用向量模型。">
+    <SettingsSection title="模型与任务" description="不同岗位需要不同种类的模型：对话、出题与概念提取用聊天模型，资料语义召回用向量模型。">
       <SettingsRow label="默认模型" hint="聊天与未指定任务默认使用（仅列对话模型）">
         <ModelSelect providers={settings.providers} kind="chat" label="默认模型" value={preferences.ai.default_provider || "default"} onChange={(value) => patch({ ai: { default_provider: value } })} includeDefault={false} bordered />
-      </SettingsRow>
-      <SettingsRow label="主题发现模型">
-        <ModelSelect providers={settings.providers} kind="chat" label="主题发现模型" value={preferences.ai.task_providers?.wiki_discovery || "default"} onChange={(value) => patch({ ai: { task_providers: { wiki_discovery: value } } })} includeDefault bordered />
-      </SettingsRow>
-      <SettingsRow label="页面撰写模型">
-        <ModelSelect providers={settings.providers} kind="chat" label="页面撰写模型" value={preferences.ai.task_providers?.wiki_drafting || "default"} onChange={(value) => patch({ ai: { task_providers: { wiki_drafting: value } } })} includeDefault bordered />
       </SettingsRow>
       <SettingsRow label="语义向量模型" hint={ragBadge.detail}>
         <div className="models-rag-row">
@@ -89,14 +82,6 @@ export function ModelsSection({
           )}
         </div>
       </SettingsRow>
-      <SettingsRow label="默认整理方式" hint="达到额度后任务会保存并暂停">
-        <DropdownSelect className="bordered" ariaLabel="默认整理方式" value={preferences.wiki?.default_mode || "standard"} onChange={(value) => patch({ wiki: { default_mode: value } })} options={[{ value: "catalog", label: "快速建档" }, { value: "standard", label: "标准整理 · 每批 5 份" }, { value: "deep", label: "深度全库" }]} />
-      </SettingsRow>
-      <div className="settings-model-budget">
-        <label><span>请求上限</span><input type="number" min={1} max={500} value={preferences.wiki?.budget.max_requests || 24} onChange={(event) => patch({ wiki: { budget: { max_requests: Number(event.target.value) } } })} /></label>
-        <label><span>输入 Token</span><input type="number" min={1000} step={10000} value={preferences.wiki?.budget.max_input_tokens || 300000} onChange={(event) => patch({ wiki: { budget: { max_input_tokens: Number(event.target.value) } } })} /></label>
-        <label><span>输出 Token</span><input type="number" min={1000} step={1000} value={preferences.wiki?.budget.max_output_tokens || 40000} onChange={(event) => patch({ wiki: { budget: { max_output_tokens: Number(event.target.value) } } })} /></label>
-      </div>
     </SettingsSection>
 
     <SettingsSection title="AI 用量" description="只记录请求元数据，不保存提示词或资料正文。" footer={<SettingsSegmented label="用量统计范围" value={usageDays} onChange={setUsageDays} options={[{ value: 7, label: "7 天" }, { value: 30, label: "30 天" }]} />}>

@@ -11,7 +11,6 @@ describe("cross-page state stores", () => {
     useHandoffStore.setState({
       practiceTopic: null,
       practiceWebResearchId: null,
-      wikiScope: null,
       chatDraft: null,
     });
     useUiStore.setState({

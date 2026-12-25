@@ -7,7 +7,6 @@ import { createChatActions } from "./chat/chatActions";
 
 import type { AppOutletContext } from "../components/AppShell";
 import { IconButton, LoadingState } from "../components/common";
-import { WikiPlanCard } from "../components/WikiPlanCard";
 import { ModelSelect } from "../components/ModelSelect";
 import { DropdownSelect } from "../components/DropdownSelect";
 import { AskUserCard } from "../components/artifacts/AskUserCard";
@@ -19,8 +18,6 @@ import { SettingsChangeCard } from "../components/artifacts/SettingsChangeCard";
 import { WebCandidatesCard } from "../components/artifacts/WebCandidatesCard";
 import { WebConsentCard } from "../components/artifacts/WebConsentCard";
 import { WebEvidenceCard } from "../components/artifacts/WebEvidenceCard";
-import { WikiFocusCard } from "../components/artifacts/WikiFocusCard";
-import { WikiResultCard } from "../components/artifacts/WikiResultCard";
 import {} from "../components/ProcessFoldBlock";
 import { useChatStream } from "../hooks/useChatStream";
 import { useStickyBottomScroll } from "../hooks/useStickyBottomScroll";
@@ -39,7 +36,7 @@ import {
 } from "../stores/chatStore";
 import { notifyError, notifyInfo } from "../stores/noticeStore";
 import { useUiStore } from "../stores/uiStore";
-import type { ChatArtifact, ChatAttachment, KnowledgeContextArtifact, OcrCapabilityStatus, WikiPlanArtifact } from "../types";
+import type { ChatArtifact, ChatAttachment, KnowledgeContextArtifact, OcrCapabilityStatus } from "../types";
 
 import { initialDraft } from "./chat/chatPrimitives";
 import { ChatTranscript } from "../components/chat/ChatTranscript";
@@ -128,7 +125,6 @@ export function ChatPage() {
   const setError = (message: string) => notifyError(message);
   const paletteIndex = useChatUiStore((state) => state.paletteIndex);
   const paletteDismissed = useChatUiStore((state) => state.paletteDismissed);
-  const wikiPlanLoading = useChatUiStore((state) => state.wikiPlanLoading);
   // P5G.4：`provider::model` 完整引用（模型级选择）
   const [selectedProvider, setSelectedProvider] = useState(() => useUiStore.getState().newSessionProvider || "");
 
@@ -241,45 +237,10 @@ export function ChatPage() {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
-  const planningRunIds = useMemo(() => messages.flatMap((message) =>
-    (message.artifacts || [])
-      .filter((artifact): artifact is WikiPlanArtifact => artifact.type === "wiki_plan" && (artifact.status === "planning" || artifact.plan.status === "planning"))
-      .map((artifact) => artifact.plan_id),
-  ), [messages]);
-  const planningRunKey = planningRunIds.join("|");
-
-  useEffect(() => {
-    if (!planningRunKey) return;
-    const runIds = planningRunKey.split("|");
-    let cancelled = false;
-    const poll = async () => {
-      for (const runId of runIds) {
-        try {
-          const run = await api.wikiRun(runId);
-          if (cancelled) return;
-          setMessages((current) => current.map((message) => ({
-            ...message,
-            artifacts: message.artifacts?.map((artifact) => artifact.type === "wiki_plan" && artifact.plan_id === runId
-              ? { ...artifact, status: run.status, plan: { ...artifact.plan, ...run } }
-              : artifact),
-          })));
-        } catch { /* the persisted artifact remains visible while the backend recovers */ }
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => void poll(), 1600);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [planningRunKey, setMessages]);
-
   const {
     resolveWebConsent,
     toggleWebCandidate,
     applyWebCandidates,
-    confirmWikiFocus,
-    applyWikiPlan,
-    recoverWikiPlan,
-    cancelWikiRun,
-    undoWikiPlan,
     applyPrompt,
     preparePractice,
     startPreparedPractice,
@@ -638,26 +599,6 @@ export function ChatPage() {
         />;
       case "practice_ready":
         return <PracticeReadyCard key={artifact.artifact_id} artifact={artifact} starting={practiceStarting === artifact.artifact_id} onStart={(item) => void startPreparedPractice(item)} />;
-      case "wiki_focus":
-        return <WikiFocusCard
-          key={artifact.artifact_id}
-          artifact={artifact}
-          busy={wikiPlanLoading}
-          onAdjust={() => { setDraft("请调整重点："); inputRef.current?.focus(); }}
-          onConfirm={(item) => void confirmWikiFocus(item)}
-        />;
-      case "wiki_plan":
-        return <WikiPlanCard
-          key={artifact.artifact_id}
-          plan={artifact.plan}
-          busy={wikiPlanLoading}
-          onApply={artifact.status === "planned" ? () => void applyWikiPlan(artifact) : undefined}
-          onCancel={artifact.status === "planning" ? () => void cancelWikiRun(artifact) : undefined}
-          onKeepExisting={artifact.status === "planned" && artifact.plan.staging?.length ? () => void recoverWikiPlan(artifact, "keep_existing") : undefined}
-          onRegenerate={artifact.status === "planned" && artifact.plan.staging?.length ? () => void recoverWikiPlan(artifact, "regenerate") : undefined}
-        />;
-      case "wiki_result":
-        return <WikiResultCard key={artifact.artifact_id} artifact={artifact} busy={wikiPlanLoading} onUndo={(item) => void undoWikiPlan(item)} />;
       default:
         return null;
     }
@@ -993,9 +934,6 @@ export function ChatPage() {
             libraryName={activeLibrary?.name || ""}
             error={error || ""}
             composer={composer}
-            wikiPlanLoading={wikiPlanLoading}
-            status={status}
-            brandState={brandState}
             documentImporting={documentImporting}
             documents={documents}
             documentsUnavailable={documentsUnavailable}

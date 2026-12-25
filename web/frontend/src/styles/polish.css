@@ -10,7 +10,7 @@
 .sidebar { background: var(--surface-0); }
 .context-panel { background: var(--surface-0); }
 .settings-nav { background: var(--surface-0); }
-.library-tree-pane, .document-rail { background: var(--surface-0); }
+.library-tree-pane { background: var(--surface-0); }
 .settings-section { background: var(--surface-2); }
 .ui-modal-panel { background: var(--surface-3); box-shadow: 0 0 0 var(--hairline) var(--ring), var(--shadow-dialog); }
 .ui-modal-panel:focus, .ui-modal-panel:focus-visible { outline: 0; }
@@ -41,7 +41,7 @@
    ③ 按钮中文不再被挤成两行（标题栏/题库/笔记页最明显）。 */
 
 /* ③ 按钮与分段控件：中文不换行 */
-.primary-button, .quiet-button, .heading-actions button, .wiki-view-tabs button,
+.primary-button, .quiet-button, .heading-actions button, .practice-view-tabs button,
 .setting-segmented button, .practice-mode button, .settings-nav button,
 .review-row button, .danger-text-button, .text-link { white-space: nowrap; }
 
@@ -73,7 +73,7 @@
    按压用 --spring-press；浮层入场用 --spring-pop；抽屉/面板用 --spring-panel；
    选中/复制反馈用 --spring-accent。曲线在 tokens.css（k/c/m 数值积分 → linear()，过冲 ≤2%）。 */
 .new-chat-button:active, .icon-button:active, .quiet-button:active, .primary-button:active,
-.send-button:active, .settings-nav button:active, .wiki-view-tabs button:active { transition-timing-function: var(--spring-press); }
+.send-button:active, .settings-nav button:active, .practice-view-tabs button:active { transition-timing-function: var(--spring-press); }
 @keyframes ui-modal-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
 .ui-modal-panel { animation-timing-function: var(--spring-pop); }
 .notice { animation: notice-in var(--dur-base) var(--spring-pop); }
@@ -88,7 +88,6 @@
 /* ── W-F6 主题修复：浅色底色的半透明面板改用令牌（否则暗色下仍是白条）── */
 .topbar { background: color-mix(in srgb, var(--paper) 86%, transparent); }
 .selection-toolbar { background: color-mix(in srgb, var(--paper) 92%, transparent); }
-.wiki-plan-compose, .wiki-plan-card { background: color-mix(in srgb, var(--paper-soft) 72%, transparent); }
 .slash-palette, .mention-palette { background: color-mix(in srgb, var(--surface-3) 98%, transparent); }
 
 /* ── 视觉返工（2026-10-17 用户反馈）──

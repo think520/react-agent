@@ -14,14 +14,13 @@ import { looksLikeSettingsChange } from "../../lib/settingsIntent";
 import { notifyError } from "../../stores/noticeStore";
 import { useUiStore } from "../../stores/uiStore";
 import { useHandoffStore } from "../../stores/handoffStore";
-import { setSending, setWebOnce, setPaletteDismissed, setMentionDismissed, setReferences, setAttachments, setInlineError, setWebSelections, setWikiPlanLoading, setPracticeStarting } from "../../stores/chatStore";
+import { setSending, setWebOnce, setPaletteDismissed, setMentionDismissed, setReferences, setAttachments, setInlineError, setWebSelections, setPracticeStarting } from "../../stores/chatStore";
 import type { ChatStreamEvent } from "../../lib/api";
 import type { NavigateFunction } from "react-router-dom";
 import type {
   AskUserArtifact, ChatArtifact, ChatAttachment, ChatMessage, ChatReference, DocumentSummary, LibrarySummary,
   MemoryConfirmationArtifact, PracticeReadyArtifact, SettingsChangeArtifact, SettingsSummary,
-  WebCandidatesArtifact, WebConsentArtifact, WebEvidenceArtifact, WikiFocusArtifact, WikiPlanArtifact,
-  WikiResultArtifact,
+  WebCandidatesArtifact, WebConsentArtifact, WebEvidenceArtifact,
 } from "../../types";
 import type { ProcessBrandState, StreamEventHandlers } from "../../hooks/useChatStream";
 import type { AppOutletContext } from "../../components/shell/types";
@@ -135,18 +134,6 @@ export function createChatActions(ctx: ChatActionContext) {
     pinToBottom();
     const route = webResearchId ? { kind: "none" as const } : routeSlashCommand(message, { webOnce });
     if (route.kind === "navigate") { setDraft(""); navigate(route.to); return; }
-    if (route.kind === "wiki-generate") {
-      setDraft("");
-      const plan = latestArtifact("wiki_plan") as WikiPlanArtifact | undefined;
-      if (plan?.status === "planned") await applyWikiPlan(plan);
-      else setError("请先使用 /wiki plan 创建并审查一份 Wiki 计划。" );
-      return;
-    }
-    if (route.kind === "wiki-focus") {
-      setDraft("");
-      await createWikiFocus(route.instruction, route.action);
-      return;
-    }
     if (route.kind === "practice-topic") {
       if (route.topic) useHandoffStore.getState().setPracticeTopic(route.topic);
       setDraft("");
@@ -161,12 +148,6 @@ export function createChatActions(ctx: ChatActionContext) {
       setDraft("");
       setWebOnce(false);
       await startWebSearch(route.query, undefined, true);
-      return;
-    }
-    const pendingFocus = latestArtifact("wiki_focus") as WikiFocusArtifact | undefined;
-    if (pendingFocus?.status === "awaiting_confirmation" && sessionId) {
-      setDraft("");
-      await reviseWikiFocus(pendingFocus, message);
       return;
     }
     if (looksLikeSettingsChange(message)) {
@@ -365,146 +346,6 @@ export function createChatActions(ctx: ChatActionContext) {
     } finally {
       setStatus("");
       setSending(false);
-    }
-  }
-
-  async function createWikiFocus(instruction: string, action: "generate" | "update" = "generate") {
-    const carriedScope = useHandoffStore.getState().wikiScope || {};
-    const documentIds = carriedScope.documentIds?.length ? carriedScope.documentIds : selectedDocumentIds;
-    const wikiDocumentIds = carriedScope.wikiDocumentIds || [];
-    const scopeMode = carriedScope.scopeMode || (wikiDocumentIds.length ? "selected_only" : "smart_library");
-    setWikiPlanLoading(true);
-    setError("");
-    setStatus("正在阅读资料并提炼整理重点");
-    setBrandState("reading");
-    const command = `${action === "update" ? "/wiki update" : "/wiki plan"}${instruction ? ` ${instruction}` : ""}`;
-    setMessages((current) => [...current, { role: "user", content: command }]);
-    try {
-      const result = await api.createWikiFocus({
-        chat_session_id: sessionId,
-        action,
-        scope_mode: scopeMode,
-        document_ids: documentIds,
-        wiki_document_ids: wikiDocumentIds,
-        course: carriedScope.course,
-        topic: carriedScope.topic || instruction,
-        instruction,
-      });
-      useHandoffStore.getState().clearWikiScope();
-      if (!sessionId) navigate(`/chat/${result.chat_session_id}`, { replace: true, state: { chatSessionJustCreated: true } });
-      await refreshChatSession(result.chat_session_id);
-    } catch (reason) {
-      setError(toErrorMessage(reason, "无法整理 Wiki 重点。"));
-    } finally {
-      setWikiPlanLoading(false);
-      setStatus("");
-    }
-  }
-
-  async function reviseWikiFocus(focus: WikiFocusArtifact, revision: string) {
-    if (!sessionId) return;
-    setWikiPlanLoading(true);
-    setError("");
-    setStatus("正在按你的补充调整重点");
-    try {
-      await api.reviseWikiFocus(focus.artifact_id, sessionId, revision);
-      await refreshChatSession(sessionId);
-    } catch (reason) {
-      setError(toErrorMessage(reason, "无法调整 Wiki 重点。"));
-    } finally {
-      setWikiPlanLoading(false);
-      setStatus("");
-    }
-  }
-
-  async function confirmWikiFocus(focus: WikiFocusArtifact) {
-    if (!sessionId) return;
-    setWikiPlanLoading(true);
-    setError("");
-    setStatus("正在生成可审查的 Wiki 变更计划");
-    try {
-      await api.confirmWikiFocus(focus.artifact_id, sessionId);
-      await refreshChatSession(sessionId);
-    } catch (reason) {
-      setError(toErrorMessage(reason, "无法生成 Wiki 计划。"));
-    } finally {
-      setWikiPlanLoading(false);
-      setStatus("");
-    }
-  }
-
-  async function applyWikiPlan(artifact: WikiPlanArtifact) {
-    if (!sessionId) return;
-    setWikiPlanLoading(true);
-    setError("");
-    try {
-      await api.applyChatWikiPlan(artifact.plan_id, sessionId);
-      await refreshChatSession(sessionId);
-    } catch (reason) {
-      let stagedFailure = false;
-      try {
-        const refreshed = await api.wikiPlan(artifact.plan_id);
-        stagedFailure = Boolean(refreshed.staging?.length);
-        setMessages((current) => current.map((message) => ({
-          ...message,
-          artifacts: message.artifacts?.map((item) => item.type === "wiki_plan" && item.plan_id === artifact.plan_id
-            ? { ...item, plan: refreshed }
-            : item),
-        })));
-      } catch { /* keep the persisted chat artifact when refresh is unavailable */ }
-      if (!stagedFailure) setError(toErrorMessage(reason, "Wiki 写入失败。"));
-    } finally {
-      setWikiPlanLoading(false);
-    }
-  }
-
-  async function recoverWikiPlan(artifact: WikiPlanArtifact, strategy: "keep_existing" | "regenerate") {
-    if (!sessionId) return;
-    setWikiPlanLoading(true);
-    setError("");
-    setBrandState(strategy === "regenerate" ? "writing" : "reading");
-    setStatus(strategy === "regenerate" ? "正在保留已有内容并重新规划" : "正在保留原页面并写入其余内容");
-    try {
-      await api.recoverChatWikiPlan(artifact.plan_id, sessionId, strategy);
-      await refreshChatSession(sessionId);
-    } catch (reason) {
-      setError(toErrorMessage(reason, "无法继续处理这份 Wiki 计划。"));
-    } finally {
-      setWikiPlanLoading(false);
-      setStatus("");
-    }
-  }
-
-  async function cancelWikiRun(artifact: WikiPlanArtifact) {
-    if (!sessionId) return;
-    setWikiPlanLoading(true);
-    setError("");
-    try {
-      const result = await api.cancelChatWikiRun(artifact.plan_id, sessionId);
-      setMessages((current) => current.map((message) => ({
-        ...message,
-        artifacts: message.artifacts?.map((item) => item.type === "wiki_plan" && item.plan_id === artifact.plan_id
-          ? { ...item, status: result.run.status, plan: { ...item.plan, ...result.run } }
-          : item),
-      })));
-    } catch (reason) {
-      setError(toErrorMessage(reason, "无法取消这轮 Wiki 整理。"));
-    } finally {
-      setWikiPlanLoading(false);
-    }
-  }
-
-  async function undoWikiPlan(artifact: WikiResultArtifact) {
-    if (!sessionId || !artifact.checkpoint_id) return;
-    setWikiPlanLoading(true);
-    setError("");
-    try {
-      await api.restoreChatWikiCheckpoint(artifact.checkpoint_id, sessionId);
-      await refreshChatSession(sessionId);
-    } catch (reason) {
-      setError(toErrorMessage(reason, "无法撤销本轮 Wiki 整理。"));
-    } finally {
-      setWikiPlanLoading(false);
     }
   }
 
@@ -708,13 +549,6 @@ export function createChatActions(ctx: ChatActionContext) {
     resolveWebConsent,
     toggleWebCandidate,
     applyWebCandidates,
-    createWikiFocus,
-    reviseWikiFocus,
-    confirmWikiFocus,
-    applyWikiPlan,
-    recoverWikiPlan,
-    cancelWikiRun,
-    undoWikiPlan,
     applyPrompt,
     preparePractice,
     startPreparedPractice,

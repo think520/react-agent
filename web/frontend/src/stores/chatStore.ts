@@ -17,7 +17,6 @@ export interface ChatUiState {
   inlineError: string;
   paletteIndex: number;
   paletteDismissed: boolean;
-  wikiPlanLoading: boolean;
   references: ChatReference[];
   attachments: ChatAttachment[];
   webOnce: boolean;
@@ -33,7 +32,6 @@ const initialState: ChatUiState = {
   inlineError: "",
   paletteIndex: 0,
   paletteDismissed: false,
-  wikiPlanLoading: false,
   references: [],
   attachments: [],
   webOnce: false,
@@ -61,7 +59,6 @@ export const setPracticeStarting = (value: Updater<string>) => useChatUiStore.se
 export const setInlineError = (value: Updater<string>) => useChatUiStore.setState((state) => ({ inlineError: apply(value, state.inlineError) }));
 export const setPaletteIndex = (value: Updater<number>) => useChatUiStore.setState((state) => ({ paletteIndex: apply(value, state.paletteIndex) }));
 export const setPaletteDismissed = (value: Updater<boolean>) => useChatUiStore.setState((state) => ({ paletteDismissed: apply(value, state.paletteDismissed) }));
-export const setWikiPlanLoading = (value: Updater<boolean>) => useChatUiStore.setState((state) => ({ wikiPlanLoading: apply(value, state.wikiPlanLoading) }));
 export const setReferences = (value: Updater<ChatReference[]>) => useChatUiStore.setState((state) => ({ references: apply(value, state.references) }));
 export const setAttachments = (value: Updater<ChatAttachment[]>) => useChatUiStore.setState((state) => ({ attachments: apply(value, state.attachments) }));
 export const setWebOnce = (value: Updater<boolean>) => useChatUiStore.setState((state) => ({ webOnce: apply(value, state.webOnce) }));

@@ -58,11 +58,6 @@ BOUNDARIES = (
         ("cli", "web"),
         "Graph code must not depend on presentation layers.",
     ),
-    Boundary(
-        "wiki",
-        ("cli", "web"),
-        "Wiki code must not depend on presentation layers.",
-    ),
 )
 
 
@@ -116,7 +111,6 @@ def _python_files() -> list[Path]:
         "service",
         "tools",
         "web",
-        "wiki",
     )
     return [path for root in roots for path in (REPO_ROOT / root).rglob("*.py")]
 

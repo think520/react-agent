@@ -70,7 +70,7 @@ describe("源码接线契约", () => {
     // 组件级规则必须还在（恢复生效的标志）
     expect(css).toContain(".setting-toggle i { transition: none; }");
     // 无限循环动画必须显式停掉，否则 0ms 循环会抖动
-    expect(css).toMatch(/\.spin, \.wiki-run-thinking i, \.reader-actions \.status-extracting svg, \.skeleton \{ animation: none; \}/);
+    expect(css).toMatch(/\.spin, \.reader-actions \.status-extracting svg, \.skeleton \{ animation: none; \}/);
   });
 
   it("缩进契约：路由块与 compositionProps 逐行对齐（防止正则编辑再弄坏）", () => {

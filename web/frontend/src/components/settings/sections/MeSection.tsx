@@ -10,7 +10,7 @@ export function MeSection({ profile, setProfile }: {
 }) {
   return <SettingsSection
     title="你的学习资料"
-    description="用于调整讲解起点，不会作为公开资料或自动写入 Wiki。"
+    description="用于调整讲解起点，不会作为公开资料或冒充原文证据。"
   >
     <SettingsField label="怎么称呼你">
       <input maxLength={60} value={profile.display_name} onChange={(event) => setProfile({ ...profile, display_name: event.target.value })} />

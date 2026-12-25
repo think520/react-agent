@@ -143,7 +143,6 @@ export interface DocumentSummary {
   wiki_type?: "source" | "entity" | "concept" | "analysis" | "question" | "note" | null;
   canonical_id?: string | null;
   content_role: "content" | "metadata";
-  wiki_coverage?: WikiDocumentCoverage;
 }
 
 export interface DocumentProposal {
@@ -423,13 +422,9 @@ export interface UserPreferences {
   };
   ai: {
     default_provider: string;
-    task_providers: { wiki_discovery: string; wiki_drafting: string };
+    task_providers?: Record<string, string>;
   };
-  wiki: {
-    default_mode: WikiGenerationMode;
-    guide_completed: boolean;
-    budget: WikiRunBudget;
-  };
+  wiki?: Record<string, unknown>;
   memory: { enabled: boolean };
   search: { provider: "auto" | "tavily" | "exa"; permission: "ask" | "auto"; jina_fallback: boolean };
   skills: { enabled_names: string[] };
@@ -689,162 +684,6 @@ export interface RagSearchTestResponse {
   results: RagSearchTestHit[];
 }
 
-export interface WikiHealth {
-  healthy: boolean;
-  total_pages: number;
-  orphan_count: number;
-  broken_link_count: number;
-  missing_count: number;
-  stale_count: number;
-  duplicate_candidate_count?: number;
-  semantic_candidate_count?: number;
-  vaults: Array<{
-    vault: string;
-    total_pages: number;
-    orphans: string[];
-    broken_links: Array<{ source: string; target: string }>;
-    missing: string[];
-    stale: string[];
-    index_mismatches?: string[];
-    contradiction_candidates?: string[];
-    duplicate_candidates?: Array<{ canonical_title: string; pages: string[] }>;
-    semantic_candidates?: Array<{ type: string; pages: string[]; reason: string }>;
-    errors: string[];
-    healthy: boolean;
-  }>;
-}
-
-export type WikiChangeKind = "add" | "update" | "merge" | "conflict" | "skip" | "split";
-
-export type WikiScopeMode = "uncovered" | "smart_library" | "selected_only" | "course";
-export type WikiGenerationMode = "catalog" | "standard" | "deep";
-export type WikiCoverageStatus = "uncovered" | "partial" | "covered" | "stale";
-
-export interface WikiRunBudget {
-  max_requests: number;
-  max_input_tokens: number;
-  max_output_tokens: number;
-}
-
-export interface WikiRunEstimate {
-  generation_mode: WikiGenerationMode;
-  document_count: number;
-  batch_count: number;
-  estimated_pages: [number, number];
-  request_range: [number, number];
-  input_token_range: [number, number];
-  output_token_range: [number, number];
-  duration_range_seconds: [number, number];
-  rough: boolean;
-  confidence: "low" | "medium" | "high";
-  historical_sample_size: number;
-  local_cache_reuse_included: boolean;
-  assumptions: string[];
-  provider: string;
-  model: string;
-}
-
-export interface WikiDocumentCoverage {
-  document_id: string;
-  status: WikiCoverageStatus;
-  source_page_id?: string | null;
-  linked_page_count: number;
-  source_fingerprint: string;
-  covered_at?: string | null;
-}
-
-export interface WikiPlanChange {
-  change_id: string;
-  kind: WikiChangeKind;
-  title: string;
-  page_type: "wiki_source" | "wiki_entity" | "wiki_concept" | "wiki_analysis" | "wiki_question" | "wiki_note";
-  summary: string;
-  related: string[];
-  source_count: number;
-  target: string;
-  content: string;
-}
-
-export interface WikiPlan {
-  plan_id: string;
-  run_id?: string;
-  status: "planning" | "planned" | "applied" | "replaced" | "cancelled" | "failed" | "paused_budget";
-  action: "generate" | "update";
-  instruction: string;
-  created_at: string;
-  applied_at?: string;
-  checkpoint_id?: string;
-  topic?: string;
-  scope: {
-    mode?: WikiScopeMode;
-    seed_document_ids?: string[];
-    document_ids: string[];
-    discovered_document_ids?: string[];
-    documents: string[];
-  };
-  summary: Record<WikiChangeKind, number>;
-  changes: WikiPlanChange[];
-  batches?: Array<{ batch_id: string; index: number; document_ids: string[]; documents: string[]; status: string }>;
-  coverage_before?: WikiDocumentCoverage[];
-  phase?: "queued" | "discovering" | "drafting" | "planned" | "cancelling" | "cancelled" | "failed" | "interrupted" | "paused_budget";
-  completed_batches?: number;
-  total_batches?: number;
-  completed_pages?: number;
-  total_pages?: number;
-  error?: string;
-  written?: string[];
-  task_id?: string;
-  last_error?: string;
-  staging?: Array<{ change_id: string; path: string; errors: string[] }>;
-  replacement_plan_id?: string;
-  recovery?: { strategy: "keep_existing"; resolved_at: string; skipped_titles: string[] };
-  generation_mode?: WikiGenerationMode;
-  budget?: WikiRunBudget;
-  usage?: {
-    requests: number;
-    input_tokens: number;
-    output_tokens: number;
-    cache_hits: number;
-    duration_ms?: number;
-    provider_cache_read_tokens?: number;
-    provider_cache_miss_tokens?: number;
-  };
-  remaining_pages?: number;
-  remaining_document_ids?: string[];
-}
-
-export interface WikiRepairPlan {
-  plan_id: string;
-  status: "planned" | "drafting" | "applied" | "partial" | "cancelled";
-  health_snapshot: WikiHealth;
-  items: Array<{
-    item_id: string;
-    issue_type: string;
-    page_id?: string | null;
-    title: string;
-    execution: "local" | "ai" | "manual";
-    resolution: "reindex" | "relink" | "merge" | "archive" | "regenerate" | "review";
-    status: "pending" | "ready" | "applied" | "skipped" | "failed";
-  }>;
-  checkpoint_id?: string;
-  applied_count?: number;
-  pending_count?: number;
-  ai_review?: Array<{ pages?: string[]; issue_type?: string; reason?: string; suggestion?: string }>;
-}
-
-export interface WikiEditablePage {
-  document_id: string;
-  title: string;
-  body: string;
-  tags: string[];
-  related: string[];
-  page_type: WikiPlanChange["page_type"];
-  generated_by: "bobodan" | "user" | string;
-  managed_by: "ai" | "user" | "mixed";
-  content_revision: number;
-  source_refs: Array<Record<string, unknown>>;
-}
-
 export interface DocumentImpact {
   document_id: string;
   title: string;
@@ -857,64 +696,6 @@ export interface DocumentImpact {
     action: "archive_candidate" | "mark_needs_update";
   }>;
 }
-
-export interface WikiTask {
-  task_id: string;
-  operation: "plan" | "apply" | string;
-  status: "running" | "completed" | "failed" | "cancelled";
-  attempts: number;
-  retryable: boolean;
-  error?: string;
-  plan_id?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface WikiFocusArtifact {
-  artifact_id: string;
-  type: "wiki_focus";
-  library_id?: string | null;
-  operation: "generate" | "update" | "repair" | "migrate";
-  status: "awaiting_confirmation" | "confirmed" | "cancelled";
-  summary: string;
-  instruction: string;
-  scope: {
-    orchestrated?: boolean;
-    mode?: WikiScopeMode;
-    seed_document_ids?: string[];
-    document_ids: string[];
-    wiki_document_ids?: string[];
-    course?: string | null;
-    topic?: string;
-    documents: string[];
-    coverage?: WikiDocumentCoverage[];
-  };
-}
-
-export interface WikiPlanArtifact {
-  artifact_id: string;
-  type: "wiki_plan";
-  library_id?: string | null;
-  operation: string;
-  status: "planning" | "planned" | "applied" | "replaced" | "cancelled" | "failed" | "paused_budget";
-  plan_id: string;
-  plan: WikiPlan;
-}
-
-export interface WikiResultArtifact {
-  artifact_id: string;
-  type: "wiki_result";
-  library_id?: string | null;
-  operation: "apply" | "restore";
-  status: "applied" | "restored";
-  plan_id?: string;
-  checkpoint_id?: string;
-  written?: string[];
-  kept_existing?: string[];
-  restored_at?: string;
-}
-
-export type WikiArtifact = WikiFocusArtifact | WikiPlanArtifact | WikiResultArtifact;
 
 export interface SettingsChangeArtifact {
   artifact_id: string;
@@ -1091,7 +872,7 @@ export interface AskUserArtifact {
 }
 
 export type WebArtifact = WebConsentArtifact | WebCandidatesArtifact | WebEvidenceArtifact;
-export type ChatArtifact = WikiArtifact | SettingsChangeArtifact | WebArtifact | PracticeReadyArtifact | MemoryConfirmationArtifact | KnowledgeContextArtifact | RunSummaryArtifact | AskUserArtifact;
+export type ChatArtifact = SettingsChangeArtifact | WebArtifact | PracticeReadyArtifact | MemoryConfirmationArtifact | KnowledgeContextArtifact | RunSummaryArtifact | AskUserArtifact;
 
 // ------------------------------------------------------------------
 // Knowledge Map — P5E.6

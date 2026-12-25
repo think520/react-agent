@@ -120,7 +120,7 @@ export function formatProviderCapability(
     return {
       badge: "仅对话",
       tone: "chat",
-      note: provider.embedding_note || "该平台仅用于对话与 Wiki 生成，官方不提供向量接口。",
+      note: provider.embedding_note || "该平台仅用于对话，官方不提供向量接口。",
     };
   }
   return {

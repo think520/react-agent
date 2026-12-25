@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ProcessBrandState } from "../../hooks/useChatStream";
 import type { ReviewQueue } from "../../types";
 import { ChatWelcome } from "./ChatWelcome";
 
@@ -14,9 +13,6 @@ describe("ChatWelcome", () => {
       libraryName="课程"
       error=""
       composer={null}
-      wikiPlanLoading={false}
-      status={null}
-      brandState={"ready" as ProcessBrandState}
       documentImporting={false}
       documents={[]}
       review={{ ...emptyQueue, due_concepts: [{}] }}

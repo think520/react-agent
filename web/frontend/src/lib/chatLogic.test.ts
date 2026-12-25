@@ -6,18 +6,11 @@ import { sessionGroup } from "./sessionGroup";
 import { looksLikeSettingsChange } from "./settingsIntent";
 
 describe("chat command routing", () => {
-  it("routes navigation and wiki commands", () => {
+  it("routes navigation commands", () => {
     expect(routeSlashCommand("/new")).toEqual({ kind: "navigate", to: "/chat" });
-    expect(routeSlashCommand("/wiki plan 整理第一章")).toEqual({
-      kind: "wiki-focus",
-      action: "generate",
-      instruction: "整理第一章",
-    });
-    expect(routeSlashCommand("/wiki update")).toEqual({
-      kind: "wiki-focus",
-      action: "update",
-      instruction: "",
-    });
+    expect(routeSlashCommand("/library")).toEqual({ kind: "navigate", to: "/library" });
+    expect(routeSlashCommand("/practice")).toEqual({ kind: "navigate", to: "/practice" });
+    expect(routeSlashCommand("/review")).toEqual({ kind: "navigate", to: "/review" });
   });
 
   it("routes practice and web search without swallowing ordinary text", () => {

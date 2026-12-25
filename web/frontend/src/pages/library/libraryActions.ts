@@ -4,29 +4,19 @@
  */
 import { ApiError, api } from "../../lib/api";
 import type { KnowledgeSyncSummary, OrganizationProposal } from "../../lib/api";
-import { matchesWikiView } from "./wikiView";
-import type { WikiViewType } from "./wikiView";
-import {} from "../../lib/errors";
-import {} from "../../stores/noticeStore";
 import type { Dispatch, SetStateAction } from "react";
 import type { SetURLSearchParams } from "react-router-dom";
 import type { NavigateFunction } from "react-router-dom";
 import type {
-  DocumentExtractionStatus, DocumentSection, DocumentSummary, LibrarySummary, WikiPlan,
+  DocumentExtractionStatus, DocumentSection, DocumentSummary, LibrarySummary,
 } from "../../types";
 
 export interface LibraryMaterialContext {
   openTab: (documentId: string) => void;
   setSelectedId: (next: string | null | ((current: string | null) => string | null)) => void;
   setSearchParams: SetURLSearchParams;
-  collection: "material" | "wiki";
-  wikiView: WikiViewType;
-  setCollection: (next: "material" | "wiki") => void;
-  setWikiView: (next: WikiViewType) => void;
-  documents: DocumentSummary[];
   selected: DocumentSummary | undefined;
   sections: DocumentSection[];
-  setSections: (next: DocumentSection[]) => void;
   extractionStatuses: Record<string, DocumentExtractionStatus>;
   setExtractionStatuses: (next: Record<string, DocumentExtractionStatus> | ((current: Record<string, DocumentExtractionStatus>) => Record<string, DocumentExtractionStatus>)) => void;
   startingExtractionId: string | null;
@@ -36,8 +26,6 @@ export interface LibraryMaterialContext {
   syncingFolder: boolean;
   setSyncingFolder: (next: boolean) => void;
   setSyncSummary: Dispatch<SetStateAction<KnowledgeSyncSummary | null>>;
-  documentQuery: string;
-  setHits: Dispatch<SetStateAction<Array<{ chunk_id: string; document_id: string; collection?: string; title?: string; source?: string; text?: string }>>>;
   activeLibrary: LibrarySummary | null;
   navigate: NavigateFunction;
   loadTree: () => Promise<void>;
@@ -51,8 +39,6 @@ export interface LibraryMaterialContext {
   setOrganizeProposals: Dispatch<SetStateAction<OrganizationProposal[] | null>>;
   setOrganizeSource: (next: string) => void;
   setOrganizeDegraded: (next: string) => void;
-  setWikiPlan: Dispatch<SetStateAction<WikiPlan | null>>;
-  setWikiPlanOpen: (next: boolean) => void;
   confirm: (options: { title: string; detail: string; confirmLabel: string; danger?: boolean }) => Promise<boolean>;
 }
 
@@ -61,14 +47,8 @@ export function createLibraryMaterialActions(ctx: LibraryMaterialContext) {
     openTab,
     setSelectedId,
     setSearchParams,
-    collection,
-    wikiView,
-    setCollection,
-    setWikiView,
-    documents,
     selected,
     sections,
-    setSections,
     extractionStatuses,
     setExtractionStatuses,
     startingExtractionId,
@@ -91,8 +71,6 @@ export function createLibraryMaterialActions(ctx: LibraryMaterialContext) {
     setOrganizeProposals,
     setOrganizeSource,
     setOrganizeDegraded,
-    setWikiPlan,
-    setWikiPlanOpen,
     confirm,
   } = ctx;
 
@@ -100,25 +78,7 @@ export function createLibraryMaterialActions(ctx: LibraryMaterialContext) {
     // ④：打开阅读区的一个标签页（已开只激活）。
     openTab(documentId);
     setSelectedId(documentId);
-    setSearchParams({ collection, document: documentId, ...(collection === "wiki" ? { wikiView } : {}) }, { replace: true });
-  }
-
-  function selectCollection(next: "material" | "wiki") {
-    setCollection(next);
-    setSelectedId(null);
-    setSections([]);
-    setWikiPlan(null);
-    setWikiPlanOpen(false);
-    if (next === "wiki") setWikiView("knowledge");
-    setSearchParams({ collection: next }, { replace: true });
-  }
-
-  function selectWikiView(next: WikiViewType) {
-    setWikiView(next);
-    const first = documents.find((document) => matchesWikiView(document, next));
-    setSelectedId(first?.document_id || null);
-    setSections([]);
-    setSearchParams({ collection: "wiki", wikiView: next, ...(first ? { document: first.document_id } : {}) }, { replace: true });
+    setSearchParams({ collection: "material", document: documentId }, { replace: true });
   }
 
   function askAboutDocument() {
@@ -404,8 +364,6 @@ export function createLibraryMaterialActions(ctx: LibraryMaterialContext) {
 
   return {
     selectDocument,
-    selectCollection,
-    selectWikiView,
     askAboutDocument,
     documentContentVersion,
     openExtractionReview,

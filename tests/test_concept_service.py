@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from service.concept_service import ConceptService
-from wiki.extractor import _format_prompt
+from graph.extractor import _format_prompt
 
 
 @pytest.fixture

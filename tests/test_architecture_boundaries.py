@@ -3,7 +3,7 @@ from scripts.check_architecture import REPO_ROOT, find_violations
 
 def test_current_repository_respects_declared_boundaries():
     violations = []
-    for root in ("knowledge", "learning", "memory", "providers", "quiz", "rag", "web", "wiki"):
+    for root in ("knowledge", "learning", "memory", "providers", "quiz", "rag", "web"):
         for path in (REPO_ROOT / root).rglob("*.py"):
             violations.extend(find_violations(path, path.read_text(encoding="utf-8")))
 

@@ -65,14 +65,6 @@ from web.backend.schemas import (
     InteractionAnswerRequest, MemoryProposalResolutionRequest,
     PracticeArtifactStartRequest,
 )
-from web.backend.schemas import (
-    WikiCheckpointRestoreRequest,
-    WikiFocusConfirmRequest,
-    WikiFocusRequest,
-    WikiFocusReviseRequest,
-    WikiPlanApplyRequest,
-    WikiPlanRecoveryRequest,
-)
 from web.backend.specialists import ensure_specialist_tools
 from web.backend.sse import StreamEmitter, encode_sse, get_stream_store, iterate_on_stream_lane
 
@@ -489,13 +481,6 @@ def _attach_personalization(session: Session, references: list[dict[str, Any]]) 
             return
 
 
-def _append_artifact_message(session: Session, content: str, artifact: dict[str, Any]) -> None:
-    session.messages.append({"role": "assistant", "content": content, "artifacts": [artifact]})
-    from datetime import datetime
-    session.last_active = datetime.now().isoformat()
-    session._trim_messages()
-
-
 def _find_artifact(session: Session, artifact_id: str) -> dict[str, Any] | None:
     for message in session.messages:
         for artifact in message.get("artifacts") or []:
@@ -504,57 +489,10 @@ def _find_artifact(session: Session, artifact_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _matching_artifacts(session: Session, artifact_id: str):
-    for message in session.messages:
-        for artifact in message.get("artifacts") or []:
-            if isinstance(artifact, dict) and artifact.get("artifact_id") == artifact_id:
-                yield artifact
-
-
-def _wiki_focus_sources(
-    service: KBService,
-    body: WikiFocusRequest,
-) -> tuple[list[dict[str, Any]], str, list[dict[str, Any]]]:
-    orchestrated = "scope_mode" in body.model_fields_set
-    if body.wiki_document_ids or not orchestrated:
-        documents = service._wiki_scope_documents(
-            body.document_ids,
-            body.course,
-            body.wiki_document_ids,
-        )
-        coverage = []
-    else:
-        try:
-            documents, coverage = service._wiki_run_documents(
-                body.scope_mode,
-                document_ids=body.document_ids,
-                course=body.course,
-                topic=body.topic,
-                instruction=body.instruction,
-                config=get_config(),
-            )
-        except ValueError as exc:
-            raise APIError(409, "wiki_scope_invalid", str(exc)) from exc
-    if not documents:
-        raise APIError(409, "wiki_scope_empty", "No uncovered or matching indexed materials were found.")
-    per_document = max(200, min(2500, 12000 // max(1, len(documents))))
-    excerpts = []
-    for document in documents:
-        title = document.get("title") or document.get("source") or "Source"
-        text = "\n".join(
-            str(section.get("text") or "").strip()
-            for section in document.get("sections") or []
-            if str(section.get("text") or "").strip()
-        )[:per_document]
-        if text:
-            excerpts.append(f"## {title}\n{text}")
-    return documents, "\n\n".join(excerpts), coverage
-
-
-def _save_wiki_session(session: Session, workspace: str, config: dict[str, Any]) -> None:
+def _save_session(session: Session, workspace: str, config: dict[str, Any]) -> None:
     result = AgentService.save_session(session, get_session_save_dir(config, workspace))
     if not result.get("ok"):
-        raise APIError(500, "session_save_failed", "The Wiki conversation could not be saved.")
+        raise APIError(500, "session_save_failed", "The conversation could not be saved.")
 
 
 def _concept_map_prompt(workspace: str) -> str | None:
@@ -1055,7 +993,7 @@ def start_practice_artifact(artifact_id: str, body: PracticeArtifactStartRequest
         raise APIError(409, "practice_start_failed", result.get("error") or "The practice could not be started.")
     artifact["status"] = "started"
     artifact["practice_session_id"] = result["session_id"]
-    _save_wiki_session(session, workspace, config)
+    _save_session(session, workspace, config)
     return {
         "chat_session_id": session.session_id,
         "artifact": artifact,
@@ -1166,7 +1104,7 @@ def confirm_memory_proposal(
         raise APIError(409, "memory_proposal_invalid", result.get("error") or "The memory could not be saved.")
     artifact["status"] = "confirmed"
     artifact["knowledge_item_id"] = result["item"]["id"]
-    _save_wiki_session(session, workspace, config)
+    _save_session(session, workspace, config)
     return {"chat_session_id": session.session_id, "artifact": artifact, "item": result["item"]}
 
 
@@ -1189,339 +1127,8 @@ def reject_memory_proposal(
         raise APIError(404, "memory_proposal_not_found", "The memory proposal is no longer available.")
     if artifact.get("status") == "pending":
         artifact["status"] = "rejected"
-        _save_wiki_session(session, workspace, config)
+        _save_session(session, workspace, config)
     return {"chat_session_id": session.session_id, "artifact": artifact}
-
-
-@router.post("/wiki/focus")
-def create_wiki_focus(body: WikiFocusRequest, request: Request) -> dict:
-    config = get_config()
-    workspace = get_request_workspace(request)
-    library_id = get_request_library_id(request)
-    runtime = _runtime_for(workspace)
-    session = _load_or_create_session(body.chat_session_id, config, workspace, library_id)
-    command = "/wiki update" if body.action == "update" else "/wiki plan"
-    if body.instruction.strip():
-        command = f"{command} {body.instruction.strip()}"
-    session.add_message("user", command)
-
-    service = KBService(workspace)
-    documents, excerpts, coverage = _wiki_focus_sources(service, body)
-    prompt = (
-        "You are preparing a user-confirmed local learning Wiki plan. "
-        "Summarize the selected materials in concise Chinese and propose 3-6 focus points. "
-        "Do not create Wiki pages yet. Distinguish source facts from suggested organization.\n\n"
-        f"Scope mode: {body.scope_mode}\n"
-        f"Topic: {body.topic.strip() or '(whole library)'}\n"
-        f"User instruction: {body.instruction.strip() or '(none)'}\n\n{excerpts}"
-    )
-    try:
-        provider = runtime.create_provider(
-            *parse_provider_ref(
-                body.provider or _preferences(config).get("ai", {}).get("default_provider")
-            )
-        )
-        response = provider.complete([{"role": "user", "content": prompt}])
-        summary = str(getattr(response, "content", "") or "").strip()
-    except Exception as exc:
-        logger.info("Wiki focus summary fell back: %s", exc)
-        summary = "已读取所选资料。请确认是否围绕核心概念、关键实体、适用条件与原文依据进行整理。"
-
-    artifact = {
-        "artifact_id": uuid.uuid4().hex,
-        "type": "wiki_focus",
-        "library_id": library_id,
-        "operation": body.action,
-        "status": "awaiting_confirmation",
-        "summary": summary,
-        "instruction": body.instruction.strip(),
-        "scope": {
-            "orchestrated": "scope_mode" in body.model_fields_set and not body.wiki_document_ids,
-            "mode": body.scope_mode,
-            "seed_document_ids": body.document_ids,
-            "document_ids": [item["document_id"] for item in documents],
-            "wiki_document_ids": body.wiki_document_ids,
-            "course": body.course,
-            "topic": body.topic.strip(),
-            "documents": [item.get("title") or item.get("source") for item in documents],
-            "coverage": coverage,
-        },
-    }
-    _append_artifact_message(session, summary, artifact)
-    _save_wiki_session(session, workspace, config)
-    return {"chat_session_id": session.session_id, "artifact": artifact}
-
-
-@router.post("/wiki/focus/{artifact_id}/revise")
-def revise_wiki_focus(
-    artifact_id: str,
-    body: WikiFocusReviseRequest,
-    request: Request,
-) -> dict:
-    config = get_config()
-    workspace = get_request_workspace(request)
-    session = _load_or_create_session(body.chat_session_id, config, workspace, get_request_library_id(request))
-    artifact = _find_artifact(session, artifact_id)
-    if not artifact or artifact.get("type") != "wiki_focus":
-        raise APIError(404, "wiki_focus_not_found", "Wiki focus artifact not found")
-    if artifact.get("status") != "awaiting_confirmation":
-        raise APIError(409, "wiki_focus_not_editable", "This Wiki focus is no longer editable")
-    session.add_message("user", body.revision.strip())
-    artifact["instruction"] = "\n".join(
-        item for item in (str(artifact.get("instruction") or "").strip(), body.revision.strip()) if item
-    )
-    artifact["summary"] = f"已按你的补充调整重点：{body.revision.strip()}"
-    _append_artifact_message(session, artifact["summary"], artifact)
-    _save_wiki_session(session, workspace, config)
-    return {"chat_session_id": session.session_id, "artifact": artifact}
-
-
-@router.post("/wiki/focus/{artifact_id}/confirm")
-def confirm_wiki_focus(
-    artifact_id: str,
-    body: WikiFocusConfirmRequest,
-    request: Request,
-) -> dict:
-    config = get_config()
-    workspace = get_request_workspace(request)
-    library_id = get_request_library_id(request)
-    session = _load_or_create_session(body.chat_session_id, config, workspace, library_id)
-    focus = _find_artifact(session, artifact_id)
-    if not focus or focus.get("type") != "wiki_focus":
-        raise APIError(404, "wiki_focus_not_found", "Wiki focus artifact not found")
-    if focus.get("status") != "awaiting_confirmation":
-        raise APIError(409, "wiki_focus_already_confirmed", "This Wiki focus has already been confirmed")
-    scope = focus.get("scope") or {}
-    try:
-        provider = _runtime_for(workspace).create_provider(
-            *parse_provider_ref(
-                body.provider or _preferences(config).get("ai", {}).get("default_provider")
-            )
-        )
-    except ValueError as exc:
-        raise APIError(409, "provider_unavailable", str(exc)) from exc
-    service = KBService(workspace)
-    if scope.get("wiki_document_ids") or not scope.get("orchestrated"):
-        result = service.create_wiki_plan(
-            provider,
-            document_ids=scope.get("document_ids") or [],
-            wiki_document_ids=scope.get("wiki_document_ids") or [],
-            course=scope.get("course"),
-            action="update" if focus.get("operation") == "update" else "generate",
-            instruction=str(focus.get("instruction") or ""),
-        )
-    else:
-        result = service.start_wiki_run(
-            provider,
-            action="update" if focus.get("operation") == "update" else "generate",
-            scope_mode=str(scope.get("mode") or "smart_library"),
-            document_ids=list(scope.get("seed_document_ids") or []),
-            course=scope.get("course"),
-            topic=str(scope.get("topic") or ""),
-            instruction=str(focus.get("instruction") or ""),
-            config=config,
-        )
-    if not result.get("ok"):
-        raise APIError(409, "wiki_plan_failed", result.get("error") or "Wiki planning failed")
-    for saved_focus in _matching_artifacts(session, artifact_id):
-        saved_focus["status"] = "confirmed"
-    plan_id = str(result.get("plan_id") or result.get("run_id") or "")
-    artifact = {
-        "artifact_id": uuid.uuid4().hex,
-        "type": "wiki_plan",
-        "library_id": library_id,
-        "operation": focus.get("operation"),
-        "status": result.get("status", "planned"),
-        "plan_id": plan_id,
-        "plan": {key: value for key, value in result.items() if key != "ok"},
-    }
-    message = (
-        "已开始分批阅读资料并生成 Wiki 计划，完成后会在这里恢复。"
-        if result.get("status") == "planning"
-        else "已按确认的重点生成 Wiki 计划，请审查后再写入。"
-    )
-    _append_artifact_message(session, message, artifact)
-    _save_wiki_session(session, workspace, config)
-    return {"chat_session_id": session.session_id, "artifact": artifact}
-
-
-@router.post("/wiki/plans/{plan_id}/apply")
-def apply_chat_wiki_plan(plan_id: str, body: WikiPlanApplyRequest, request: Request) -> dict:
-    config = get_config()
-    workspace = get_request_workspace(request)
-    library_id = get_request_library_id(request)
-    session = _load_or_create_session(body.chat_session_id, config, workspace, library_id)
-    result = KBService(workspace).apply_wiki_plan(plan_id, config=config)
-    if not result.get("ok"):
-        refreshed = KBService(workspace).get_wiki_plan(plan_id)
-        if refreshed.get("ok"):
-            for message in session.messages:
-                for existing in message.get("artifacts") or []:
-                    if existing.get("type") == "wiki_plan" and existing.get("plan_id") == plan_id:
-                        existing["plan"] = {key: value for key, value in refreshed.items() if key != "ok"}
-            _save_wiki_session(session, workspace, config)
-        raise APIError(409, "wiki_plan_not_applicable", result.get("error") or "Wiki plan cannot be applied")
-    for message in session.messages:
-        for existing in message.get("artifacts") or []:
-            if existing.get("type") == "wiki_plan" and existing.get("plan_id") == plan_id:
-                existing["status"] = "applied"
-                existing["plan"] = {key: value for key, value in result.items() if key != "ok"}
-    artifact = {
-        "artifact_id": uuid.uuid4().hex,
-        "type": "wiki_result",
-        "library_id": library_id,
-        "operation": "apply",
-        "status": "applied",
-        "plan_id": plan_id,
-        "checkpoint_id": result.get("checkpoint_id"),
-        "written": result.get("written") or [],
-    }
-    _append_artifact_message(session, "Wiki 已按确认计划写入，并创建了可撤销检查点。", artifact)
-    _save_wiki_session(session, workspace, config)
-    return {"chat_session_id": session.session_id, "artifact": artifact}
-
-
-@router.post("/wiki/runs/{run_id}/apply")
-def apply_chat_wiki_run(run_id: str, body: WikiPlanApplyRequest, request: Request) -> dict:
-    return apply_chat_wiki_plan(run_id, body, request)
-
-
-@router.post("/wiki/runs/{run_id}/cancel")
-def cancel_chat_wiki_run(run_id: str, body: WikiPlanApplyRequest, request: Request) -> dict:
-    config = get_config()
-    workspace = get_request_workspace(request)
-    session = _load_or_create_session(
-        body.chat_session_id,
-        config,
-        workspace,
-        get_request_library_id(request),
-    )
-    result = KBService(workspace).cancel_wiki_run(run_id)
-    if not result.get("ok"):
-        raise APIError(409, "wiki_run_not_cancellable", result.get("error") or "Wiki run cannot be cancelled")
-    for message in session.messages:
-        for artifact in message.get("artifacts") or []:
-            if artifact.get("type") == "wiki_plan" and artifact.get("plan_id") == run_id:
-                artifact["status"] = result.get("status", "planning")
-                artifact["plan"] = {
-                    **(artifact.get("plan") or {}),
-                    **{key: value for key, value in result.items() if key != "ok"},
-                }
-    _save_wiki_session(session, workspace, config)
-    return {"chat_session_id": session.session_id, "run": {key: value for key, value in result.items() if key != "ok"}}
-
-
-@router.post("/wiki/runs/{run_id}/restore")
-def restore_chat_wiki_run(run_id: str, body: WikiPlanApplyRequest, request: Request) -> dict:
-    workspace = get_request_workspace(request)
-    plan = KBService(workspace).get_wiki_run(run_id)
-    if not plan.get("ok") or not plan.get("checkpoint_id"):
-        raise APIError(409, "wiki_run_not_restorable", "This Wiki run has no restorable checkpoint")
-    return restore_chat_wiki_checkpoint(str(plan["checkpoint_id"]), WikiCheckpointRestoreRequest(chat_session_id=body.chat_session_id), request)
-
-
-@router.post("/wiki/plans/{plan_id}/recover")
-def recover_chat_wiki_plan(plan_id: str, body: WikiPlanRecoveryRequest, request: Request) -> dict:
-    config = get_config()
-    workspace = get_request_workspace(request)
-    library_id = get_request_library_id(request)
-    session = _load_or_create_session(body.chat_session_id, config, workspace, library_id)
-    provider = None
-    if body.strategy == "regenerate":
-        try:
-            provider = _runtime_for(workspace).create_provider(
-                body.provider or _preferences(config).get("ai", {}).get("default_provider")
-            )
-        except ValueError as exc:
-            raise APIError(409, "provider_unavailable", str(exc)) from exc
-    result = KBService(workspace).recover_wiki_plan(
-        plan_id,
-        body.strategy,
-        llm_provider=provider,
-        config=config,
-    )
-    if not result.get("ok"):
-        raise APIError(409, "wiki_plan_recovery_failed", result.get("error") or "Wiki plan recovery failed")
-
-    if body.strategy == "keep_existing":
-        for message in session.messages:
-            for existing in message.get("artifacts") or []:
-                if existing.get("type") == "wiki_plan" and existing.get("plan_id") == plan_id:
-                    existing["status"] = "applied"
-                    existing["plan"] = {key: value for key, value in result.items() if key != "ok"}
-        artifact = {
-            "artifact_id": uuid.uuid4().hex,
-            "type": "wiki_result",
-            "library_id": library_id,
-            "operation": "apply",
-            "status": "applied",
-            "plan_id": plan_id,
-            "checkpoint_id": result.get("checkpoint_id"),
-            "written": result.get("written") or [],
-            "kept_existing": result.get("recovery", {}).get("skipped_titles") or [],
-        }
-        _append_artifact_message(session, "已保留问题页面的原内容，并生成其余可安全写入的 Wiki 页面。", artifact)
-    else:
-        replacement_id = str(result.get("plan_id") or result.get("run_id") or "")
-        for message in session.messages:
-            for existing in message.get("artifacts") or []:
-                if existing.get("type") == "wiki_plan" and existing.get("plan_id") == plan_id:
-                    existing["status"] = "replaced"
-                    if isinstance(existing.get("plan"), dict):
-                        existing["plan"]["status"] = "replaced"
-                        existing["plan"]["replacement_plan_id"] = replacement_id
-        artifact = {
-            "artifact_id": uuid.uuid4().hex,
-            "type": "wiki_plan",
-            "library_id": library_id,
-            "operation": "update" if result.get("action") == "update" else "generate",
-            "status": result.get("status", "planned"),
-            "plan_id": replacement_id,
-            "plan": {key: value for key, value in result.items() if key != "ok"},
-        }
-        message = (
-            "已根据校验问题启动新的分批规划，完成后会在这里恢复。"
-            if result.get("status") == "planning"
-            else "已根据校验问题补全要求并重新生成计划，请再次审查。"
-        )
-        _append_artifact_message(session, message, artifact)
-    _save_wiki_session(session, workspace, config)
-    return {"chat_session_id": session.session_id, "artifact": artifact}
-
-
-@router.post("/wiki/checkpoints/{checkpoint_id}/restore")
-def restore_chat_wiki_checkpoint(
-    checkpoint_id: str,
-    body: WikiCheckpointRestoreRequest,
-    request: Request,
-) -> dict:
-    config = get_config()
-    workspace = get_request_workspace(request)
-    session = _load_or_create_session(
-        body.chat_session_id,
-        config,
-        workspace,
-        get_request_library_id(request),
-    )
-    result = KBService(workspace).undo_wiki_checkpoint(checkpoint_id, config=config)
-    if not result.get("ok"):
-        raise APIError(409, "wiki_checkpoint_not_restorable", result.get("error") or "Checkpoint cannot be restored")
-    for message in session.messages:
-        for artifact in message.get("artifacts") or []:
-            if artifact.get("checkpoint_id") == checkpoint_id:
-                artifact["status"] = "restored"
-    restored = {
-        "artifact_id": uuid.uuid4().hex,
-        "type": "wiki_result",
-        "library_id": get_request_library_id(request),
-        "operation": "restore",
-        "status": "restored",
-        "checkpoint_id": checkpoint_id,
-        "restored_at": result.get("restored_at"),
-    }
-    _append_artifact_message(session, "已撤销本轮 Wiki 写入，恢复到检查点版本。", restored)
-    _save_wiki_session(session, workspace, config)
-    return {"chat_session_id": session.session_id, "artifact": restored}
 
 
 @router.get("/streams/{stream_id}/replay")
