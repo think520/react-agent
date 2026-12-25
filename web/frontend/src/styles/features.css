@@ -185,6 +185,16 @@
 .library-tree-row:hover .library-tree-actions,
 .library-tree-row:focus-within .library-tree-actions,
 .library-tree-row.menu-open .library-tree-actions { opacity: 1; pointer-events: auto; }
+.library-tree.is-compact { font-size: 12.5px; }
+.library-tree.is-compact .library-tree-row { min-height: 29px; gap: 4px; }
+.library-tree-row.in-scope { background: color-mix(in srgb, var(--sage-wash) 75%, transparent); }
+.library-tree-quick-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.library-tree-row:hover .library-tree-quick-actions,
+.library-tree-row:focus-within .library-tree-quick-actions,
+.library-tree-quick-actions.has-active { opacity: 1; }
+.library-tree-quick-btn { display: inline-grid; width: 24px; height: 24px; flex: 0 0 auto; place-items: center; border: 1px solid transparent; border-radius: var(--radius-sm); padding: 0; background: transparent; color: var(--muted); transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.library-tree-quick-btn:hover { border-color: var(--border); background: var(--paper-soft); color: var(--blue); }
+.library-tree-quick-btn.is-selected { border-color: color-mix(in srgb, var(--sage) 45%, transparent); background: var(--sage-wash); color: var(--sage-deep); }
 
 /* 桌面端多级菜单原语（DesktopMenu）：统一发丝环 + 开启/关闭延时 + 安全三角区 */
 .desktop-menu { position: relative; display: inline-flex; align-items: center; }

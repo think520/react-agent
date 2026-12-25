@@ -1,7 +1,30 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-import type { Attribution, KnowledgeContext } from "../types";
+import type { Attribution, KnowledgeContext, PersonalKnowledgeItem } from "../types";
+
+export type WorkspaceTab = "files" | "notes" | "evidence";
+
+export type WorkspacePreview =
+  | {
+      kind: "document";
+      documentId: string;
+      title: string;
+      chunkId?: string | null;
+      collection?: "material" | "wiki";
+      heading?: string | null;
+      page?: number | null;
+      slide?: number | null;
+    }
+  | {
+      kind: "note";
+      noteId: string;
+      note?: PersonalKnowledgeItem | null;
+    }
+  | {
+      kind: "concept";
+      conceptId: string;
+    };
 
 export interface LearningProfile {
   displayName?: string;
@@ -24,6 +47,7 @@ interface UiState {
   strictDocumentScope: boolean;
   newSessionProvider: string;
   learningProfile: LearningProfile;
+  workspacePreviewWidth: number;
   // Ephemeral UI state (mobile overlays / hover previews / dialogs / context panel).
   mobileSidebarOpen: boolean;
   mobileContextOpen: boolean;
@@ -33,8 +57,12 @@ interface UiState {
   librarySetup: LibrarySetupDialogState | null;
   conceptDetailId: string | null;
   graphRevision: number;
+  notesRevision: number;
   knowledgeContext: KnowledgeContext | null;
   sourceContext: Attribution | null;
+  workspaceTab: WorkspaceTab;
+  workspacePreview: WorkspacePreview | null;
+  workspaceListCollapsed: boolean;
   lastChatSessionId: string | null;
   lastChatSessionTitle: string;
   setPanelOpen: (side: "left" | "right", open: boolean) => void;
@@ -47,8 +75,13 @@ interface UiState {
   closeLibrarySetup: () => void;
   setConceptDetailId: (conceptId: string | null) => void;
   bumpGraphRevision: () => void;
+  bumpNotesRevision: () => void;
   setKnowledgeContext: (context: KnowledgeContext | null) => void;
   setSourceContext: (attribution: Attribution | null) => void;
+  setWorkspaceTab: (tab: WorkspaceTab) => void;
+  setWorkspacePreview: (preview: WorkspacePreview | null) => void;
+  setWorkspaceListCollapsed: (collapsed: boolean) => void;
+  setWorkspacePreviewWidth: (width: number) => void;
   setLastChatSession: (sessionId: string | null, title?: string) => void;
   setDocumentScope: (documentIds: string[]) => void;
   toggleDocumentScope: (documentId: string) => void;
@@ -69,6 +102,15 @@ function readLegacyJson<T>(key: string, fallback: T): T {
   }
 }
 
+function readLegacyPreviewWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem("bobodan:chat-split-width"));
+    return Number.isFinite(saved) && saved >= 360 && saved <= 560 ? saved : 440;
+  } catch {
+    return 440;
+  }
+}
+
 export const useUiStore = create<UiState>()(
   persist(
     (set) => ({
@@ -80,6 +122,7 @@ export const useUiStore = create<UiState>()(
       strictDocumentScope: localStorage.getItem("bobodan:scope:strict") === "true",
       newSessionProvider: localStorage.getItem("bobodan:provider:new") || "",
       learningProfile: readLegacyJson<LearningProfile>("bobodan:learning-profile", {}),
+      workspacePreviewWidth: readLegacyPreviewWidth(),
       mobileSidebarOpen: false,
       mobileContextOpen: false,
       leftPreview: false,
@@ -88,8 +131,12 @@ export const useUiStore = create<UiState>()(
       librarySetup: null,
       conceptDetailId: null,
       graphRevision: 0,
+      notesRevision: 0,
       knowledgeContext: null,
       sourceContext: null,
+      workspaceTab: "files",
+      workspacePreview: null,
+      workspaceListCollapsed: false,
       lastChatSessionId: null,
       lastChatSessionTitle: "",
       setPanelOpen: (side, open) => set(side === "left" ? { leftSidebarOpen: open } : { rightSidebarOpen: open }),
@@ -104,8 +151,13 @@ export const useUiStore = create<UiState>()(
       closeLibrarySetup: () => set({ librarySetup: null }),
       setConceptDetailId: (conceptId) => set({ conceptDetailId: conceptId }),
       bumpGraphRevision: () => set((state) => ({ graphRevision: state.graphRevision + 1 })),
+      bumpNotesRevision: () => set((state) => ({ notesRevision: state.notesRevision + 1 })),
       setKnowledgeContext: (context) => set({ knowledgeContext: context }),
       setSourceContext: (attribution) => set({ sourceContext: attribution }),
+      setWorkspaceTab: (tab) => set({ workspaceTab: tab }),
+      setWorkspacePreview: (preview) => set({ workspacePreview: preview }),
+      setWorkspaceListCollapsed: (collapsed) => set({ workspaceListCollapsed: collapsed }),
+      setWorkspacePreviewWidth: (width) => set({ workspacePreviewWidth: Math.max(360, Math.min(560, Math.round(width))) }),
       setLastChatSession: (sessionId, title = "") => set({ lastChatSessionId: sessionId, lastChatSessionTitle: sessionId ? title : "" }),
       setDocumentScope: (documentIds) => set({ documentScope: Array.from(new Set(documentIds)) }),
       toggleDocumentScope: (documentId) => set((state) => ({
@@ -133,6 +185,7 @@ export const useUiStore = create<UiState>()(
         strictDocumentScope: state.strictDocumentScope,
         newSessionProvider: state.newSessionProvider,
         learningProfile: state.learningProfile,
+        workspacePreviewWidth: state.workspacePreviewWidth,
       }),
     },
   ),

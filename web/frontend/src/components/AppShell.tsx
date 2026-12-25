@@ -13,7 +13,7 @@ import { notifyError } from "../stores/noticeStore";
 import { resetChatUiState, useChatUiStore } from "../stores/chatStore";
 import { useUiStore } from "../stores/uiStore";
 import { useConfirm } from "../ui/Modal";
-import type { ActivePracticeSummary, Attribution, ChatSessionSummary, DataLoadStatus, DocumentSummary, KnowledgeContext, LibraryMigrationPreview, LibrarySummary, ReviewQueue, SettingsSummary } from "../types";
+import type { ActivePracticeSummary, Attribution, ChatSessionSummary, DataLoadStatus, DocumentSummary, KnowledgeContext, LibraryMigrationPreview, LibrarySummary, PersonalKnowledgeItem, ReviewQueue, SettingsSummary, SourceRef } from "../types";
 import { IconBox, IconButton } from "./common";
 import { CommandPalette, recordRecentSession } from "./CommandPalette";
 import { OnboardingDialog } from "./OnboardingDialog";
@@ -83,9 +83,15 @@ export function AppShell() {
   const setKnowledgeContext = useUiStore((state) => state.setKnowledgeContext);
   const sourceContext = useUiStore((state) => state.sourceContext);
   const setSourceContext = useUiStore((state) => state.setSourceContext);
+  const setWorkspaceTab = useUiStore((state) => state.setWorkspaceTab);
+  const workspacePreview = useUiStore((state) => state.workspacePreview);
+  const setWorkspacePreview = useUiStore((state) => state.setWorkspacePreview);
+  const workspaceListCollapsed = useUiStore((state) => state.workspaceListCollapsed);
+  const workspacePreviewWidth = useUiStore((state) => state.workspacePreviewWidth);
   const lastChatSessionId = useUiStore((state) => state.lastChatSessionId);
   const setLastChatSession = useUiStore((state) => state.setLastChatSession);
 
+  const showRightWorkspace = section === "chat";
   const settingsSection = searchParams.get("settings");
 
   useEffect(() => {
@@ -286,6 +292,7 @@ export function AppShell() {
     setConceptDetailId(null);
     setKnowledgeContext(null);
     setSourceContext(null);
+    setWorkspacePreview(null);
     setLastChatSession(null);
     clearDocumentScope();
     setActiveLibraryId(library.library_id);
@@ -303,6 +310,7 @@ export function AppShell() {
     setConceptDetailId(null);
     setKnowledgeContext(null);
     setSourceContext(null);
+    setWorkspacePreview(null);
     setLastChatSession(null);
     clearDocumentScope();
     setActiveLibraryId(library.library_id);
@@ -323,6 +331,7 @@ export function AppShell() {
     setConceptDetailId(null);
     setKnowledgeContext(null);
     setSourceContext(null);
+    setWorkspacePreview(null);
     setLastChatSession(null);
     setActiveLibraryId(result.library.library_id);
     setActiveLibrary(result.library);
@@ -360,6 +369,7 @@ export function AppShell() {
     setConceptDetailId(null);
     setKnowledgeContext(null);
     setSourceContext(null);
+    setWorkspacePreview(null);
     setLastChatSession(null);
     setSessions([]);
     setDocuments([]);
@@ -429,9 +439,9 @@ export function AppShell() {
   const meta = pageMeta[section] || pageMeta.chat;
   const title = activeSession?.name || meta[1];
 
-  const { desktop, leftAutoCollapsed, rightAutoCollapsed } = useLayoutTier();
+  const { desktop, leftAutoCollapsed, rightAutoCollapsed, wideDesktop } = useLayoutTier();
   const leftOpen = leftSavedOpen && !leftAutoCollapsed;
-  const rightOpen = rightSavedOpen && !rightAutoCollapsed;
+  const rightOpen = showRightWorkspace && rightSavedOpen && !rightAutoCollapsed;
 
   const openRightPanel = useCallback(() => {
     if (!desktop) {
@@ -445,13 +455,36 @@ export function AppShell() {
 
   function openConceptDetail(conceptId: string) {
     setConceptDetailId(conceptId);
+    setWorkspacePreview({ kind: "concept", conceptId });
     openRightPanel();
   }
 
+  const openDocumentPreview = useCallback((source: SourceRef) => {
+    if (!source.document_id) return;
+    setWorkspacePreview({
+      kind: "document",
+      documentId: source.document_id,
+      title: source.title || "资料预览",
+      chunkId: source.chunk_id || null,
+      collection: source.collection === "wiki" ? "wiki" : "material",
+      heading: source.heading || null,
+      page: source.page || null,
+      slide: source.slide || null,
+    });
+    openRightPanel();
+  }, [openRightPanel, setWorkspacePreview]);
+
+  const openNotePreview = useCallback((noteId: string, note?: PersonalKnowledgeItem | null) => {
+    setWorkspacePreview({ kind: "note", noteId, note: note || null });
+    openRightPanel();
+  }, [openRightPanel, setWorkspacePreview]);
+
   const showKnowledgeContext = useCallback((context: KnowledgeContext) => {
     setKnowledgeContext(context);
+    setWorkspaceTab("evidence");
+    if (!wideDesktop) setWorkspacePreview(null);
     openRightPanel();
-  }, [openRightPanel, setKnowledgeContext]);
+  }, [openRightPanel, setKnowledgeContext, setWorkspacePreview, setWorkspaceTab, wideDesktop]);
 
   // 流式/恢复时只记录上下文，不自动打开面板（P5G 体验整改：卡片不自动弹面板）
   const receiveKnowledgeContext = useCallback((context: KnowledgeContext) => {
@@ -463,6 +496,8 @@ export function AppShell() {
   function showSourceContext(attribution: Attribution) {
     setSourceContext(attribution);
     setConceptDetailId(null);
+    setWorkspaceTab("evidence");
+    if (!wideDesktop) setWorkspacePreview(null);
     openRightPanel();
   }
 
@@ -488,6 +523,7 @@ export function AppShell() {
 
   // Outlet context 必须引用稳定：它每次是新对象，当前页面就整页重渲染（2026-11-11 审查：
   // 以前窗口每拉动 1px、每次心跳都会这样）。事件回调走 useStableCallback，数据进 useMemo 依赖。
+  const stableShowKnowledgeContext = useStableCallback(showKnowledgeContext);
   const stableOpenConceptDetail = useStableCallback(openConceptDetail);
   const stableCloseConceptDetail = useStableCallback(() => setConceptDetailId(null));
   const stableShowSourceContext = useStableCallback(showSourceContext);
@@ -509,10 +545,12 @@ export function AppShell() {
     conceptDetailId,
     openConceptDetail: stableOpenConceptDetail,
     closeConceptDetail: stableCloseConceptDetail,
-    showKnowledgeContext,
+    showKnowledgeContext: stableShowKnowledgeContext,
     receiveKnowledgeContext,
     clearKnowledgeContext,
     showSourceContext: stableShowSourceContext,
+    openDocumentPreview,
+    openNotePreview,
     documents,
     documentsUnavailable,
     selectedDocumentIds,
@@ -544,8 +582,8 @@ export function AppShell() {
   }), [
     sessions, settings, review, reviewStatus, activePractices, activePracticeStatus,
     loadScopedData, refreshSettings, refreshSessions, openRightPanel, conceptDetailId,
-    stableOpenConceptDetail, stableCloseConceptDetail, showKnowledgeContext, receiveKnowledgeContext,
-    clearKnowledgeContext, stableShowSourceContext, documents, documentsUnavailable, selectedDocumentIds,
+    stableOpenConceptDetail, stableCloseConceptDetail, stableShowKnowledgeContext, receiveKnowledgeContext,
+    clearKnowledgeContext, stableShowSourceContext, openDocumentPreview, openNotePreview, documents, documentsUnavailable, selectedDocumentIds,
     selectedDocuments, toggleDocumentScope, setDocumentScope, clearDocumentScope, libraries, activeLibrary,
     openLibrarySetup, stableCreateLibrary, stableSwitchLibrary, startDocumentImport,
     documentImporting, importProgress, importState, stableCancelImport,
@@ -555,26 +593,45 @@ export function AppShell() {
 
   const contextPanelView = {
     contextOpen,
-    conceptDetailId,
     desktop,
+    wideDesktop,
+    leftOpen,
     rightAutoCollapsed,
     setPreview,
     setPanelOpen,
     setContextOpen,
-    setConceptDetailId,
-    openConceptDetail,
+    activeLibrary,
     documents,
-    review,
-    reviewStatus,
+    documentImportVersion: importState.version,
+    documentImporting,
     selectedDocumentIds,
     toggleDocumentScope,
+    clearDocumentScope,
+    startDocumentImport,
+    importDroppedFiles,
+    reloadScopedData: loadScopedData,
     knowledgeContext,
     sourceContext,
     openMapForConcept: (conceptId: string) => navigate("/knowledge-map", { state: { focusConceptId: conceptId } }),
   };
 
+  const hasWorkspacePreview = showRightWorkspace && workspacePreview !== null;
+  const dualWorkspace = wideDesktop && hasWorkspacePreview && !workspaceListCollapsed;
+  const leftUsedPx = leftOpen ? 252 : 0;
+  const contextWidthCss = !hasWorkspacePreview
+    ? "var(--context)"
+    : dualWorkspace
+      ? `min(${220 + workspacePreviewWidth}px, calc(100vw - ${leftUsedPx}px - 480px))`
+      : `min(${workspacePreviewWidth}px, calc(100vw - ${leftUsedPx}px - 420px))`;
+  const shellStyle = showRightWorkspace
+    ? ({ "--context-active": contextWidthCss } as React.CSSProperties)
+    : undefined;
+
   return (
-    <div className={`app-shell ${leftOpen ? "" : "left-collapsed"} ${rightOpen ? "" : "right-collapsed"} ${leftPreview ? "left-preview" : ""} ${rightPreview ? "right-preview" : ""}`}>
+    <div
+      style={shellStyle}
+      className={`app-shell ${leftOpen ? "" : "left-collapsed"} ${rightOpen ? "" : "right-collapsed"} ${leftPreview ? "left-preview" : ""} ${showRightWorkspace && rightPreview ? "right-preview" : ""}`}
+    >
       <aside className={`sidebar ${sidebarOpen ? "open" : ""}`} aria-label="主导航" onMouseEnter={() => schedulePreview("left", true)} onMouseLeave={() => schedulePreview("left", false)}>
         <div className="brand-row">
           <img
@@ -634,21 +691,25 @@ export function AppShell() {
             <span>快速切换</span>
             <kbd>Ctrl K</kbd>
           </button>
-          <button
-            type="button"
-            className={`topbar-pill-button panel-toggle desktop-panel-toggle${(rightOpen || rightPreview) ? " active" : ""}`}
-            aria-label={(rightOpen || rightPreview) ? "收起学习书桌" : "展开学习书桌"}
-            title={(rightOpen || rightPreview) ? "收起学习书桌（当前资料范围与学习上下文）" : "打开学习书桌（当前资料范围与学习上下文）"}
-            onClick={() => togglePanel("right")}
-          >
-            <PanelRight size={15} />
-            <span>学习书桌</span>
-          </button>
-          <IconButton label="学习上下文" className="context-button" onClick={() => setContextOpen(true)}><PanelRight size={18} /></IconButton>
+          {showRightWorkspace && (
+            <>
+              <button
+                type="button"
+                className={`topbar-pill-button panel-toggle desktop-panel-toggle${(rightOpen || rightPreview) ? " active" : ""}`}
+                aria-label={(rightOpen || rightPreview) ? "收起项目工作台" : "展开项目工作台"}
+                title={(rightOpen || rightPreview) ? "收起项目工作台（文件、笔记与本轮依据）" : "打开项目工作台（文件、笔记与本轮依据）"}
+                onClick={() => togglePanel("right")}
+              >
+                <PanelRight size={15} />
+                <span>工作台</span>
+              </button>
+              <IconButton label="打开项目工作台" className="context-button" onClick={() => setContextOpen(true)}><PanelRight size={18} /></IconButton>
+            </>
+          )}
         </header>
         <Outlet key={activeLibrary?.library_id || "none"} context={outletContext} />
       </main>
-      <ContextPanel view={contextPanelView} />
+      {showRightWorkspace && <ContextPanel view={contextPanelView} />}
       {!leftOpen && <div className="panel-hover-edge left" onMouseEnter={() => schedulePreview("left", true)} onMouseLeave={() => schedulePreview("left", false)} />}
 
       <nav className="mobile-nav" aria-label="移动端主导航">

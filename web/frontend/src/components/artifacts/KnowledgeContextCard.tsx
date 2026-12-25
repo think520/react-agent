@@ -54,7 +54,7 @@ export function KnowledgeContextCard({ artifact, onShowContext, onOpenConcept, o
             </button>
           )}
           <button className="text-link" type="button" onClick={() => onShowContext(context)}>
-            学习书桌
+            本轮依据
           </button>
         </span>
       </header>

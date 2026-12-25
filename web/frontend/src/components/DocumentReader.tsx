@@ -10,9 +10,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { BookOpen, Copy, Highlighter, List, MessageSquareText, NotebookPen, ScanText, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { createPortal } from "react-dom";
-import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
-import type { AppOutletContext } from "./AppShell";
 import type { SelectionAnchor } from "../hooks/useTextSelection";
 import { EmptyState, LoadingState } from "./common";
 import { MathText } from "./MathText";
@@ -36,6 +35,7 @@ import {
 import { useHandoffStore } from "../stores/handoffStore";
 import { notifyInfo } from "../stores/noticeStore";
 import { useReaderTabsStore } from "../stores/readerTabsStore";
+import { useUiStore } from "../stores/uiStore";
 import type { DocumentSection, DocumentSummary, OcrCapabilityStatus, PersonalKnowledgeItem } from "../types";
 
 export interface DocumentReaderProps {
@@ -72,7 +72,8 @@ export function DocumentReader({
 }: DocumentReaderProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { selectedDocumentIds, toggleDocumentScope } = useOutletContext<AppOutletContext>();
+  const selectedDocumentIds = useUiStore((state) => state.documentScope);
+  const toggleDocumentScope = useUiStore((state) => state.toggleDocumentScope);
 
   const [sections, setSections] = useState<DocumentSection[]>([]);
   const [detailError, setDetailError] = useState("");

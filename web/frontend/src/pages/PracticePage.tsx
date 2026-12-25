@@ -546,7 +546,7 @@ export function PracticePage() {
                 value={scopeKey}
                 onChange={(next) => { setScopeKey(next); setWebConsent(null); }}
                 includeDefault
-                defaultLabel="全部资料 / 学习书桌"
+                defaultLabel="全部资料 / 已选范围"
                 ariaLabel="按课程或文件夹筛选出题范围"
                 disabled={working}
                 options={[

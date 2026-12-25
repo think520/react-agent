@@ -11,10 +11,15 @@
 .knowledge-map-page {
   display: grid;
   grid-template-rows: auto 1fr;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
   background: var(--parchment, #F3EFE5);
+}
+@media (min-width: 768px) {
+  .knowledge-map-page.has-concept-drawer {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
 }
 
 /* ------------------------------------------------------------------

@@ -12,8 +12,10 @@ import type {
   DocumentSummary,
   KnowledgeContext,
   LibrarySummary,
+  PersonalKnowledgeItem,
   ReviewQueue,
   SettingsSummary,
+  SourceRef,
 } from "../../types";
 
 export interface LibrarySetupOptions {
@@ -39,6 +41,8 @@ export interface AppOutletContext {
   receiveKnowledgeContext: (context: KnowledgeContext) => void;
   clearKnowledgeContext: () => void;
   showSourceContext: (attribution: Attribution) => void;
+  openDocumentPreview?: (source: SourceRef) => void;
+  openNotePreview?: (noteId: string, note?: PersonalKnowledgeItem | null) => void;
   documents: DocumentSummary[];
   /** 资料列表读取失败（保留的是上一次的结果）：界面要说「暂时读不到」，不能当成没有资料。 */
   documentsUnavailable?: boolean;

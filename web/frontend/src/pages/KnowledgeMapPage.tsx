@@ -11,7 +11,7 @@
 
 import { readerLocation } from "../lib/documentLinks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { List, Map as MapIcon, Link2, Maximize2, Network, Plus, Sparkles, Table, X } from "lucide-react";
 import { MathText } from "../components/MathText";
 import { api } from "../lib/api";
@@ -26,6 +26,7 @@ import type {
   RelationshipEdge,
 } from "../types";
 import { BatchExtractModal } from "../components/BatchExtractModal";
+import { ConceptSidebar } from "../components/ConceptSidebar";
 import { GraphCanvas, type ForceParams } from "../components/GraphCanvas";
 import { CandidateReviewPanel } from "../components/CandidateReviewPanel";
 import { useTemporaryHighlight } from "../hooks/useTemporaryHighlight";
@@ -33,7 +34,6 @@ import { DropdownSelect } from "../components/DropdownSelect";
 import { BrandIllustration, LoadingState } from "../components/common";
 import { Modal } from "../ui/Modal";
 import { SearchField } from "../ui";
-import type { AppOutletContext } from "../components/AppShell";
 
 interface ExtractionSource {
   documentId: string;
@@ -48,7 +48,6 @@ interface ExtractionSource {
 export function KnowledgeMapPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { conceptDetailId, openConceptDetail, closeConceptDetail } = useOutletContext<AppOutletContext>();
   const locationState = location.state as {
     extractionRunId?: string;
     extractingDocumentId?: string;
@@ -161,16 +160,11 @@ export function KnowledgeMapPage() {
   }, [graphRevision, loadGraph]);
 
   useEffect(() => {
-    setSelectedConceptId(conceptDetailId);
-  }, [conceptDetailId]);
-
-  useEffect(() => {
     if (initialFocusHandled.current || !locationState?.focusConceptId || !graphState) return;
     if (!graphState.concepts.some((concept) => concept.concept_id === locationState.focusConceptId)) return;
     initialFocusHandled.current = true;
     setSelectedConceptId(locationState.focusConceptId);
-    openConceptDetail(locationState.focusConceptId);
-  }, [graphState, locationState?.focusConceptId, openConceptDetail]);
+  }, [graphState, locationState?.focusConceptId]);
 
   // Filtered data for directory + sources views
   const filteredConcepts = (graphState?.concepts ?? []).filter((c) => {
@@ -188,12 +182,10 @@ export function KnowledgeMapPage() {
 
   function handleNodeClick(conceptId: string) {
     setSelectedConceptId(conceptId);
-    openConceptDetail(conceptId);
   }
 
   function handleBackgroundClick() {
     setSelectedConceptId(null);
-    closeConceptDetail();
   }
 
   // FE-4 recipe 3: degree walk — +/- extend focus to 2/3 hops, Esc clears.
@@ -235,7 +227,7 @@ export function KnowledgeMapPage() {
   const isEmpty = !loading && !error && (graphState?.total_concepts ?? 0) === 0;
 
   return (
-    <div className="knowledge-map-page">
+    <div className={`knowledge-map-page${selectedConceptId ? " has-concept-drawer" : ""}`}>
       {/* Top toolbar */}
       <div className="km-toolbar">
         <div className="km-view-tabs" role="tablist" aria-label="知识地图视图">
@@ -445,6 +437,19 @@ export function KnowledgeMapPage() {
           concepts={graphState.concepts}
           onClose={() => setShowAddRelation(false)}
           onCreated={() => { setShowAddRelation(false); void loadGraph(); }}
+        />
+      )}
+
+      {/* Self-hosted ConceptSidebar drawer (global right workspace is /chat-only) */}
+      {selectedConceptId && (
+        <ConceptSidebar
+          conceptId={selectedConceptId}
+          onClose={handleBackgroundClick}
+          onNavigateConcept={handleNodeClick}
+          onConceptUpdated={() => {
+            useUiStore.getState().bumpGraphRevision();
+            void loadGraph();
+          }}
         />
       )}
 

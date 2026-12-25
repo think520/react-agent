@@ -20,7 +20,7 @@ export interface ProjectSwitcherProps {
  * 挂在对话输入框左下角与左侧栏左下角两处高频入口，通过 Portal 避免被父级裁剪。
  */
 export function ProjectSwitcher({
-  libraries,
+  libraries = [],
   activeLibrary,
   onSwitch,
   onOpenSetup,
@@ -28,6 +28,7 @@ export function ProjectSwitcher({
   subtitle,
   disabled = false,
 }: ProjectSwitcherProps) {
+  const safeLibraries = useMemo(() => (Array.isArray(libraries) ? libraries : []), [libraries]);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -37,13 +38,13 @@ export function ProjectSwitcher({
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return libraries;
-    return libraries.filter((item) => item.name.toLocaleLowerCase().includes(needle));
-  }, [libraries, query]);
+    if (!needle) return safeLibraries;
+    return safeLibraries.filter((item) => item.name.toLocaleLowerCase().includes(needle));
+  }, [safeLibraries, query]);
 
   const availableCount = useMemo(
-    () => libraries.filter((item) => item.available).length,
-    [libraries],
+    () => safeLibraries.filter((item) => item.available).length,
+    [safeLibraries],
   );
 
   function computePosition() {
@@ -160,7 +161,7 @@ export function ProjectSwitcher({
           );
         }) : (
           <p className="project-switcher-empty">
-            {libraries.length ? "没有匹配的学习项目" : "还没有学习项目"}
+            {safeLibraries.length ? "没有匹配的学习项目" : "还没有学习项目"}
           </p>
         )}
       </div>

@@ -1,6 +1,6 @@
-import { documentKindLabel, readerLocation } from "../lib/documentLinks";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
-import { ArrowUp, BookmarkPlus, CircleAlert, Command, ExternalLink, FileText, Globe2, ImagePlus, Library, MessageCircle, NotebookPen, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
+import { documentKindLabel } from "../lib/documentLinks";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { ArrowUp, BookmarkPlus, CircleAlert, Command, FileText, Globe2, ImagePlus, Library, MessageCircle, NotebookPen, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 
 import { createChatActions } from "./chat/chatActions";
@@ -37,11 +37,7 @@ import {
 } from "../stores/chatStore";
 import { notifyError, notifyInfo } from "../stores/noticeStore";
 import { useUiStore } from "../stores/uiStore";
-import type { ChatArtifact, ChatAttachment, KnowledgeContextArtifact, OcrCapabilityStatus, PersonalKnowledgeItem, QuestionBankItem, SourceRef } from "../types";
-
-const LazyDocumentReader = lazy(() =>
-  import("../components/DocumentReader").then((module) => ({ default: module.DocumentReader })),
-);
+import type { ChatArtifact, ChatAttachment, ChatReference, KnowledgeContextArtifact, OcrCapabilityStatus, PersonalKnowledgeItem, QuestionBankItem, SourceRef } from "../types";
 
 import { initialDraft } from "./chat/chatPrimitives";
 import { ChatTranscript } from "../components/chat/ChatTranscript";
@@ -74,6 +70,8 @@ export function ChatPage() {
     receiveKnowledgeContext,
     clearKnowledgeContext,
     showSourceContext,
+    openDocumentPreview,
+    openNotePreview,
     clearDocumentScope,
     libraries,
     activeLibrary,
@@ -166,15 +164,6 @@ export function ChatPage() {
   const [chatOcrError, setChatOcrError] = useState("");
   const [composerDragging, setComposerDragging] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [previewCitation, setPreviewCitation] = useState<SourceRef | null>(null);
-  const [previewWidth, setPreviewWidth] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem("bobodan:chat-split-width"));
-      return Number.isFinite(saved) && saved >= 320 && saved <= 680 ? saved : 440;
-    } catch {
-      return 440;
-    }
-  });
   const [stopping, setStopping] = useState(false);
   const [streamSlow, setStreamSlow] = useState(false);
   const sendGuardUntilRef = useRef(0);
@@ -187,7 +176,6 @@ export function ChatPage() {
       return [];
     }
   });
-  const previewScrollRef = useRef<HTMLDivElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
   const strictDocumentScope = useUiStore((state) => state.strictDocumentScope);
@@ -354,45 +342,9 @@ export function ChatPage() {
     setStopActiveRun(stopGeneration);
   }, [stopGeneration]);
 
-  function startPreviewResize(event: React.MouseEvent<HTMLDivElement>) {
-    event.preventDefault();
-    const pageEl = event.currentTarget.closest(".chat-page") as HTMLElement | null;
-    const available = pageEl?.clientWidth || 1000;
-    const maxAllowed = Math.max(320, Math.min(640, available - 420));
-    const startX = event.clientX;
-    const startWidth = Math.min(previewWidth, maxAllowed);
-    const onMove = (moveEvent: MouseEvent) => {
-      const next = Math.max(320, Math.min(maxAllowed, startWidth + (startX - moveEvent.clientX)));
-      setPreviewWidth(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  }
-
   useEffect(() => {
-    try {
-      localStorage.setItem("bobodan:chat-split-width", String(previewWidth));
-    } catch {
-      // ignore storage errors
-    }
-  }, [previewWidth]);
-
-  useEffect(() => {
-    setPreviewCitation(null);
+    useUiStore.getState().setWorkspacePreview(null);
   }, [sessionId]);
-
-  useEffect(() => {
-    if (!previewCitation) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPreviewCitation(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [previewCitation]);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -1003,7 +955,7 @@ export function ChatPage() {
             ))}
             {references.map((reference) => (
               <span className="composer-att-file is-ref" key={`${reference.type}:${reference.id}`}>
-                <button type="button" className="composer-att-open" onClick={() => openReference(reference)}>
+                <button type="button" className="composer-att-open" onClick={() => handleOpenReference(reference)}>
                   {reference.type === "document"
                     ? <FileText size={12} />
                     : reference.type === "note"
@@ -1109,7 +1061,7 @@ export function ChatPage() {
               setMentionDismissed(true);
               return;
             }
-            if (event.key === "Escape" && sending && !previewCitation) {
+            if (event.key === "Escape" && sending && !useUiStore.getState().workspacePreview) {
               event.preventDefault();
               stopGeneration();
               return;
@@ -1247,27 +1199,56 @@ export function ChatPage() {
       pinned: false,
       references: refs,
     }).then(() => {
+      useUiStore.getState().bumpNotesRevision();
       notifyInfo(`已记到我的笔记「${title}」`);
     }).catch((reason) => {
       notifyError(reason instanceof Error ? reason.message : "保存到笔记失败");
     });
   }
 
-  const previewReaderPath = previewCitation ? readerLocation(previewCitation) : null;
-  const previewDocumentSummary = previewCitation?.document_id
-    ? (documents.find((doc) => doc.document_id === previewCitation.document_id) || {
-        document_id: previewCitation.document_id,
-        source: previewCitation.title || previewCitation.document_id,
-        title: previewCitation.title || "引用资料",
+  function handleOpenCitation(source: SourceRef) {
+    if (openDocumentPreview) {
+      openDocumentPreview(source);
+    } else if (source.document_id) {
+      useUiStore.getState().setWorkspacePreview({
         kind: "document",
-        collection: previewCitation.collection === "wiki" ? "wiki" as const : "material" as const,
-        content_role: "content" as const,
-      })
-    : undefined;
-  const previewReturnLabel = useUiStore((state) => state.lastChatSessionTitle);
+        documentId: source.document_id,
+        title: source.title || "引用原文",
+        chunkId: source.chunk_id || null,
+        collection: source.collection === "wiki" ? "wiki" : "material",
+        heading: source.heading || null,
+        page: source.page || null,
+        slide: source.slide || null,
+      });
+      openContext();
+    }
+  }
+
+  function handleOpenReference(reference: ChatReference) {
+    if (reference.type === "document") {
+      handleOpenCitation({
+        source_id: reference.id,
+        document_id: reference.id,
+        title: reference.title,
+        collection: reference.collection,
+        source_type: "local",
+      });
+      return;
+    }
+    if (reference.type === "note") {
+      if (openNotePreview) {
+        openNotePreview(reference.id);
+      } else {
+        useUiStore.getState().setWorkspacePreview({ kind: "note", noteId: reference.id });
+        openContext();
+      }
+      return;
+    }
+    openReference(reference);
+  }
 
   return (
-    <section className={"chat-page " + (!loading && !messages.length ? "is-empty" : "") + (previewCitation ? " has-preview" : "")}>
+    <section className={"chat-page " + (!loading && !messages.length ? "is-empty" : "")}>
       <div className="chat-main-col">
         <div className="chat-scroll" ref={scrollRef}>
           {loading ? <LoadingState label="正在找回这段对话…" /> : messages.length ? (
@@ -1314,6 +1295,7 @@ export function ChatPage() {
                   pinned: false,
                   references: [],
                 }).then(() => {
+                  useUiStore.getState().bumpNotesRevision();
                   notifyInfo("已记到我的笔记");
                 }).catch((reason) => {
                   notifyError(reason instanceof Error ? reason.message : "保存笔记失败");
@@ -1321,9 +1303,9 @@ export function ChatPage() {
               }}
               onRetry={retryMessage}
               renderArtifact={artifactSurface}
-              onOpenReference={openReference}
+              onOpenReference={handleOpenReference}
               onOpenSources={showSourceContext}
-              onOpenCitation={(source) => setPreviewCitation(source)}
+              onOpenCitation={handleOpenCitation}
             />
           ) : (
             <ChatWelcome
@@ -1354,62 +1336,6 @@ export function ChatPage() {
         </div>
         {messages.length > 0 && composer}
       </div>
-      {previewCitation && previewCitation.document_id && previewDocumentSummary && (
-        <aside className="chat-split-preview" style={{ width: `min(48%, calc(100% - 420px), ${previewWidth}px)` }} aria-label="引用原文分栏预览">
-          <div
-            className="chat-split-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="拖拽调整引文预览宽度"
-            onMouseDown={startPreviewResize}
-          />
-          <header className="chat-split-preview-header">
-            <div>
-              <span>引用原文对照</span>
-              <h3>{previewCitation.title}</h3>
-              {(previewCitation.heading || previewCitation.page || previewCitation.slide) && (
-                <small>
-                  {previewCitation.heading || (previewCitation.page ? `第 ${previewCitation.page} 页` : `第 ${previewCitation.slide} 页`)}
-                </small>
-              )}
-            </div>
-            <div className="chat-split-preview-actions">
-              {previewReaderPath && (
-                <button
-                  type="button"
-                  className="quiet-button"
-                  onClick={() => navigate(previewReaderPath, {
-                    state: location.pathname.startsWith("/chat/")
-                      ? {
-                          returnTo: location.pathname + location.search,
-                          returnLabel: previewReturnLabel ? `返回对话 · ${previewReturnLabel}` : "返回刚才的对话",
-                        }
-                      : undefined,
-                  })}
-                >
-                  <ExternalLink size={14} />全屏打开
-                </button>
-              )}
-              <IconButton label="关闭原文预览" onClick={() => setPreviewCitation(null)}>
-                <X size={16} />
-              </IconButton>
-            </div>
-          </header>
-          <div className="chat-split-preview-scroll" ref={previewScrollRef}>
-            <Suspense fallback={<LoadingState label="正在加载引用原文…" />}>
-              <LazyDocumentReader
-                key={`${previewCitation.document_id}:${previewCitation.chunk_id || ""}`}
-                documentId={previewCitation.document_id}
-                collection={previewCitation.collection === "wiki" ? "wiki" : "material"}
-                chunkId={previewCitation.chunk_id || null}
-                documentSummary={previewDocumentSummary}
-                scrollRef={previewScrollRef}
-                onError={(msg) => notifyError(msg)}
-              />
-            </Suspense>
-          </div>
-        </aside>
-      )}
     </section>
   );
 }

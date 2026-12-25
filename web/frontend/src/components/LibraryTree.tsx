@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AtSign, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal } from "lucide-react";
 
 import type { KnowledgeTreeFile, KnowledgeTreeFolder } from "../lib/api";
 import { DesktopMenu, type DesktopMenuItem } from "../ui";
@@ -78,6 +78,25 @@ export interface TreeActions {
   onArchiveDocument?: (documentId: string, title: string) => void;
   onCreateFolder?: (relativePath: string) => void;
   onDeleteFolder?: (relativePath: string) => void;
+  selectedDocumentIds?: string[];
+  onToggleDocumentScope?: (documentId: string) => void;
+  onReferenceDocument?: (file: KnowledgeTreeFile) => void;
+}
+
+/** 查找某个 document_id 的所有祖先文件夹路径（用于 Obsidian 式 Auto-Reveal）。 */
+export function ancestorFoldersForDocument(tree: KnowledgeTreeFolder, documentId: string): string[] {
+  const visit = (folder: KnowledgeTreeFolder, ancestors: string[]): string[] | null => {
+    const nextAncestors = folder.path ? [...ancestors, folder.path] : ancestors;
+    if (folder.files.some((file) => file.document_id === documentId)) {
+      return nextAncestors;
+    }
+    for (const child of folder.children) {
+      const hit = visit(child, nextAncestors);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return visit(tree, []) ?? [];
 }
 
 export function LibraryTree({
@@ -86,21 +105,29 @@ export function LibraryTree({
   selectedFolder,
   onSelectFolder,
   activeDocumentId,
+  revealDocumentId,
+  compact = false,
   onOpenDocument,
   onMoveDocument,
   onArchiveDocument,
   onCreateFolder,
   onDeleteFolder,
+  selectedDocumentIds,
+  onToggleDocumentScope,
+  onReferenceDocument,
 }: {
   tree: KnowledgeTreeFolder;
   query?: string;
   selectedFolder: string;
   onSelectFolder: (path: string) => void;
   activeDocumentId?: string | null;
+  revealDocumentId?: string | null;
+  compact?: boolean;
   onOpenDocument: (documentId: string) => void;
 } & TreeActions) {
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
   const [createValue, setCreateValue] = useState("");
+  const treeRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     try {
@@ -109,6 +136,25 @@ export function LibraryTree({
       // 存不下不影响使用，只是下次不记得展开状态。
     }
   }, [expanded]);
+
+  // Obsidian 式 Auto-Reveal：外部指定 revealDocumentId 时自动展开祖先目录并滚动定位高亮行。
+  useEffect(() => {
+    if (!revealDocumentId) return;
+    const ancestors = ancestorFoldersForDocument(tree, revealDocumentId);
+    if (ancestors.length > 0) {
+      setExpanded((current) => {
+        if (ancestors.every((path) => current.has(path))) return current;
+        const next = new Set(current);
+        ancestors.forEach((path) => next.add(path));
+        return next;
+      });
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const target = treeRef.current?.querySelector<HTMLElement>(`[data-tree-doc-id="${revealDocumentId}"]`);
+      target?.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [revealDocumentId, tree]);
 
   const toggle = useCallback((path: string) => {
     setExpanded((current) => {
@@ -142,12 +188,13 @@ export function LibraryTree({
           />
         </label>
       )}
-      <ul className="library-tree" role="tree" aria-label="资料库文件夹">
+      <ul ref={treeRef} className={`library-tree${compact ? " is-compact" : ""}`} role="tree" aria-label="资料库文件夹">
         {visible.children.map((folder) => (
           <TreeFolder
             key={folder.path}
             folder={folder}
             depth={0}
+            compact={compact}
             expanded={expanded}
             allFolders={allFolders}
             onToggle={toggle}
@@ -158,6 +205,9 @@ export function LibraryTree({
             onMoveDocument={onMoveDocument}
             onArchiveDocument={onArchiveDocument}
             onDeleteFolder={onDeleteFolder}
+            selectedDocumentIds={selectedDocumentIds}
+            onToggleDocumentScope={onToggleDocumentScope}
+            onReferenceDocument={onReferenceDocument}
           />
         ))}
         {visible.files.map((file) => (
@@ -165,11 +215,15 @@ export function LibraryTree({
             key={file.path}
             file={file}
             depth={0}
+            compact={compact}
             active={activeDocumentId === file.document_id}
             allFolders={allFolders}
             onOpenDocument={onOpenDocument}
             onMoveDocument={onMoveDocument}
             onArchiveDocument={onArchiveDocument}
+            selectedDocumentIds={selectedDocumentIds}
+            onToggleDocumentScope={onToggleDocumentScope}
+            onReferenceDocument={onReferenceDocument}
           />
         ))}
       </ul>
@@ -180,6 +234,7 @@ export function LibraryTree({
 function TreeFolder({
   folder,
   depth,
+  compact,
   expanded,
   allFolders,
   onToggle,
@@ -190,9 +245,13 @@ function TreeFolder({
   onMoveDocument,
   onArchiveDocument,
   onDeleteFolder,
+  selectedDocumentIds,
+  onToggleDocumentScope,
+  onReferenceDocument,
 }: {
   folder: KnowledgeTreeFolder;
   depth: number;
+  compact: boolean;
   expanded: Set<string>;
   allFolders: Array<{ path: string; label: string }>;
   onToggle: (path: string) => void;
@@ -207,10 +266,11 @@ function TreeFolder({
   const selected = selectedFolder === folder.path;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const indentStep = compact ? 10 : 14;
 
   return (
     <li role="treeitem" aria-expanded={open} aria-selected={selected}>
-      <div className={`library-tree-row folder ${selected ? "selected" : ""} ${menuOpen ? "menu-open" : ""}`} style={{ paddingLeft: 6 + depth * 14 }}>
+      <div className={`library-tree-row folder ${selected ? "selected" : ""} ${menuOpen ? "menu-open" : ""}`} style={{ paddingLeft: 6 + depth * indentStep }}>
         <button
           className="library-tree-disclosure"
           type="button"
@@ -218,7 +278,7 @@ function TreeFolder({
           title={open ? `折叠 ${folder.name}` : `展开 ${folder.name}`}
           onClick={() => onToggle(folder.path)}
         >
-          {open ? <ChevronDown size={16} strokeWidth={1.65} /> : <ChevronRight size={16} strokeWidth={1.65} />}
+          {open ? <ChevronDown size={15} strokeWidth={1.65} /> : <ChevronRight size={15} strokeWidth={1.65} />}
         </button>
         {renaming === "folder" ? (
           <input
@@ -238,8 +298,15 @@ function TreeFolder({
             }}
           />
         ) : (
-          <button className="library-tree-name" type="button" onClick={() => onSelectFolder(folder.path)}>
-            {open ? <FolderOpen size={16} strokeWidth={1.65} /> : <Folder size={16} strokeWidth={1.65} />}
+          <button
+            className="library-tree-name"
+            type="button"
+            onClick={() => {
+              onSelectFolder(folder.path);
+              if (compact) onToggle(folder.path);
+            }}
+          >
+            {open ? <FolderOpen size={15} strokeWidth={1.65} /> : <Folder size={15} strokeWidth={1.65} />}
             <span>{folder.name}</span>
           </button>
         )}
@@ -247,8 +314,8 @@ function TreeFolder({
           className="library-tree-meta"
           title={`${folder.material_count} 份${pending > 0 ? ` · ${pending} 份未提取` : ""}`}
         >
-          {folder.material_count} 份
-          {pending > 0 && <em className="library-tree-pending"> · {pending} 份未提取</em>}
+          {compact ? `${folder.material_count}` : `${folder.material_count} 份`}
+          {!compact && pending > 0 && <em className="library-tree-pending"> · {pending} 份未提取</em>}
         </span>
         {onDeleteFolder && (
           <div className="library-tree-actions">
@@ -267,7 +334,7 @@ function TreeFolder({
         <>
           {folder.ignored_here.length > 0 && (
             <details className="library-tree-ignored">
-              <summary style={{ paddingLeft: 24 + depth * 14 }}>
+              <summary style={{ paddingLeft: 24 + depth * indentStep }}>
                 另有 {folder.ignored_count} 个文件已忽略
               </summary>
               <ul>
@@ -290,6 +357,7 @@ function TreeFolder({
                   key={child.path}
                   folder={child}
                   depth={depth + 1}
+                  compact={compact}
                   expanded={expanded}
                   allFolders={allFolders}
                   onToggle={onToggle}
@@ -300,6 +368,9 @@ function TreeFolder({
                   onMoveDocument={onMoveDocument}
                   onArchiveDocument={onArchiveDocument}
                   onDeleteFolder={onDeleteFolder}
+                  selectedDocumentIds={selectedDocumentIds}
+                  onToggleDocumentScope={onToggleDocumentScope}
+                  onReferenceDocument={onReferenceDocument}
                 />
               ))}
               {folder.files.map((file) => (
@@ -307,11 +378,15 @@ function TreeFolder({
                   key={file.path}
                   file={file}
                   depth={depth + 1}
+                  compact={compact}
                   active={activeDocumentId === file.document_id}
                   allFolders={allFolders}
                   onOpenDocument={onOpenDocument}
                   onMoveDocument={onMoveDocument}
                   onArchiveDocument={onArchiveDocument}
+                  selectedDocumentIds={selectedDocumentIds}
+                  onToggleDocumentScope={onToggleDocumentScope}
+                  onReferenceDocument={onReferenceDocument}
                 />
               ))}
             </ul>
@@ -325,14 +400,19 @@ function TreeFolder({
 function TreeFile({
   file,
   depth,
+  compact,
   active,
   allFolders,
   onOpenDocument,
   onMoveDocument,
   onArchiveDocument,
+  selectedDocumentIds,
+  onToggleDocumentScope,
+  onReferenceDocument,
 }: {
   file: KnowledgeTreeFile;
   depth: number;
+  compact: boolean;
   active: boolean;
   allFolders: Array<{ path: string; label: string }>;
   onOpenDocument: (documentId: string) => void;
@@ -340,8 +420,10 @@ function TreeFile({
   const tone = treeStatusTone(file);
   const [renaming, setRenaming] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const inScope = Boolean(file.document_id && selectedDocumentIds?.includes(file.document_id));
   const currentParent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
   const moveTargets = allFolders.filter((target) => target.path !== currentParent);
+  const indentStep = compact ? 10 : 14;
   const detail = [
     file.indexed ? `${file.chunk_count} 个片段` : "还没同步进索引",
     file.modified_at ? `更新于 ${new Date(file.modified_at).toLocaleDateString("zh-CN")}` : "",
@@ -374,7 +456,11 @@ function TreeFile({
 
   return (
     <li role="treeitem" aria-selected={active}>
-      <div className={`library-tree-row file ${active ? "active" : ""} ${menuOpen ? "menu-open" : ""}`} style={{ paddingLeft: 6 + depth * 14 }}>
+      <div
+        data-tree-doc-id={file.document_id || undefined}
+        className={`library-tree-row file ${active ? "active" : ""} ${inScope ? "in-scope" : ""} ${menuOpen ? "menu-open" : ""}`}
+        style={{ paddingLeft: 6 + depth * indentStep }}
+      >
         {renaming && file.document_id ? (
           <input
             className="library-tree-rename"
@@ -401,10 +487,37 @@ function TreeFile({
             disabled={!file.document_id}
             onClick={() => file.document_id && onOpenDocument(file.document_id)}
           >
-            <LibraryFileIcon fileName={file.name} extractionStatus={file.extraction_status} size={16} />
+            <LibraryFileIcon fileName={file.name} extractionStatus={file.extraction_status} size={15} />
             <span className="library-tree-name">{file.name}</span>
             <span className={`library-tree-dot ${tone}`} title={TONE_LABEL[tone]} aria-label={TONE_LABEL[tone]} />
           </button>
+        )}
+        {(onReferenceDocument || onToggleDocumentScope) && file.document_id && (
+          <div className={`library-tree-quick-actions${inScope ? " has-active" : ""}`}>
+            {onReferenceDocument && (
+              <button
+                type="button"
+                className="library-tree-quick-btn"
+                aria-label={`在对话中引用 ${file.name}`}
+                title="插入 @ 引用到对话输入框"
+                onClick={(event) => { event.stopPropagation(); onReferenceDocument(file); }}
+              >
+                <AtSign size={13} />
+              </button>
+            )}
+            {onToggleDocumentScope && (
+              <button
+                type="button"
+                className={`library-tree-quick-btn${inScope ? " is-selected" : ""}`}
+                aria-pressed={inScope}
+                aria-label={inScope ? `从本轮参考范围移出 ${file.name}` : `将 ${file.name} 加入本轮参考范围`}
+                title={inScope ? "已加入本轮参考范围，点击取消" : "勾选加入本轮参考范围"}
+                onClick={(event) => { event.stopPropagation(); onToggleDocumentScope(file.document_id as string); }}
+              >
+                <Check size={13} />
+              </button>
+            )}
+          </div>
         )}
         {menuItems.length > 0 && (
           <div className="library-tree-actions">
