@@ -11,6 +11,10 @@ import type {
   LegacyMemoryPreview,
   MemoryConfirmationArtifact,
   MemoryOverview,
+  NoteAsset,
+  NoteImportCapabilities,
+  NotePolishResult,
+  NoteTranscribeResult,
   PersonalKnowledgeItem,
   ProviderModel,
   ProviderPreset,
@@ -103,7 +107,13 @@ export const workspaceApi = {
   knowledgeByDocument: (documentId: string) => request<{ items: PersonalKnowledgeItem[] }>(
     `/api/memory/knowledge/by-document/${encodeURIComponent(documentId)}`,
   ),
-  createMemoryKnowledge: (body: Pick<PersonalKnowledgeItem, "scope" | "kind" | "title" | "content"> & { pinned?: boolean; references?: PersonalKnowledgeItem["references"] }) => request<{ item: PersonalKnowledgeItem }>(
+  createMemoryKnowledge: (
+    body: Pick<PersonalKnowledgeItem, "scope" | "kind" | "title" | "content"> & {
+      pinned?: boolean;
+      references?: PersonalKnowledgeItem["references"];
+      assets?: NoteAsset[];
+    },
+  ) => request<{ item: PersonalKnowledgeItem }>(
     "/api/memory/knowledge", json(body),
   ),
   updateMemoryKnowledge: (id: string, revision: number, patch: Record<string, unknown>) => request<{ item: PersonalKnowledgeItem }>(
@@ -113,10 +123,91 @@ export const workspaceApi = {
   deleteMemoryKnowledge: (id: string) => request<{ deleted: boolean }>(
     `/api/memory/knowledge/${encodeURIComponent(id)}`, { method: "DELETE" },
   ),
-  polishNoteFormula: (markdown: string, provider?: string) => request<{ ok: boolean; markdown: string }>(
-    "/api/memory/notes/polish-formula",
-    json({ markdown, provider: provider || null }),
+  noteImportCapabilities: () => request<NoteImportCapabilities>("/api/memory/notes/import-capabilities"),
+  transcribeNoteFiles: async (
+    files: File[],
+    options: {
+      engine?: "auto" | "vision" | "deepseek_ocr";
+      provider?: string;
+      scope?: "library" | "global";
+      confirmed: boolean;
+    },
+  ): Promise<NoteTranscribeResult> => {
+    const form = new FormData();
+    for (const file of files) {
+      form.append("files", file);
+    }
+    form.append("engine", options.engine || "auto");
+    if (options.provider) form.append("provider", options.provider);
+    form.append("scope", options.scope || "library");
+    form.append("confirmed", options.confirmed ? "true" : "false");
+    const headers = new Headers();
+    const libraryId = getActiveLibraryId();
+    if (libraryId) headers.set("X-Bobodan-Library-ID", libraryId);
+    const response = await fetch("/api/memory/notes/transcribe", {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const errObj = payload?.error || payload;
+      throw new ApiError(
+        errObj?.message || `手写识别失败 (${response.status})`,
+        errObj?.code || "note_transcribe_failed",
+        response.status,
+      );
+    }
+    return payload as NoteTranscribeResult;
+  },
+  noteAssetUrl: (assetId: string, scope: "library" | "global" = "library") => {
+    const params = new URLSearchParams({ scope });
+    const libraryId = getActiveLibraryId();
+    if (libraryId) params.set("library", libraryId);
+    return `/api/memory/note-assets/${encodeURIComponent(assetId)}/raw?${params.toString()}`;
+  },
+  deleteNoteAsset: (assetId: string, scope: "library" | "global" = "library") => request<{ deleted: boolean; asset_id: string }>(
+    `/api/memory/note-assets/${encodeURIComponent(assetId)}?scope=${encodeURIComponent(scope)}`,
+    { method: "DELETE" },
   ),
+  exportSingleNote: async (itemId: string): Promise<{ filename: string; content: string }> => {
+    const headers = new Headers();
+    const libraryId = getActiveLibraryId();
+    if (libraryId) headers.set("X-Bobodan-Library-ID", libraryId);
+    const response = await fetch(`/api/memory/knowledge/${encodeURIComponent(itemId)}/export`, { headers });
+    if (!response.ok) throw new ApiError(`导出笔记失败 (${response.status})`, "note_export_failed", response.status);
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    const plainMatch = disposition.match(/filename="([^"]+)"/i);
+    let filename = "bobodan-note.md";
+    if (utf8Match?.[1]) {
+      try {
+        filename = decodeURIComponent(utf8Match[1]);
+      } catch {
+        filename = utf8Match[1];
+      }
+    } else if (plainMatch?.[1]) {
+      filename = plainMatch[1];
+    }
+    return { filename, content: await response.text() };
+  },
+  polishNoteFormula: (
+    markdown: string,
+    providerOrOptions?: string | { provider?: string; asset_ids?: string[]; scope?: "library" | "global" },
+  ) => {
+    const opts = typeof providerOrOptions === "string"
+      ? { provider: providerOrOptions }
+      : (providerOrOptions || {});
+    return request<NotePolishResult>(
+      "/api/memory/notes/polish-formula",
+      json({
+        markdown,
+        provider: opts.provider || null,
+        asset_ids: opts.asset_ids || [],
+        scope: opts.scope || "library",
+      }),
+    );
+  },
   memoryCandidates: () => request<{ candidates: KnowledgeCandidate[] }>("/api/memory/candidates"),
   confirmMemoryCandidate: (id: string, edits: Record<string, unknown>) => request<{ item: PersonalKnowledgeItem; candidate: KnowledgeCandidate }>(
     `/api/memory/candidates/${encodeURIComponent(id)}/confirm`, json({ edits }),

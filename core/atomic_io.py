@@ -104,6 +104,35 @@ def atomic_write_text(path: str, content: str) -> None:
             raise
 
 
+def atomic_write_bytes(path: str | os.PathLike[str], content: bytes) -> None:
+    """Write binary `content` to `path` atomically or leave any previous file untouched."""
+    target = os.fspath(path)
+    directory = os.path.dirname(os.path.abspath(target))
+    os.makedirs(directory, exist_ok=True)
+    with path_lock(target):
+        handle = tempfile.NamedTemporaryFile(
+            "wb",
+            dir=directory,
+            prefix=".tmp-",
+            suffix=".part",
+            delete=False,
+        )
+        temporary = handle.name
+        try:
+            with handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _replace_with_retry(temporary, target)
+            _fsync_directory(directory)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+
+
 def atomic_write_json(path: str, payload: Any) -> None:
     atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
 

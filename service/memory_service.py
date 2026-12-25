@@ -34,13 +34,14 @@ class MemoryService:
 
     def create_knowledge(self, *, scope: str, kind: str, title: str, content: str,
                          pinned: bool = False, evidence: list[dict] | None = None,
-                         references: list[dict] | None = None) -> dict[str, Any]:
+                         references: list[dict] | None = None,
+                         assets: list[dict] | None = None) -> dict[str, Any]:
         if self.contains_secret(f"{title}\n{content}"):
             return _err("Passwords, API keys, tokens, and other secrets cannot be saved as personal knowledge.")
         try:
             item = self._personal_store().create_item(
                 scope=scope, kind=kind, title=title, content=content,
-                pinned=pinned, evidence=evidence, references=references,
+                pinned=pinned, evidence=evidence, references=references, assets=assets,
             )
         except ValueError as exc:
             return _err(str(exc))
@@ -122,6 +123,47 @@ class MemoryService:
 
     def export_knowledge(self, scope: str = "all") -> dict[str, Any]:
         return _ok(content=self._personal_store().export_markdown(scope=scope))
+
+    def export_single_knowledge(self, item_id: str) -> dict[str, Any]:
+        exported = self._personal_store().export_item_markdown(item_id)
+        if not exported:
+            return _err("Personal knowledge item not found", code="knowledge_item_not_found")
+        filename, content = exported
+        return _ok(filename=filename, content=content)
+
+    def save_note_asset(
+        self,
+        *,
+        scope: str,
+        filename: str,
+        content: bytes,
+        mime_type: str = "",
+        width: int | None = None,
+        height: int | None = None,
+    ) -> dict[str, Any]:
+        try:
+            asset = self._personal_store().save_note_asset(
+                scope=scope,
+                filename=filename,
+                content=content,
+                mime_type=mime_type,
+                width=width,
+                height=height,
+            )
+        except ValueError as exc:
+            return _err(str(exc), code="invalid_note_asset")
+        return _ok(asset=asset)
+
+    def read_note_asset(self, asset_id: str, *, scope: str = "library") -> dict[str, Any]:
+        loaded = self._personal_store().read_note_asset(asset_id, scope=scope)
+        if not loaded:
+            return _err("Note asset not found", code="note_asset_not_found")
+        content, mime_type = loaded
+        return _ok(content=content, mime_type=mime_type)
+
+    def delete_note_asset(self, asset_id: str, *, scope: str = "library") -> dict[str, Any]:
+        deleted = self._personal_store().delete_note_asset(asset_id, scope=scope)
+        return _ok(deleted=deleted, asset_id=asset_id)
 
     def legacy_preview(self) -> dict[str, Any]:
         from memory.legacy import LegacyMemoryReader

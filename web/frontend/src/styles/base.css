@@ -595,11 +595,52 @@ button.source-summary-pill:hover { border-color: color-mix(in srgb, var(--blue) 
 .note-editor-body.mode-split .note-body { border-right: 1px solid var(--border); }
 .note-editor-body.mode-split .note-preview { max-height: 540px; overflow-y: auto; background: var(--surface-2); }
 .note-ocr-source { display: grid; gap: 10px; border-bottom: 1px solid var(--border); padding: 12px 18px; background: var(--surface-2); }
-.note-ocr-source-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12.5px; }
+.note-ocr-source-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; color: var(--muted); font-size: 12.5px; }
 .note-ocr-source-head span { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--blue); }
+.note-ocr-source-head > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .note-ocr-thumb { max-width: 320px; max-height: 180px; border: 1px solid var(--border); border-radius: var(--radius-md); object-fit: contain; background: var(--paper); }
 .note-ocr-source.zoomed .note-ocr-thumb { max-width: 100%; max-height: 520px; }
+.note-ocr-gallery { display: flex; flex-wrap: wrap; gap: 6px; }
+.note-ocr-gallery-item { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 10px; background: var(--paper); color: var(--muted); font-size: 12px; cursor: pointer; }
+.note-ocr-gallery-item.active { border-color: var(--blue); background: var(--blue-wash); color: var(--blue); font-weight: 600; }
 .note-ocr-pdf-hint { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.note-shooting-tips { display: grid; gap: 5px; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 14px 10px 26px; background: var(--surface-2); color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.note-shooting-tips strong { color: var(--blue); }
+.note-import-queue { display: grid; gap: 8px; }
+.note-import-queue-item { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; background: var(--paper); }
+.note-import-queue-thumb { display: inline-flex; width: 44px; height: 44px; flex: 0 0 auto; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: var(--radius-sm); object-fit: cover; background: var(--surface-2); color: var(--muted); }
+.note-import-queue-meta { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.note-import-queue-meta strong { overflow: hidden; color: var(--blue); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.note-import-queue-meta small { color: var(--muted); font-size: 12px; }
+.note-import-queue-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; }
+.note-lowres-tag { display: inline-flex; width: fit-content; align-items: center; gap: 4px; border-radius: var(--radius-sm); padding: 2px 6px; background: var(--clay-wash); color: var(--clay); font-size: 12px; font-weight: 600; }
+.note-engine-picker { display: grid; gap: 8px; }
+.note-engine-option { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px; background: var(--paper); cursor: pointer; }
+.note-engine-option.active { border-color: var(--blue); background: var(--blue-wash); }
+.note-engine-option input { width: auto; margin-top: 3px; accent-color: var(--blue); }
+.note-engine-option > div { display: grid; min-width: 0; flex: 1; gap: 3px; }
+.note-engine-option strong { color: var(--blue); font-size: 13px; }
+.note-engine-option small { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.note-engine-model-select { margin-top: 4px; max-width: 320px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 5px 8px; background: var(--paper); color: var(--ink); font-size: 12.5px; }
+.note-quality-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--border); padding: 10px 18px; font-size: 12.5px; }
+.note-quality-banner > div { display: grid; gap: 2px; min-width: 0; }
+.note-quality-banner strong { font-size: 13px; }
+.note-quality-banner small { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.note-quality-high { background: var(--sage-wash); color: var(--sage-deep); }
+.note-quality-review { background: var(--clay-wash); color: var(--clay); }
+.note-quality-low { background: var(--petal-wash); color: var(--danger); }
+.note-unclear-mark { border: 1px solid var(--clay); border-radius: var(--radius-sm); padding: 0 4px; background: var(--clay-wash); color: var(--clay); font-weight: 700; }
+.note-reader-assets { display: grid; gap: 10px; border-bottom: 1px solid var(--border); padding: 12px 18px; background: var(--surface-2); }
+.note-reader-assets-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--blue); font-size: 12.5px; font-weight: 600; }
+.note-reader-assets-head span { display: inline-flex; align-items: center; gap: 6px; }
+.note-reader-assets-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.note-reader-asset-card { display: grid; width: 128px; gap: 4px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 6px; background: var(--paper); color: var(--muted); font-size: 12px; text-align: left; cursor: pointer; }
+.note-reader-asset-card.active { border-color: var(--blue); background: var(--blue-wash); color: var(--blue); }
+.note-reader-asset-card img { width: 100%; height: 76px; border-radius: var(--radius-sm); object-fit: cover; }
+.note-reader-asset-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-reader-asset-lightbox { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px; background: var(--paper); }
+.note-reader-asset-lightbox img { display: block; max-width: 100%; max-height: 540px; margin: 0 auto; object-fit: contain; }
+.note-card-assets-badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; border-radius: var(--radius-sm); padding: 2px 7px; background: var(--blue-wash); color: var(--blue); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .note-import-batch { display: grid; gap: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); margin-top: 18px; padding: 16px 18px; background: var(--surface-2); }
 .note-import-batch > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--blue); font-size: 14px; }
 .note-import-batch ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }

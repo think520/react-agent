@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from core.atomic_io import atomic_write_bytes
 from knowledge.paths import knowledge_path
 from core.db import (
     SQLiteStoreMixin,
@@ -24,6 +26,24 @@ from core.db import (
 
 GLOBAL_DB_FILENAME = "personal-knowledge.db"
 LIBRARY_DB_FILENAME = "bobodan.db"
+NOTE_ASSET_DIRNAME = "note_assets"
+_NOTE_ASSET_ID_RE = re.compile(r"^[a-f0-9]{16,64}$")
+_NOTE_ASSET_EXT_BY_MIME = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/bmp": ".bmp",
+}
+_NOTE_ASSET_MIME_BY_EXT = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+}
 
 KNOWLEDGE_KINDS = {
     "preference", "goal", "profile_fact", "learning_strategy",
@@ -89,6 +109,7 @@ CREATE TABLE IF NOT EXISTS personal_knowledge (
     confidence REAL NOT NULL DEFAULT 1.0,
     evidence TEXT NOT NULL DEFAULT '[]',
     "references" TEXT NOT NULL DEFAULT '[]',
+    assets TEXT NOT NULL DEFAULT '[]',
     source_candidate_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -207,6 +228,8 @@ class PersonalKnowledgeStore:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(personal_knowledge)").fetchall()}
             if "references" not in columns:
                 conn.execute('ALTER TABLE personal_knowledge ADD COLUMN "references" TEXT NOT NULL DEFAULT \'[]\'')
+            if "assets" not in columns:
+                conn.execute("ALTER TABLE personal_knowledge ADD COLUMN assets TEXT NOT NULL DEFAULT '[]'")
             try:
                 conn.execute(
                     """CREATE VIRTUAL TABLE IF NOT EXISTS personal_knowledge_fts
@@ -240,12 +263,147 @@ class PersonalKnowledgeStore:
             conn.close()
 
     @staticmethod
+    def _sanitize_assets(assets: list[dict] | None) -> list[dict[str, Any]]:
+        cleaned: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in (assets or [])[:12]:
+            if not isinstance(raw, dict):
+                continue
+            asset_id = str(raw.get("asset_id") or "").strip().lower()
+            if not _NOTE_ASSET_ID_RE.match(asset_id) or asset_id in seen:
+                continue
+            seen.add(asset_id)
+            scope = str(raw.get("scope") or "library").strip().lower()
+            if scope not in KNOWLEDGE_SCOPES:
+                scope = "library"
+            filename = os.path.basename(str(raw.get("filename") or "handwriting.png").strip())[:160] or "handwriting.png"
+            mime_type = str(raw.get("mime_type") or "").strip().lower()
+            if mime_type not in _NOTE_ASSET_EXT_BY_MIME:
+                mime_type = _NOTE_ASSET_MIME_BY_EXT.get(Path(filename).suffix.lower(), "image/png")
+            width = raw.get("width")
+            height = raw.get("height")
+            cleaned.append({
+                "asset_id": asset_id,
+                "filename": filename,
+                "scope": scope,
+                "mime_type": mime_type,
+                "width": int(width) if isinstance(width, (int, float)) and width > 0 else None,
+                "height": int(height) if isinstance(height, (int, float)) and height > 0 else None,
+            })
+        return cleaned
+
+    def _asset_dir(self, scope: str) -> Path:
+        if scope == "global":
+            return self.home / NOTE_ASSET_DIRNAME
+        return Path(knowledge_path(self.workspace, NOTE_ASSET_DIRNAME))
+
+    @staticmethod
+    def _probe_image_dimensions(content: bytes) -> tuple[int | None, int | None]:
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(content)) as img:
+                w, h = img.size
+                return (int(w), int(h)) if w > 0 and h > 0 else (None, None)
+        except Exception:
+            return None, None
+
+    def save_note_asset(
+        self,
+        *,
+        scope: str,
+        filename: str,
+        content: bytes,
+        mime_type: str = "",
+        width: int | None = None,
+        height: int | None = None,
+    ) -> dict[str, Any]:
+        if scope not in KNOWLEDGE_SCOPES:
+            raise ValueError("Unsupported note asset scope")
+        if not content:
+            raise ValueError("Empty note asset content")
+        safe_name = os.path.basename((filename or "handwriting.png").strip())[:160] or "handwriting.png"
+        raw_ext = Path(safe_name).suffix.lower()
+        normalized_mime = (mime_type or "").split(";")[0].strip().lower()
+        if normalized_mime in _NOTE_ASSET_EXT_BY_MIME:
+            ext = _NOTE_ASSET_EXT_BY_MIME[normalized_mime]
+            resolved_mime = "image/jpeg" if normalized_mime == "image/jpg" else normalized_mime
+        elif raw_ext in _NOTE_ASSET_MIME_BY_EXT:
+            ext = ".jpg" if raw_ext == ".jpeg" else raw_ext
+            resolved_mime = _NOTE_ASSET_MIME_BY_EXT[raw_ext]
+        else:
+            raise ValueError("Unsupported note image format")
+
+        if width is None or height is None:
+            probed_w, probed_h = self._probe_image_dimensions(content)
+            width = width or probed_w
+            height = height or probed_h
+
+        asset_id = uuid.uuid4().hex
+        target_dir = self._asset_dir(scope)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(target_dir / f"{asset_id}{ext}", content)
+        return {
+            "asset_id": asset_id,
+            "filename": safe_name,
+            "scope": scope,
+            "mime_type": resolved_mime,
+            "width": int(width) if width and width > 0 else None,
+            "height": int(height) if height and height > 0 else None,
+        }
+
+    def read_note_asset(self, asset_id: str, *, scope: str = "library") -> tuple[bytes, str] | None:
+        cleaned_id = (asset_id or "").strip().lower()
+        if scope not in KNOWLEDGE_SCOPES or not _NOTE_ASSET_ID_RE.match(cleaned_id):
+            return None
+        target_dir = self._asset_dir(scope)
+        if not target_dir.is_dir():
+            return None
+        for ext, mime_type in _NOTE_ASSET_MIME_BY_EXT.items():
+            candidate = target_dir / f"{cleaned_id}{ext}"
+            if candidate.is_file():
+                try:
+                    return candidate.read_bytes(), mime_type
+                except OSError:
+                    return None
+        return None
+
+    def _asset_is_referenced(self, asset_id: str, scope: str, *, exclude_item_id: str | None = None) -> bool:
+        with self._conn(scope) as conn:
+            rows = conn.execute("SELECT id, assets FROM personal_knowledge").fetchall()
+        for row in rows:
+            if exclude_item_id and row["id"] == exclude_item_id:
+                continue
+            for entry in _loads(row["assets"], []):
+                if isinstance(entry, dict) and str(entry.get("asset_id") or "").strip().lower() == asset_id:
+                    return True
+        return False
+
+    def delete_note_asset(self, asset_id: str, *, scope: str = "library", force: bool = False) -> bool:
+        cleaned_id = (asset_id or "").strip().lower()
+        if scope not in KNOWLEDGE_SCOPES or not _NOTE_ASSET_ID_RE.match(cleaned_id):
+            return False
+        if not force and self._asset_is_referenced(cleaned_id, scope):
+            return False
+        target_dir = self._asset_dir(scope)
+        removed = False
+        for ext in _NOTE_ASSET_MIME_BY_EXT:
+            candidate = target_dir / f"{cleaned_id}{ext}"
+            if candidate.is_file():
+                try:
+                    candidate.unlink()
+                    removed = True
+                except OSError:
+                    pass
+        return removed
+
+    @staticmethod
     def _item(row: sqlite3.Row) -> dict[str, Any]:
         return {
             "id": row["id"], "scope": row["scope"], "kind": row["kind"],
             "title": row["title"], "content": row["content"], "pinned": bool(row["pinned"]),
             "confidence": row["confidence"], "evidence": _loads(row["evidence"], []),
             "references": _loads(row["references"], []),
+            "assets": _loads(row["assets"], []) if "assets" in row.keys() else [],
             "source_candidate_id": row["source_candidate_id"], "created_at": row["created_at"],
             "updated_at": row["updated_at"], "revision": row["revision"],
         }
@@ -294,6 +452,7 @@ class PersonalKnowledgeStore:
     def create_item(self, *, scope: str, kind: str, title: str, content: str,
                     pinned: bool = False, confidence: float = 1.0,
                     evidence: list[dict] | None = None, references: list[dict] | None = None,
+                    assets: list[dict] | None = None,
                     source_candidate_id: str | None = None) -> dict:
         if scope not in KNOWLEDGE_SCOPES or kind not in KNOWLEDGE_KINDS:
             raise ValueError("Unsupported personal knowledge scope or kind")
@@ -301,15 +460,16 @@ class PersonalKnowledgeStore:
             raise ValueError("Personal knowledge title and content are required")
         item_id = uuid.uuid4().hex
         timestamp = _now()
+        clean_assets = self._sanitize_assets(assets)
         with self._conn(scope) as conn:
             conn.execute(
                 """INSERT INTO personal_knowledge
                    (id, scope, kind, title, content, search_text, pinned, confidence, evidence,
-                    "references", source_candidate_id, created_at, updated_at, revision)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+                    "references", assets, source_candidate_id, created_at, updated_at, revision)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
                 (item_id, scope, kind, title.strip(), content.strip(), _search_text(title, content, kind),
                  1 if pinned else 0, max(0.0, min(float(confidence), 1.0)), _json(evidence or []),
-                 _json(references or []),
+                 _json(references or []), _json(clean_assets),
                  source_candidate_id, timestamp, timestamp),
             )
             row = conn.execute("SELECT * FROM personal_knowledge WHERE id = ?", (item_id,)).fetchone()
@@ -373,30 +533,45 @@ class PersonalKnowledgeStore:
             raise FileNotFoundError("Personal knowledge item not found")
         if revision != item["revision"]:
             raise RuntimeError("knowledge_revision_conflict")
-        allowed = {"title", "content", "pinned", "kind", "references"}
+        allowed = {"title", "content", "pinned", "kind", "references", "assets"}
         updated = {**item, **{key: value for key, value in patch.items() if key in allowed}}
         if updated["kind"] not in KNOWLEDGE_KINDS or not str(updated["title"]).strip() or not str(updated["content"]).strip():
             raise ValueError("Invalid personal knowledge update")
+        old_assets = item.get("assets") or []
+        new_assets = self._sanitize_assets(updated.get("assets")) if "assets" in patch else old_assets
         with self._conn(item["scope"]) as conn:
             cursor = conn.execute(
                 """UPDATE personal_knowledge SET kind=?, title=?, content=?, search_text=?, pinned=?,
-                   "references"=?, updated_at=?, revision=revision+1 WHERE id=? AND revision=?""",
+                   "references"=?, assets=?, updated_at=?, revision=revision+1 WHERE id=? AND revision=?""",
                 (updated["kind"], str(updated["title"]).strip(), str(updated["content"]).strip(),
                  _search_text(str(updated["title"]), str(updated["content"]), updated["kind"]),
                  1 if updated["pinned"] else 0, _json(updated.get("references") or []),
-                 _now(), item_id, revision),
+                 _json(new_assets), _now(), item_id, revision),
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("knowledge_revision_conflict")
             row = conn.execute("SELECT * FROM personal_knowledge WHERE id = ?", (item_id,)).fetchone()
+        if "assets" in patch:
+            kept_ids = {str(a.get("asset_id") or "") for a in new_assets}
+            for asset in old_assets:
+                aid = str(asset.get("asset_id") or "")
+                ascope = str(asset.get("scope") or item["scope"])
+                if aid and aid not in kept_ids:
+                    self.delete_note_asset(aid, scope=ascope)
         return self._item(row)
 
     def delete_item(self, item_id: str) -> bool:
         item = self.get_item(item_id)
         if not item:
             return False
+        assets = item.get("assets") or []
         with self._conn(item["scope"]) as conn:
             conn.execute("DELETE FROM personal_knowledge WHERE id = ?", (item_id,))
+        for asset in assets:
+            aid = str(asset.get("asset_id") or "")
+            ascope = str(asset.get("scope") or item["scope"])
+            if aid:
+                self.delete_note_asset(aid, scope=ascope)
         return True
 
     def list_by_reference(self, document_id: str, limit: int = 50) -> list[dict]:
@@ -748,6 +923,29 @@ class PersonalKnowledgeStore:
         with self._conn("library") as conn:
             row = conn.execute("SELECT * FROM memory_jobs WHERE id=?", (job_id,)).fetchone()
         return dict(row) if row else None
+
+    def export_item_markdown(self, item_id: str) -> tuple[str, str] | None:
+        """Export a single personal note as clean standalone Markdown (no embedded base64)."""
+        item = self.get_item(item_id)
+        if not item:
+            return None
+        title = str(item["title"] or "无标题笔记").strip()
+        content = str(item["content"] or "").strip()
+        lines = [f"# {title}", "", content]
+        refs = item.get("references") or []
+        if refs:
+            lines.extend(["", "---", "", "## 关联资料", ""])
+            for ref in refs:
+                if not isinstance(ref, dict):
+                    continue
+                ref_title = str(ref.get("title") or ref.get("document_id") or "").strip()
+                if not ref_title:
+                    continue
+                page = ref.get("page")
+                suffix = f"（第 {page} 页）" if page else ""
+                lines.append(f"- {ref_title}{suffix}")
+        safe_stem = re.sub(r'[\\/:*?"<>|\r\n]+', "_", title).strip(" ._")[:80] or "bobodan-note"
+        return f"{safe_stem}.md", "\n".join(lines).rstrip() + "\n"
 
     def export_markdown(self, scope: str = "all") -> str:
         items = self.list_items(scope=scope, limit=500)

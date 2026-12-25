@@ -432,6 +432,62 @@ export interface UserPreferences {
 
 export type KnowledgeKind = "preference" | "goal" | "profile_fact" | "learning_strategy" | "course_insight" | "study_pattern";
 
+export interface NoteAsset {
+  asset_id: string;
+  filename: string;
+  scope: "global" | "library";
+  mime_type: string;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface NoteVisionModelOption {
+  ref: string;
+  provider: string;
+  model: string;
+  label: string;
+  is_default: boolean;
+}
+
+export interface NoteImportCapabilities {
+  vision_available: boolean;
+  vision_models: NoteVisionModelOption[];
+  recommended_image_engine: "vision" | "deepseek_ocr" | "unavailable";
+  recommended_pdf_engine: "deepseek_ocr" | "unavailable";
+  max_images: number;
+  max_content_length: number;
+  low_res_threshold: number;
+  ocr: OcrCapabilityStatus;
+}
+
+export interface NoteTranscriptionQuality {
+  level: "high" | "review" | "low";
+  unclear_count: number;
+  summary: string;
+  warnings: string[];
+}
+
+export interface NoteTranscribeResult {
+  ok: boolean;
+  title: string;
+  markdown: string;
+  engine_used: "vision" | "deepseek_ocr";
+  model_label: string;
+  fallback_reason: string;
+  assets: NoteAsset[];
+  quality: NoteTranscriptionQuality;
+  truncated?: boolean;
+}
+
+export interface NotePolishResult {
+  ok: boolean;
+  markdown: string;
+  used_vision?: boolean;
+  model_label?: string;
+  mode_note?: string;
+  quality?: NoteTranscriptionQuality;
+}
+
 export interface PersonalKnowledgeItem {
   id: string;
   scope: "global" | "library";
@@ -442,6 +498,7 @@ export interface PersonalKnowledgeItem {
   confidence: number;
   evidence: Array<Record<string, unknown>>;
   references: Array<{ document_id: string; chunk_id?: string; title: string; page?: number }>;
+  assets?: NoteAsset[];
   created_at: string;
   updated_at: string;
   revision: number;

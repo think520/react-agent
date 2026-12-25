@@ -32,8 +32,10 @@ vi.mock("../lib/api", async (importOriginal) => {
       createMemoryKnowledge: vi.fn(),
       updateMemoryKnowledge: vi.fn(),
       deleteMemoryKnowledge: vi.fn(),
-      ocrStatus: vi.fn(),
-      ocrChatAttachment: vi.fn(),
+      noteImportCapabilities: vi.fn(),
+      transcribeNoteFiles: vi.fn(),
+      deleteNoteAsset: vi.fn(),
+      exportSingleNote: vi.fn(),
       polishNoteFormula: vi.fn(),
     },
   };
@@ -102,14 +104,14 @@ describe("NotesPage drafts", () => {
     await waitFor(() => expect(localStorage.getItem(keyFor("new"))).toBeNull());
   });
 
-  it("shows the 5000 character limit before the backend can reject the note", async () => {
+  it("shows the 20000 character limit before the backend can reject the note", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "写笔记" }));
     fireEvent.change(screen.getByRole("textbox", { name: "笔记正文" }), {
-      target: { value: "# 标题\n\n" + "字".repeat(5001) },
+      target: { value: "# 标题\n\n" + "字".repeat(20001) },
     });
 
-    expect(screen.getByText(/5001\/5000/)).toHaveClass("over-limit");
+    expect(screen.getByText(/20001\/20000/)).toHaveClass("over-limit");
     expect(screen.getByRole("button", { name: "保存笔记" })).toBeDisabled();
     expect(api.createMemoryKnowledge).not.toHaveBeenCalled();
   });
@@ -192,29 +194,53 @@ describe("Wave B2 笔记导入、手写 OCR 校对与分栏预览", () => {
     expect(screen.getByLabelText("笔记实时预览")).toBeInTheDocument();
   });
 
-  it("导入手写照片先展示 DeepSeek OCR 显式确认卡，确认后进入校对草稿并支持公式排版修正", async () => {
-    vi.mocked(api.ocrStatus).mockResolvedValue({
-      available: true,
-      endpoint_host: "api.deepseek.com",
-      provider: "deepseek",
-      reason: "",
-    } as never);
-    vi.mocked(api.ocrChatAttachment).mockResolvedValue({
+  it("导入多张手写照片展示拍摄贴士、顺序调整与视觉防脑补转录，支持 [模糊] 跳转高亮和看图复核公式", async () => {
+    vi.mocked(api.noteImportCapabilities).mockResolvedValue({
+      vision_available: true,
+      vision_models: [
+        { ref: "openai::gpt-4o", provider: "openai", model: "gpt-4o", label: "openai · GPT-4o", is_default: true },
+      ],
+      recommended_image_engine: "vision",
+      recommended_pdf_engine: "deepseek_ocr",
+      max_images: 6,
+      max_content_length: 20000,
+      low_res_threshold: 800,
+      ocr: {
+        available: true,
+        endpoint_host: "api.deepseek.com",
+        provider: "deepseek",
+        reason: "",
+        reason_code: "ready",
+        action: "",
+        supported_extensions: [".pdf", ".png", ".jpg"],
+        max_file_bytes: 104857600,
+        max_pages: 1000,
+      },
+    });
+    vi.mocked(api.transcribeNoteFiles).mockResolvedValue({
       ok: true,
-      attachment: {
-        type: "file",
-        name: "handwriting.jpg",
-        mime_type: "image/jpeg",
-        text: "拉格朗日中值定理: f(b) - f(a) = f'(xi)(b - a)",
-        char_count: 42,
-        truncated: false,
-        ocr_method: "deepseek_ocr",
+      title: "拉格朗日中值定理",
+      markdown: "# 拉格朗日中值定理\n\n上半页：f(b) - f(a) = [模糊](b - a)\n\n下半页：推论应用",
+      engine_used: "vision",
+      model_label: "openai · GPT-4o",
+      fallback_reason: "",
+      assets: [
+        { asset_id: "aaaaaaaaaaaaaaaa", filename: "top.jpg", scope: "library", mime_type: "image/jpeg", width: 1200, height: 900 },
+        { asset_id: "bbbbbbbbbbbbbbbb", filename: "bottom.jpg", scope: "library", mime_type: "image/jpeg", width: 1200, height: 900 },
+      ],
+      quality: {
+        level: "review",
+        unclear_count: 1,
+        summary: "已标出 1 处 [模糊]，建议点击跳转并对照原图确认后再保存。",
         warnings: [],
       },
-    } as never);
+    });
     vi.mocked(api.polishNoteFormula).mockResolvedValue({
       ok: true,
-      markdown: "# handwriting\n\n拉格朗日中值定理：$f(b) - f(a) = f'(\\xi)(b - a)$",
+      markdown: "# 拉格朗日中值定理\n\n上半页：$f(b) - f(a) = f'(\\xi)(b - a)$\n\n下半页：推论应用",
+      used_vision: true,
+      model_label: "openai · GPT-4o",
+      mode_note: "已结合原始手写照片完成看图校对与公式排版。",
     });
     const origCreateObjectURL = URL.createObjectURL;
     const origRevokeObjectURL = URL.revokeObjectURL;
@@ -225,30 +251,88 @@ describe("Wave B2 笔记导入、手写 OCR 校对与分栏预览", () => {
       renderPage();
       await screen.findByRole("button", { name: "导入笔记" });
       const fileInput = screen.getByLabelText("选择要导入的笔记文件") as HTMLInputElement;
-      const imgFile = new File(["fake-jpeg"], "handwriting.jpg", { type: "image/jpeg" });
+      const topFile = new File(["fake-top"], "top.jpg", { type: "image/jpeg" });
+      const bottomFile = new File(["fake-bottom"], "bottom.jpg", { type: "image/jpeg" });
 
-      fireEvent.change(fileInput, { target: { files: [imgFile] } });
+      fireEvent.change(fileInput, { target: { files: [topFile, bottomFile] } });
 
-      // Must NOT upload before explicit user confirmation
-      expect(await screen.findByRole("region", { name: "手写笔记 DeepSeek OCR 确认" })).toBeInTheDocument();
-      expect(api.ocrChatAttachment).not.toHaveBeenCalled();
+      // Must NOT upload before explicit user confirmation; shooting tips & queue appear
+      expect(await screen.findByRole("region", { name: "手写笔记识别确认" })).toBeInTheDocument();
+      expect(screen.getByRole("list", { name: "提高手写识别准确率的拍摄建议" })).toBeInTheDocument();
+      expect(api.transcribeNoteFiles).not.toHaveBeenCalled();
 
-      fireEvent.click(await screen.findByRole("button", { name: "确认并 OCR 识字" }));
+      fireEvent.click(await screen.findByRole("button", { name: "确认并开始防脑补转录" }));
 
-      await waitFor(() => expect(api.ocrChatAttachment).toHaveBeenCalledWith(imgFile, {
-        confirmed: true,
-        purpose: "rich_layout_recognition",
-      }));
-      expect(await screen.findByAltText("手写原图：handwriting.jpg")).toBeInTheDocument();
+      await waitFor(() => expect(api.transcribeNoteFiles).toHaveBeenCalledWith(
+        [topFile, bottomFile],
+        expect.objectContaining({
+          engine: "vision",
+          provider: "openai::gpt-4o",
+          scope: "library",
+          confirmed: true,
+        }),
+      ));
 
-      fireEvent.click(screen.getByRole("button", { name: "AI 修正公式排版" }));
+      // Quality banner & highlighted [模糊] mark & persisted handwriting gallery appear
+      expect(await screen.findByRole("status", { name: "识别质量校对提示" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /跳到下一处 \[模糊\]（1）/ })).toBeInTheDocument();
+      expect(await screen.findByAltText("手写原图：top.jpg")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /第 2 张 · bottom.jpg/ })).toBeInTheDocument();
+      expect(document.querySelector(".note-unclear-mark")).not.toBeNull();
+
+      // Visual-assisted formula polish sends persisted asset_ids
+      fireEvent.click(screen.getByRole("button", { name: "AI 看图复核公式" }));
+      await waitFor(() => expect(api.polishNoteFormula).toHaveBeenCalledWith(
+        expect.stringContaining("[模糊]"),
+        expect.objectContaining({
+          asset_ids: ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"],
+          scope: "library",
+        }),
+      ));
       await waitFor(() => expect(screen.getByRole("textbox", { name: "笔记正文" }))
-        .toHaveValue("# handwriting\n\n拉格朗日中值定理：$f(b) - f(a) = f'(\\xi)(b - a)$"));
+        .toHaveValue("# 拉格朗日中值定理\n\n上半页：$f(b) - f(a) = f'(\\xi)(b - a)$\n\n下半页：推论应用"));
 
-      // Undo polish restores original OCR text
+      // Undo polish restores original transcription
       fireEvent.click(screen.getByRole("button", { name: "撤回排版" }));
       expect(screen.getByRole("textbox", { name: "笔记正文" }))
-        .toHaveValue("# handwriting\n\n拉格朗日中值定理: f(b) - f(a) = f'(xi)(b - a)");
+        .toHaveValue("# 拉格朗日中值定理\n\n上半页：f(b) - f(a) = [模糊](b - a)\n\n下半页：推论应用");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it("阅读视图展示持久化的手写原图，并支持单篇导出 .md", async () => {
+    vi.mocked(api.memoryKnowledge).mockResolvedValue({ items: [
+      {
+        id: "n-hw",
+        title: "手写推导笔记",
+        content: "推导过程完整。",
+        revision: 1,
+        scope: "library",
+        pinned: false,
+        references: [],
+        assets: [{ asset_id: "cccccccccccccccc", filename: "page1.png", scope: "library", mime_type: "image/png" }],
+        updated_at: "2026-12-25",
+      },
+    ] } as never);
+    vi.mocked(api.exportSingleNote).mockResolvedValue({
+      filename: "手写推导笔记.md",
+      content: "# 手写推导笔记\n\n推导过程完整。\n",
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:export-md");
+    URL.revokeObjectURL = vi.fn();
+    try {
+      renderPage();
+      expect(await screen.findByText("含 1 张原图")).toBeInTheDocument();
+      fireEvent.click(screen.getByText("手写推导笔记"));
+      expect(await screen.findByRole("region", { name: "关联手写原图" })).toBeInTheDocument();
+      expect(screen.getByAltText("关联手写原图：page1.png")).toBeInTheDocument();
+
+      fireEvent.click(screen.getAllByRole("button", { name: "导出 .md" })[0]);
+      await waitFor(() => expect(api.exportSingleNote).toHaveBeenCalledWith("n-hw"));
     } finally {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;

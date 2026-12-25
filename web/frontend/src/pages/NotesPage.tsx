@@ -1,23 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen, Check, Columns2, Eye, FileUp, Maximize2, Minimize2, Pencil, Pin, Plus,
+  AlertTriangle, ArrowDown, ArrowUp, BookOpen, Check, Columns2, Download, Eye,
+  FileUp, Image as ImageIcon, Maximize2, Minimize2, Pencil, Pin, Plus,
   RotateCcw, ScanText, Sparkles, Trash2, X,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
-import ReactMarkdown from "react-markdown";
 
 import { api } from "../lib/api";
 import { readerLocation } from "../lib/documentLinks";
 import { userMessageFor } from "../lib/errorHints";
-import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import { MathText } from "../components/MathText";
+import {
+  NoteMarkdownPreview,
+  countUnclearMarks,
+  findNextUnclearRange,
+} from "../components/notes/NoteMarkdownPreview";
 import type { AppOutletContext } from "../components/AppShell";
 import { IconButton, EmptyState, LoadingState } from "../components/common";
 import { MemoryManagerDialog } from "../components/MemoryManagerDialog";
 import { useHandoffStore } from "../stores/handoffStore";
 import { SearchField } from "../ui";
 import { useConfirm } from "../ui/Modal";
-import type { OcrCapabilityStatus, PersonalKnowledgeItem } from "../types";
+import type {
+  NoteAsset,
+  NoteImportCapabilities,
+  PersonalKnowledgeItem,
+} from "../types";
 
 interface NoteDraft {
   id: string;
@@ -26,6 +34,7 @@ interface NoteDraft {
   markdown: string;
   pinned: boolean;
   references: Array<{ document_id: string; chunk_id?: string; title: string; page?: number }>;
+  assets: NoteAsset[];
 }
 
 interface PendingMarkdownImport {
@@ -36,19 +45,42 @@ interface PendingMarkdownImport {
   truncated: boolean;
 }
 
-interface OcrSourcePreview {
-  filename: string;
-  imageUrl: string | null;
+interface PendingUploadItem {
+  id: string;
+  file: File;
+  previewUrl: string | null;
   isPdf: boolean;
+  width: number | null;
+  height: number | null;
+  lowRes: boolean;
+}
+
+interface TranscriptionMeta {
+  engineUsed: "vision" | "deepseek_ocr";
+  modelLabel: string;
+  fallbackReason: string;
+  isPdf: boolean;
+  pdfFilename: string;
   warnings: string[];
 }
 
 type EditorMode = "edit" | "split" | "preview";
+type ImportEngineChoice = "vision" | "deepseek_ocr";
 
-const emptyDraft: NoteDraft = { id: "", revision: 0, scope: "library", markdown: "", pinned: false, references: [] };
+const emptyDraft: NoteDraft = {
+  id: "",
+  revision: 0,
+  scope: "library",
+  markdown: "",
+  pinned: false,
+  references: [],
+  assets: [],
+};
 const NOTE_DRAFT_PREFIX = "bobodan:note-draft:";
 const NEW_NOTE_DRAFT_ID = "new";
-const MAX_NOTE_CONTENT_LENGTH = 5000;
+const MAX_NOTE_CONTENT_LENGTH = 20000;
+const MAX_NOTE_IMAGES = 6;
+const LOW_RES_THRESHOLD = 800;
 const TEXT_NOTE_EXTS = new Set(["md", "markdown", "txt"]);
 const OCR_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp"]);
 
@@ -68,14 +100,21 @@ function noteDraftKey(libraryId: string | undefined, draftId: string): string {
 function readSavedDraft(key: string): NoteDraft | null {
   try {
     const value = localStorage.getItem(key);
-    return value ? JSON.parse(value) as NoteDraft : null;
+    if (!value) return null;
+    const parsed = JSON.parse(value) as Partial<NoteDraft>;
+    return {
+      ...emptyDraft,
+      ...parsed,
+      references: Array.isArray(parsed.references) ? parsed.references : [],
+      assets: Array.isArray(parsed.assets) ? parsed.assets : [],
+    };
   } catch {
     return null;
   }
 }
 
 function hasDraftContent(draft: NoteDraft): boolean {
-  return Boolean(draft.markdown.trim() || draft.references.length || draft.pinned);
+  return Boolean(draft.markdown.trim() || draft.references.length || draft.assets.length || draft.pinned);
 }
 
 function toMarkdown(item: PersonalKnowledgeItem): string {
@@ -108,7 +147,76 @@ function normalizeImportedMarkdown(filename: string, rawText: string): PendingMa
   };
 }
 
-/** P5G.5 + Wave B2：个人笔记一级入口 — 阅读视图、分栏 KaTeX 编辑、Markdown 导入与手写 OCR 校对。 */
+function triggerMarkdownDownload(filename: string, content: string) {
+  const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename.endsWith(".md") ? filename : `${filename}.md`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function probeImageDimensions(url: string): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    if (typeof Image === "undefined") {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    const timer = window.setTimeout(() => resolve(null), 1500);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img.naturalWidth > 0 && img.naturalHeight > 0
+        ? { width: img.naturalWidth, height: img.naturalHeight }
+        : null);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+function computeLiveQuality(
+  markdown: string,
+  warnings: string[],
+): { level: "high" | "review" | "low"; unclearCount: number; summary: string } {
+  const unclearCount = countUnclearMarks(markdown);
+  const compactLen = markdown.replace(/\[\s*模糊\s*\]|【\s*模糊\s*】/g, "").replace(/\s+/g, "").length;
+  const severe = warnings.some((w) => /截断|空白|未识别|length|empty/i.test(w));
+
+  if (compactLen < 15 || unclearCount >= 5 || severe) {
+    return {
+      level: "low",
+      unclearCount,
+      summary: compactLen < 15
+        ? "有效文字偏少，建议检查光线与对焦后重拍或分半页重传。"
+        : unclearCount >= 5
+          ? `当前仍有 ${unclearCount} 处 [模糊]，建议对照原图逐处核对或分上下半页重拍。`
+          : "识别过程存在告警，建议对照原图仔细复核内容。",
+    };
+  }
+  if (unclearCount > 0 || warnings.length > 0) {
+    return {
+      level: "review",
+      unclearCount,
+      summary: unclearCount > 0
+        ? `当前标出 ${unclearCount} 处 [模糊]，点击「跳到下一处」对照原图确认即可。`
+        : "识别完成，存在轻微拍摄/解析提醒，建议快速浏览核对。",
+    };
+  }
+  return {
+    level: "high",
+    unclearCount: 0,
+    summary: "识别清晰且已无 [模糊] 标记，核对公式后即可直接保存。",
+  };
+}
+
+/** P5G.5 + Wave B2 + Wave B+：个人笔记工作台 — 多图拼页防脑补转录、看图复核公式、原图留存与单篇 .md 导出。 */
 export function NotesPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -124,46 +232,62 @@ export function NotesPage() {
     () => readSavedDraft(noteDraftKey(draftLibraryId, NEW_NOTE_DRAFT_ID)),
   );
   const latestDraftRef = useRef<NoteDraft | null>(draft);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>("edit");
   const [viewingNote, setViewingNote] = useState<PersonalKnowledgeItem | null>(null);
+  const [viewerAssetIndex, setViewerAssetIndex] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [managerOpen, setManagerOpen] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const appendImagesInputRef = useRef<HTMLInputElement>(null);
 
   // Batch Markdown import confirmation
   const [pendingMarkdownImports, setPendingMarkdownImports] = useState<PendingMarkdownImport[] | null>(null);
 
-  // Explicit HITL DeepSeek OCR confirmation for handwritten photos / GoodNotes PDF
-  const [pendingOcrFile, setPendingOcrFile] = useState<File | null>(null);
-  const [ocrCapability, setOcrCapability] = useState<OcrCapabilityStatus | null>(null);
-  const [ocrChecking, setOcrChecking] = useState(false);
-  const [ocrRunning, setOcrRunning] = useState(false);
-  const [ocrError, setOcrError] = useState("");
+  // Explicit HITL confirmation for handwritten images (1..6) or scanned PDF
+  const [pendingUploads, setPendingUploads] = useState<PendingUploadItem[]>([]);
+  const [importCaps, setImportCaps] = useState<NoteImportCapabilities | null>(null);
+  const [capsChecking, setCapsChecking] = useState(false);
+  const [selectedEngine, setSelectedEngine] = useState<ImportEngineChoice>("vision");
+  const [selectedVisionRef, setSelectedVisionRef] = useState("");
+  const [transcribing, setTranscribing] = useState(false);
+  const [importError, setImportError] = useState("");
 
-  // Handwritten OCR proofread state
-  const [ocrPreview, setOcrPreview] = useState<OcrSourcePreview | null>(null);
-  const [ocrZoomed, setOcrZoomed] = useState(false);
+  // Handwritten proofread state
+  const [transcriptionMeta, setTranscriptionMeta] = useState<TranscriptionMeta | null>(null);
+  const [activeDraftAssetIdx, setActiveDraftAssetIdx] = useState(0);
+  const [assetZoomed, setAssetZoomed] = useState(false);
   const [polishing, setPolishing] = useState(false);
   const [prePolishMarkdown, setPrePolishMarkdown] = useState<string | null>(null);
 
   const { confirm, confirmElement } = useConfirm();
 
-  const clearOcrPreview = useCallback(() => {
-    setOcrPreview((current) => {
-      if (current?.imageUrl) URL.revokeObjectURL(current.imageUrl);
-      return null;
+  const clearPendingUploads = useCallback(() => {
+    setPendingUploads((current) => {
+      for (const item of current) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      return [];
     });
-    setOcrZoomed(false);
+    setImportError("");
+  }, []);
+
+  const clearProofreadState = useCallback(() => {
+    setTranscriptionMeta(null);
+    setActiveDraftAssetIdx(0);
+    setAssetZoomed(false);
     setPrePolishMarkdown(null);
   }, []);
 
   useEffect(() => () => {
-    setOcrPreview((current) => {
-      if (current?.imageUrl) URL.revokeObjectURL(current.imageUrl);
-      return null;
+    setPendingUploads((current) => {
+      for (const item of current) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      return [];
     });
   }, []);
 
@@ -228,11 +352,19 @@ export function NotesPage() {
 
   const draftTitle = useMemo(() => (draft ? parseMarkdown(draft.markdown).title : ""), [draft]);
   const draftContentLength = useMemo(() => (draft ? parseMarkdown(draft.markdown).content.length : 0), [draft]);
+  const liveQuality = useMemo(
+    () => (draft ? computeLiveQuality(draft.markdown, transcriptionMeta?.warnings || []) : null),
+    [draft, transcriptionMeta],
+  );
+
+  const pendingIsPdf = pendingUploads.length === 1 && pendingUploads[0].isPdf;
+  const hasLowResPending = pendingUploads.some((item) => item.lowRes);
 
   function startNew() {
     persistDraft(latestDraftRef.current);
-    clearOcrPreview();
+    clearProofreadState();
     setViewingNote(null);
+    setViewerAssetIndex(null);
     setPendingMarkdownImports(null);
     setDraft(readSavedDraft(noteDraftKey(draftLibraryId, NEW_NOTE_DRAFT_ID)) || { ...emptyDraft, scope: activeLibrary ? "library" : "global" });
     setEditorMode("edit");
@@ -242,13 +374,14 @@ export function NotesPage() {
 
   function startEdit(item: PersonalKnowledgeItem) {
     persistDraft(latestDraftRef.current);
-    clearOcrPreview();
+    clearProofreadState();
     setViewingNote(null);
+    setViewerAssetIndex(null);
     setPendingMarkdownImports(null);
     const saved = readSavedDraft(storageKeyFor(item));
     if (saved && hasDraftContent(saved)) {
       setDraft(saved);
-      setEditorMode("edit");
+      setEditorMode(saved.assets.length ? "split" : "edit");
       setError("");
       setNotice("已恢复这篇笔记没保存的修改。");
       return;
@@ -260,15 +393,19 @@ export function NotesPage() {
       markdown: toMarkdown(item),
       pinned: item.pinned,
       references: item.references || [],
+      assets: item.assets || [],
     });
-    setEditorMode("edit");
+    setEditorMode((item.assets || []).length > 0 ? "split" : "edit");
     setError("");
     setNotice("");
+    if ((item.assets || []).length > 0 && !importCaps) {
+      void api.noteImportCapabilities().then(setImportCaps).catch(() => {});
+    }
   }
 
   function closeEditor() {
     persistDraft(draft);
-    clearOcrPreview();
+    clearProofreadState();
     setNotice(draft && hasDraftContent(draft) ? "草稿已保留，点“写笔记”可以继续。" : "");
     setDraft(null);
     setEditorMode("edit");
@@ -301,19 +438,101 @@ export function NotesPage() {
     navigate({ pathname: location.pathname, search: `?${next.toString()}` });
   }
 
-  async function openOcrConfirmation(file: File) {
-    setPendingOcrFile(file);
-    setOcrError("");
-    setOcrChecking(true);
-    try {
-      const status = await api.ocrStatus();
-      setOcrCapability(status);
-    } catch (reason) {
-      setOcrCapability(null);
-      setOcrError(userMessageFor(reason, "暂时无法检查 DeepSeek OCR 配置状态。"));
-    } finally {
-      setOcrChecking(false);
+  function buildUploadItem(file: File): PendingUploadItem {
+    const ext = fileExt(file.name);
+    const isPdf = ext === "pdf" || file.type === "application/pdf";
+    const previewUrl = !isPdf && typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : null;
+    return {
+      id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      previewUrl,
+      isPdf,
+      width: null,
+      height: null,
+      lowRes: false,
+    };
+  }
+
+  function probeAndUpdateDimensions(items: PendingUploadItem[]) {
+    for (const item of items) {
+      if (!item.previewUrl || item.isPdf) continue;
+      void probeImageDimensions(item.previewUrl).then((dims) => {
+        if (!dims) return;
+        const lowRes = dims.width < LOW_RES_THRESHOLD || dims.height < LOW_RES_THRESHOLD;
+        setPendingUploads((current) => current.map((entry) => (
+          entry.id === item.id ? { ...entry, width: dims.width, height: dims.height, lowRes } : entry
+        )));
+      });
     }
+  }
+
+  async function openHandwritingConfirmation(files: File[]) {
+    clearPendingUploads();
+    const isPdfBatch = files.some((f) => fileExt(f.name) === "pdf" || f.type === "application/pdf");
+    const limited = isPdfBatch ? [files.find((f) => fileExt(f.name) === "pdf" || f.type === "application/pdf")!] : files.slice(0, MAX_NOTE_IMAGES);
+    if (!isPdfBatch && files.length > MAX_NOTE_IMAGES) {
+      setNotice(`单篇笔记最多合并 ${MAX_NOTE_IMAGES} 张手写照片，已载入前 ${MAX_NOTE_IMAGES} 张。`);
+    } else if (isPdfBatch && files.length > 1) {
+      setNotice("扫描 PDF 需单独识别，已先载入第一份 PDF。");
+    }
+
+    const queue = limited.map(buildUploadItem);
+    setPendingUploads(queue);
+    probeAndUpdateDimensions(queue);
+    setImportError("");
+    setCapsChecking(true);
+    try {
+      const caps = await api.noteImportCapabilities();
+      setImportCaps(caps);
+      const preferred: ImportEngineChoice = isPdfBatch
+        ? "deepseek_ocr"
+        : (caps.recommended_image_engine === "vision" ? "vision" : "deepseek_ocr");
+      setSelectedEngine(preferred);
+      setSelectedVisionRef(caps.vision_models[0]?.ref || "");
+    } catch (reason) {
+      setImportCaps(null);
+      setImportError(userMessageFor(reason, "暂时无法检查视觉模型与 DeepSeek OCR 配置状态。"));
+    } finally {
+      setCapsChecking(false);
+    }
+  }
+
+  function appendPendingImages(files: File[]) {
+    if (!files.length || pendingIsPdf) return;
+    const valid = files.filter((file) => OCR_IMAGE_EXTS.has(fileExt(file.name)) || file.type.startsWith("image/"));
+    if (!valid.length) return;
+    const remaining = Math.max(0, MAX_NOTE_IMAGES - pendingUploads.length);
+    if (remaining <= 0) {
+      setImportError(`单篇笔记最多合并 ${MAX_NOTE_IMAGES} 张手写照片。`);
+      return;
+    }
+    const additions = valid.slice(0, remaining).map(buildUploadItem);
+    setPendingUploads((current) => [...current, ...additions]);
+    probeAndUpdateDimensions(additions);
+    if (valid.length > remaining) {
+      setImportError(`已达到单篇 ${MAX_NOTE_IMAGES} 张上限，其余图片未加入。`);
+    } else {
+      setImportError("");
+    }
+  }
+
+  function movePendingUpload(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= pendingUploads.length) return;
+    setPendingUploads((current) => {
+      const copy = [...current];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  }
+
+  function removePendingUpload(id: string) {
+    setPendingUploads((current) => {
+      const found = current.find((entry) => entry.id === id);
+      if (found?.previewUrl) URL.revokeObjectURL(found.previewUrl);
+      return current.filter((entry) => entry.id !== id);
+    });
   }
 
   async function handleImportFiles(fileList: File[]) {
@@ -344,8 +563,9 @@ export function NotesPage() {
         }
         const prepared = normalizeImportedMarkdown(textFiles[0].name, raw);
         persistDraft(latestDraftRef.current);
-        clearOcrPreview();
+        clearProofreadState();
         setViewingNote(null);
+        setViewerAssetIndex(null);
         setPendingMarkdownImports(null);
         setDraft({
           ...emptyDraft,
@@ -381,16 +601,13 @@ export function NotesPage() {
         setError("选中的文本文件均为空，无法导入。");
       }
       if (ocrFiles.length > 0) {
-        void openOcrConfirmation(ocrFiles[0]);
+        void openHandwritingConfirmation(ocrFiles);
       }
       return;
     }
 
     if (ocrFiles.length > 0) {
-      if (ocrFiles.length > 1) {
-        setNotice(`已选中 ${ocrFiles.length} 份手写图片/扫描件，先逐份确认并校对「${ocrFiles[0].name}」。`);
-      }
-      void openOcrConfirmation(ocrFiles[0]);
+      void openHandwritingConfirmation(ocrFiles);
     }
   }
 
@@ -427,44 +644,81 @@ export function NotesPage() {
     }
   }
 
-  async function confirmOcrNoteImport() {
-    if (!pendingOcrFile || ocrRunning) return;
-    setOcrRunning(true);
-    setOcrError("");
+  async function confirmHandwritingTranscribe() {
+    if (!pendingUploads.length || transcribing) return;
+    setTranscribing(true);
+    setImportError("");
+    const scope = activeLibrary ? "library" : "global";
+    const files = pendingUploads.map((item) => item.file);
+    const isPdf = pendingIsPdf;
+    const pdfFilename = isPdf ? files[0].name : "";
     try {
-      const result = await api.ocrChatAttachment(pendingOcrFile, {
+      const result = await api.transcribeNoteFiles(files, {
+        engine: isPdf ? "deepseek_ocr" : selectedEngine,
+        provider: !isPdf && selectedEngine === "vision" ? (selectedVisionRef || undefined) : undefined,
+        scope,
         confirmed: true,
-        purpose: "rich_layout_recognition",
       });
-      const text = (result.attachment.text || "").trim();
-      const title = stripExt(pendingOcrFile.name);
-      const markdown = text.startsWith("# ") ? text : `# ${title}\n\n${text}`;
-      const ext = fileExt(pendingOcrFile.name);
-      const isImage = OCR_IMAGE_EXTS.has(ext) || pendingOcrFile.type.startsWith("image/");
-      const imageUrl = isImage ? URL.createObjectURL(pendingOcrFile) : null;
-
       persistDraft(latestDraftRef.current);
-      clearOcrPreview();
+      clearProofreadState();
       setViewingNote(null);
+      setViewerAssetIndex(null);
       setPendingMarkdownImports(null);
-      setOcrPreview({
-        filename: pendingOcrFile.name,
-        imageUrl,
-        isPdf: ext === "pdf" || pendingOcrFile.type === "application/pdf",
-        warnings: result.attachment.warnings || [],
+      setTranscriptionMeta({
+        engineUsed: result.engine_used,
+        modelLabel: result.model_label,
+        fallbackReason: result.fallback_reason || "",
+        isPdf,
+        pdfFilename,
+        warnings: result.quality?.warnings || [],
       });
       setDraft({
         ...emptyDraft,
-        scope: activeLibrary ? "library" : "global",
-        markdown,
+        scope,
+        markdown: result.markdown,
+        assets: result.assets || [],
       });
       setEditorMode("split");
-      setPendingOcrFile(null);
-      setNotice("DeepSeek OCR 已识别手写内容，请对照左侧原图校对公式与文字后保存。");
+      clearPendingUploads();
+      setNotice(
+        result.fallback_reason
+          ? result.fallback_reason
+          : result.engine_used === "vision"
+            ? `已通过视觉模型（${result.model_label}）完成防脑补转录，原图已关联留存，校对 [模糊] 处后即可保存。`
+            : "DeepSeek OCR 已识别手写内容，可对照原图校对公式，或点击「AI 看图复核公式」二次校对。",
+      );
     } catch (reason) {
-      setOcrError(userMessageFor(reason, "DeepSeek OCR 识别失败，请稍后重试。"));
+      setImportError(userMessageFor(reason, "手写笔记识别失败，请稍后重试。"));
     } finally {
-      setOcrRunning(false);
+      setTranscribing(false);
+    }
+  }
+
+  function jumpToNextUnclear() {
+    if (!draft) return;
+    if (editorMode === "preview") setEditorMode("split");
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      const from = el.selectionEnd ?? 0;
+      const range = findNextUnclearRange(draft.markdown, from);
+      if (!range) return;
+      el.focus();
+      el.setSelectionRange(range.start, range.end);
+      const beforeLines = draft.markdown.slice(0, range.start).split("\n").length;
+      const lineHeight = 24;
+      el.scrollTop = Math.max(0, (beforeLines - 4) * lineHeight);
+    });
+  }
+
+  function removeDraftAsset(asset: NoteAsset) {
+    if (!draft) return;
+    const nextAssets = draft.assets.filter((item) => item.asset_id !== asset.asset_id);
+    setDraft({ ...draft, assets: nextAssets });
+    setActiveDraftAssetIdx((idx) => Math.max(0, Math.min(idx, nextAssets.length - 1)));
+    // Best-effort cleanup if this asset isn't saved on any existing note
+    if (!draft.id) {
+      void api.deleteNoteAsset(asset.asset_id, asset.scope).catch(() => {});
     }
   }
 
@@ -474,11 +728,20 @@ export function NotesPage() {
     setError("");
     const snapshot = draft.markdown;
     try {
-      const result = await api.polishNoteFormula(draft.markdown);
+      const result = await api.polishNoteFormula(draft.markdown, {
+        provider: selectedVisionRef || undefined,
+        asset_ids: draft.assets.map((asset) => asset.asset_id),
+        scope: draft.scope,
+      });
       setPrePolishMarkdown(snapshot);
       setDraft((current) => (current ? { ...current, markdown: result.markdown } : current));
       setEditorMode("split");
-      setNotice("已完成公式与排版校对（仅修语法不改原意，可点击「撤回排版」还原）。");
+      setNotice(
+        result.mode_note
+          || (result.used_vision
+            ? "已结合原始手写照片完成看图校对与公式排版（可点击「撤回排版」还原）。"
+            : "已完成公式与排版校对（仅修语法不改原意，可点击「撤回排版」还原）。"),
+      );
     } catch (reason) {
       setError(userMessageFor(reason, "公式排版修正失败。"));
     } finally {
@@ -491,6 +754,17 @@ export function NotesPage() {
     setDraft({ ...draft, markdown: prePolishMarkdown });
     setPrePolishMarkdown(null);
     setNotice("已撤回刚才的公式排版修正。");
+  }
+
+  async function exportNoteMarkdown(item: PersonalKnowledgeItem) {
+    setError("");
+    try {
+      const exported = await api.exportSingleNote(item.id);
+      triggerMarkdownDownload(exported.filename || `${item.title}.md`, exported.content);
+      setNotice(`已导出电子版笔记「${exported.filename}」。`);
+    } catch (reason) {
+      setError(userMessageFor(reason, "导出笔记失败。"));
+    }
   }
 
   function practiceFromNote(title: string, content: string) {
@@ -515,6 +789,7 @@ export function NotesPage() {
           content: content.trim(),
           pinned: draft.pinned,
           references: draft.references,
+          assets: draft.assets,
         });
         savedItem = res.item || null;
       } else {
@@ -525,15 +800,19 @@ export function NotesPage() {
           content: content.trim(),
           pinned: draft.pinned,
           references: draft.references,
+          assets: draft.assets,
         });
         savedItem = res.item || null;
       }
       window.localStorage.removeItem(storageKeyFor(draft));
       latestDraftRef.current = null;
-      clearOcrPreview();
+      clearProofreadState();
       setDraft(null);
       setEditorMode("edit");
-      if (savedItem?.id) setViewingNote(savedItem);
+      if (savedItem?.id) {
+        setViewingNote(savedItem);
+        setViewerAssetIndex(null);
+      }
       setNotice("笔记已保存。");
       await loadNotes();
     } catch (reason) {
@@ -553,16 +832,31 @@ export function NotesPage() {
   }
 
   async function removeNote(item: PersonalKnowledgeItem) {
-    if (!(await confirm({ title: `删除笔记“${item.title}”？`, detail: "删除后无法恢复。", confirmLabel: "删除笔记", danger: true }))) return;
+    if (!(await confirm({ title: `删除笔记“${item.title}”？`, detail: "删除后正文与关联手写原图将无法恢复。", confirmLabel: "删除笔记", danger: true }))) return;
     try {
       await api.deleteMemoryKnowledge(item.id);
       window.localStorage.removeItem(storageKeyFor(item));
-      if (viewingNote?.id === item.id) setViewingNote(null);
+      if (viewingNote?.id === item.id) {
+        setViewingNote(null);
+        setViewerAssetIndex(null);
+      }
       await loadNotes();
     } catch (reason) {
       setError(userMessageFor(reason, "删除失败。"));
     }
   }
+
+  const canConfirmTranscribe = Boolean(
+    importCaps && (
+      pendingIsPdf
+        ? importCaps.ocr.available
+        : (selectedEngine === "vision" ? importCaps.vision_available : importCaps.ocr.available)
+    ),
+  );
+  const canVisualPolish = Boolean(draft && draft.assets.length > 0 && importCaps?.vision_available);
+  const activeDraftAsset = draft && draft.assets.length > 0
+    ? draft.assets[Math.min(activeDraftAssetIdx, draft.assets.length - 1)]
+    : null;
 
   return (
     <section className="page-scroll">
@@ -579,6 +873,19 @@ export function NotesPage() {
             const picked = Array.from(event.target.files || []);
             event.target.value = "";
             void handleImportFiles(picked);
+          }}
+        />
+        <input
+          ref={appendImagesInputRef}
+          type="file"
+          multiple
+          hidden
+          accept="image/png,image/jpeg,image/webp"
+          aria-label="继续添加手写照片"
+          onChange={(event) => {
+            const picked = Array.from(event.target.files || []);
+            event.target.value = "";
+            appendPendingImages(picked);
           }}
         />
         <header className="notes-header">
@@ -598,56 +905,162 @@ export function NotesPage() {
         {error && <div className="settings-error">{error}</div>}
         {notice && <div className="settings-notice"><Check size={16} />{notice}</div>}
 
-        {pendingOcrFile && (
+        {pendingUploads.length > 0 && (
           <section
             className="web-consent-card hitl-card pending"
-            data-state={ocrCapability && !ocrCapability.available ? "rejected" : "pending"}
+            data-state={importCaps && !canConfirmTranscribe ? "rejected" : "pending"}
             role="region"
-            aria-label="手写笔记 DeepSeek OCR 确认"
+            aria-label="手写笔记识别确认"
           >
             <header>
-              <span><ScanText size={15} />手写笔记 / 扫描件 DeepSeek OCR 识字</span>
+              <span><ScanText size={15} />{pendingIsPdf ? "扫描 PDF 识字确认" : `手写笔记识别确认（${pendingUploads.length}/${MAX_NOTE_IMAGES} 张）`}</span>
               <strong className="hitl-status-pill">
-                {ocrChecking
-                  ? "正在检查配置"
-                  : ocrCapability && !ocrCapability.available
-                    ? "需先配置 DeepSeek"
+                {capsChecking
+                  ? "正在检查引擎"
+                  : importCaps && !canConfirmTranscribe
+                    ? "需先配置识别模型"
                     : "需明确确认后上传"}
               </strong>
             </header>
-            {ocrChecking ? (
-              <p>正在检查 DeepSeek API Key 与 OCR 可用状态…</p>
-            ) : ocrCapability?.available ? (
-              <>
-                <p>
-                  确认后将把「{pendingOcrFile.name}」上传至 DeepSeek 官方接口（{ocrCapability.endpoint_host}）识别手写文字与数学公式。
-                  本地原图/PDF 不会被修改，识别结果会进入校对草稿（由你核对后再存入个人笔记，不会冒充原文证据）。
-                </p>
-                <blockquote>{pendingOcrFile.name}</blockquote>
-              </>
-            ) : ocrCapability ? (
-              <>
-                <p>{ocrCapability.reason}</p>
-                {ocrCapability.action && <p>{ocrCapability.action}</p>}
-              </>
+
+            {!pendingIsPdf && (
+              <ul className="note-shooting-tips" aria-label="提高手写识别准确率的拍摄建议">
+                <li><strong>垂直俯拍</strong>：光线均匀处正对纸面拍摄，避免倾斜变形和阴影反光。</li>
+                <li><strong>分半页特写</strong>：整页字小密集时，建议分上半页、下半页拍两张特写，多张将按顺序拼成一篇笔记。</li>
+                <li><strong>防脑补核对</strong>：视觉模型会自动用 <code>[模糊]</code> 标出看不清的字，不胡乱猜测，方便你逐处复核。</li>
+              </ul>
+            )}
+
+            <div className="note-import-queue" aria-label="待识别文件顺序">
+              {pendingUploads.map((item, idx) => (
+                <div key={item.id} className="note-import-queue-item">
+                  {item.previewUrl ? (
+                    <img src={item.previewUrl} alt={`待识别照片 ${idx + 1}：${item.file.name}`} className="note-import-queue-thumb" />
+                  ) : (
+                    <span className="note-import-queue-thumb" aria-hidden="true"><ScanText size={18} /></span>
+                  )}
+                  <div className="note-import-queue-meta">
+                    <strong>{pendingUploads.length > 1 ? `第 ${idx + 1} 张 · ${item.file.name}` : item.file.name}</strong>
+                    <small>
+                      {(item.file.size / 1024).toFixed(0)} KB
+                      {item.width && item.height ? ` · ${item.width}×${item.height}px` : ""}
+                    </small>
+                    {item.lowRes && (
+                      <span className="note-lowres-tag">
+                        <AlertTriangle size={12} />分辨率偏低（不足 {LOW_RES_THRESHOLD}px），若字小建议分半页近拍
+                      </span>
+                    )}
+                  </div>
+                  {!pendingIsPdf && (
+                    <div className="note-import-queue-actions">
+                      <IconButton label="上移" disabled={idx === 0 || transcribing} onClick={() => movePendingUpload(idx, -1)}>
+                        <ArrowUp size={14} />
+                      </IconButton>
+                      <IconButton label="下移" disabled={idx === pendingUploads.length - 1 || transcribing} onClick={() => movePendingUpload(idx, 1)}>
+                        <ArrowDown size={14} />
+                      </IconButton>
+                      <IconButton label="移除" disabled={transcribing} onClick={() => removePendingUpload(item.id)}>
+                        <X size={14} />
+                      </IconButton>
+                    </div>
+                  )}
+                </div>
+              ))}
+              {!pendingIsPdf && pendingUploads.length < MAX_NOTE_IMAGES && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={transcribing}
+                  onClick={() => appendImagesInputRef.current?.click()}
+                >
+                  <Plus size={14} />继续加图（如补拍下半页，还可加 {MAX_NOTE_IMAGES - pendingUploads.length} 张）
+                </button>
+              )}
+            </div>
+
+            {capsChecking ? (
+              <p>正在检查已配置的视觉模型与 DeepSeek OCR 可用状态…</p>
+            ) : importCaps ? (
+              <div className="note-engine-picker">
+                {!pendingIsPdf && (
+                  <label className={`note-engine-option ${selectedEngine === "vision" ? "active" : ""}`}>
+                    <input
+                      type="radio"
+                      name="note-import-engine"
+                      checked={selectedEngine === "vision"}
+                      disabled={!importCaps.vision_available || transcribing}
+                      onChange={() => setSelectedEngine("vision")}
+                    />
+                    <div>
+                      <strong>视觉模型防脑补转录（推荐抗潦草手写）</strong>
+                      <small>
+                        {importCaps.vision_available
+                          ? "支持识别连笔字迹与公式上下文，无法确认处自动标出 [模糊] 不瞎猜。"
+                          : "当前未配置支持视觉的多模态模型，可去设置添加，或先使用下方 DeepSeek OCR。"}
+                      </small>
+                      {importCaps.vision_available && importCaps.vision_models.length > 0 && selectedEngine === "vision" && (
+                        <select
+                          aria-label="选择视觉模型"
+                          className="note-engine-model-select"
+                          value={selectedVisionRef}
+                          disabled={transcribing}
+                          onChange={(e) => setSelectedVisionRef(e.target.value)}
+                        >
+                          {importCaps.vision_models.map((opt) => (
+                            <option key={opt.ref} value={opt.ref}>{opt.label}</option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  </label>
+                )}
+                <label className={`note-engine-option ${selectedEngine === "deepseek_ocr" || pendingIsPdf ? "active" : ""}`}>
+                  <input
+                    type="radio"
+                    name="note-import-engine"
+                    checked={pendingIsPdf || selectedEngine === "deepseek_ocr"}
+                    disabled={!importCaps.ocr.available || transcribing}
+                    onChange={() => setSelectedEngine("deepseek_ocr")}
+                  />
+                  <div>
+                    <strong>DeepSeek OCR（{pendingIsPdf ? "多页扫描 PDF 专用" : "快且省 · 擅长工整版面与表格"}）</strong>
+                    <small>
+                      {importCaps.ocr.available
+                        ? `上传至 DeepSeek 官方接口（${importCaps.ocr.endpoint_host}）；识别后支持一键看图复核公式。`
+                        : importCaps.ocr.reason}
+                    </small>
+                  </div>
+                </label>
+              </div>
             ) : null}
-            {ocrError && <p className="error-hint" role="alert">{ocrError}</p>}
+
+            <p>
+              本地原文件不会被改动；手写原图会私有留存在当前笔记附件中供随时对照（删除笔记时同步清理），识别结果仅存入个人笔记，不会冒充教材原文证据。
+            </p>
+            {hasLowResPending && (
+              <p className="error-hint">提示：队列中存在分辨率偏低的图片，仍可继续识别，但建议核对公式下标与符号。</p>
+            )}
+            {importError && <p className="error-hint" role="alert">{importError}</p>}
+
             <footer>
-              <button type="button" className="quiet-button" disabled={ocrRunning} onClick={() => setPendingOcrFile(null)}>
+              <button type="button" className="quiet-button" disabled={transcribing} onClick={clearPendingUploads}>
                 取消
               </button>
-              {ocrCapability?.available ? (
+              {canConfirmTranscribe ? (
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={ocrRunning || ocrChecking}
-                  onClick={() => void confirmOcrNoteImport()}
+                  disabled={transcribing || capsChecking}
+                  onClick={() => void confirmHandwritingTranscribe()}
                 >
-                  <ScanText size={15} />{ocrRunning ? "正在识别手写内容…" : "确认并 OCR 识字"}
+                  <ScanText size={15} />
+                  {transcribing
+                    ? (pendingUploads.length > 1 ? `正在依次识别并合并 ${pendingUploads.length} 张…` : "正在识别手写内容…")
+                    : (pendingIsPdf || selectedEngine === "deepseek_ocr" ? "确认并 OCR 识字" : "确认并开始防脑补转录")}
                 </button>
-              ) : ocrCapability && !ocrCapability.available ? (
+              ) : importCaps && !canConfirmTranscribe ? (
                 <button type="button" className="primary-button" onClick={openModelsSettings}>
-                  去设置 DeepSeek
+                  去设置配置模型
                 </button>
               ) : null}
             </footer>
@@ -690,10 +1103,10 @@ export function NotesPage() {
         )}
 
         {draft && (
-          <section className={`note-editor ${editorMode === "split" ? "is-split" : ""} ${ocrPreview ? "has-ocr-source" : ""}`}>
+          <section className={`note-editor ${editorMode === "split" ? "is-split" : ""} ${(draft.assets.length > 0 || transcriptionMeta) ? "has-ocr-source" : ""}`}>
             <header className="note-editor-toolbar">
               <div className="note-editor-heading">
-                <span>{ocrPreview ? "手写 OCR 校对草稿" : draft.id ? "编辑笔记" : "写笔记"}</span>
+                <span>{transcriptionMeta ? (transcriptionMeta.engineUsed === "vision" ? "手写防脑补校对草稿" : "手写 OCR 校对草稿") : draft.id ? "编辑笔记" : "写笔记"}</span>
                 <h3>{draftTitle || "无标题笔记"}</h3>
               </div>
               <div className="note-editor-toolbar-actions">
@@ -712,10 +1125,11 @@ export function NotesPage() {
                   className="quiet-button"
                   type="button"
                   disabled={polishing || working || !draft.markdown.trim()}
-                  title="仅修 OCR 错别字与 KaTeX 公式语法，不改动原意"
+                  title={canVisualPolish ? "将原始手写照片与当前草稿一起交给视觉模型复核错字与公式" : "仅修错别字与 KaTeX 公式语法，保留 [模糊] 不改动原意"}
                   onClick={() => void polishDraftFormulas()}
                 >
-                  <Sparkles size={14} />{polishing ? "正在校对公式…" : "AI 修正公式排版"}
+                  <Sparkles size={14} />
+                  {polishing ? "正在校对公式…" : (canVisualPolish ? "AI 看图复核公式" : "AI 修正公式排版")}
                 </button>
                 {prePolishMarkdown !== null && (
                   <button className="quiet-button" type="button" onClick={undoPolish}>
@@ -726,21 +1140,83 @@ export function NotesPage() {
               </div>
             </header>
 
-            {ocrPreview && (
-              <div className={`note-ocr-source ${ocrZoomed ? "zoomed" : ""}`}>
-                <div className="note-ocr-source-head">
-                  <span><ScanText size={14} />原件对照：{ocrPreview.filename}</span>
-                  {ocrPreview.imageUrl && (
-                    <button type="button" className="quiet-button" onClick={() => setOcrZoomed((z) => !z)}>
-                      {ocrZoomed ? <><Minimize2 size={13} />收起原图</> : <><Maximize2 size={13} />放大原图</>}
-                    </button>
+            {liveQuality && (transcriptionMeta || liveQuality.unclearCount > 0) && (
+              <div
+                className={
+                  liveQuality.level === "high"
+                    ? "note-quality-banner note-quality-high"
+                    : liveQuality.level === "review"
+                      ? "note-quality-banner note-quality-review"
+                      : "note-quality-banner note-quality-low"
+                }
+                role="status"
+                aria-label="识别质量校对提示"
+              >
+                <div>
+                  <strong>
+                    {liveQuality.level === "high" ? "识别清晰" : liveQuality.level === "review" ? "建议重点复核" : "建议对照原图仔细核对"}
+                    {transcriptionMeta ? ` · ${transcriptionMeta.modelLabel}` : ""}
+                  </strong>
+                  <span>{liveQuality.summary}</span>
+                  {(transcriptionMeta?.warnings || []).length > 0 && (
+                    <small>{transcriptionMeta!.warnings.join("；")}</small>
                   )}
                 </div>
-                {ocrPreview.imageUrl ? (
-                  <img src={ocrPreview.imageUrl} alt={`手写原图：${ocrPreview.filename}`} className="note-ocr-thumb" />
+                {liveQuality.unclearCount > 0 && (
+                  <button type="button" className="quiet-button" onClick={jumpToNextUnclear}>
+                    跳到下一处 [模糊]（{liveQuality.unclearCount}）
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(activeDraftAsset || transcriptionMeta?.isPdf) && (
+              <div className={`note-ocr-source ${assetZoomed ? "zoomed" : ""}`}>
+                <div className="note-ocr-source-head">
+                  <span>
+                    <ScanText size={14} />
+                    {activeDraftAsset
+                      ? `手写原图对照（${Math.min(activeDraftAssetIdx + 1, draft.assets.length)}/${draft.assets.length}）：${activeDraftAsset.filename}`
+                      : `扫描 PDF 原件：${transcriptionMeta?.pdfFilename}`}
+                  </span>
+                  {activeDraftAsset && (
+                    <div>
+                      <button type="button" className="quiet-button" onClick={() => setAssetZoomed((z) => !z)}>
+                        {assetZoomed ? <><Minimize2 size={13} />收起原图</> : <><Maximize2 size={13} />放大原图</>}
+                      </button>
+                      <button type="button" className="quiet-button" onClick={() => removeDraftAsset(activeDraftAsset)}>
+                        <Trash2 size={13} />移除此图
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {activeDraftAsset ? (
+                  <>
+                    <img
+                      src={api.noteAssetUrl(activeDraftAsset.asset_id, activeDraftAsset.scope)}
+                      alt={`手写原图：${activeDraftAsset.filename}`}
+                      className="note-ocr-thumb"
+                    />
+                    {draft.assets.length > 1 && (
+                      <div className="note-ocr-gallery" role="tablist" aria-label="切换手写原图">
+                        {draft.assets.map((asset, idx) => (
+                          <button
+                            key={asset.asset_id}
+                            type="button"
+                            role="tab"
+                            aria-selected={idx === activeDraftAssetIdx}
+                            className={`note-ocr-gallery-item ${idx === activeDraftAssetIdx ? "active" : ""}`}
+                            onClick={() => setActiveDraftAssetIdx(idx)}
+                          >
+                            第 {idx + 1} 张 · {asset.filename}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <p className="note-ocr-pdf-hint">
-                    已从扫描 PDF「{ocrPreview.filename}」提取文字与公式{ocrPreview.warnings.includes("ocr_page_truncated") ? "（部分超长页已截断）" : ""}，请核对下方 Markdown 并保存。
+                    已从扫描 PDF「{transcriptionMeta?.pdfFilename}」提取文字与公式，请核对下方 Markdown 并保存。
                   </p>
                 )}
               </div>
@@ -749,6 +1225,7 @@ export function NotesPage() {
             <div className={editorMode === "split" ? "note-editor-body mode-split" : "note-editor-body"}>
               {editorMode !== "preview" && (
                 <textarea
+                  ref={textareaRef}
                   aria-label="笔记正文"
                   className="note-body"
                   autoFocus
@@ -761,9 +1238,7 @@ export function NotesPage() {
               )}
               {editorMode !== "edit" && (
                 <article className="note-preview reader-prose" aria-label="笔记实时预览">
-                  <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>
-                    {normalizeMathDelimiters(draft.markdown || "*还没有内容。*")}
-                  </ReactMarkdown>
+                  <NoteMarkdownPreview markdown={draft.markdown || "*还没有内容。*"} />
                 </article>
               )}
             </div>
@@ -783,7 +1258,7 @@ export function NotesPage() {
                 </details>
               )}
               <span className={"note-editor-hint " + (draftContentLength > MAX_NOTE_CONTENT_LENGTH ? "over-limit" : "")}>
-                {draftContentLength >= 4000 ? `${draftContentLength}/${MAX_NOTE_CONTENT_LENGTH}` : "已自动暂存 · Ctrl+\\ 分栏"}
+                {draftContentLength >= 15000 ? `${draftContentLength}/${MAX_NOTE_CONTENT_LENGTH}` : "已自动暂存 · Ctrl+\\ 分栏"}
               </span>
               <button className="primary-button" title="Ctrl+Enter 保存" disabled={working || draftContentLength > MAX_NOTE_CONTENT_LENGTH} onClick={() => void saveNote()}>
                 <Check size={16} />保存笔记
@@ -800,19 +1275,55 @@ export function NotesPage() {
                 <h3><MathText text={viewingNote.title} /></h3>
               </div>
               <div className="note-reader-actions">
+                <button className="quiet-button" type="button" onClick={() => void exportNoteMarkdown(viewingNote)}>
+                  <Download size={15} />导出 .md
+                </button>
                 <button className="quiet-button" type="button" onClick={() => practiceFromNote(viewingNote.title, viewingNote.content)}>
                   <Sparkles size={15} />基于这篇笔记出题
                 </button>
                 <button className="quiet-button" type="button" onClick={() => startEdit(viewingNote)}>
                   <Pencil size={15} />编辑笔记
                 </button>
-                <IconButton label="关闭阅读视图" onClick={() => setViewingNote(null)}><X size={18} /></IconButton>
+                <IconButton label="关闭阅读视图" onClick={() => { setViewingNote(null); setViewerAssetIndex(null); }}><X size={18} /></IconButton>
               </div>
             </header>
+
+            {(viewingNote.assets || []).length > 0 && (
+              <section className="note-reader-assets" aria-label="关联手写原图">
+                <div className="note-reader-assets-head">
+                  <span><ImageIcon size={14} />手写原图（{viewingNote.assets!.length} 张，点击放大对照）</span>
+                  {viewerAssetIndex !== null && (
+                    <button type="button" className="quiet-button" onClick={() => setViewerAssetIndex(null)}>
+                      <Minimize2 size={13} />收起大图
+                    </button>
+                  )}
+                </div>
+                <div className="note-reader-assets-grid">
+                  {viewingNote.assets!.map((asset, idx) => (
+                    <button
+                      key={asset.asset_id}
+                      type="button"
+                      className={`note-reader-asset-card ${viewerAssetIndex === idx ? "active" : ""}`}
+                      onClick={() => setViewerAssetIndex(viewerAssetIndex === idx ? null : idx)}
+                    >
+                      <img src={api.noteAssetUrl(asset.asset_id, asset.scope)} alt={`关联手写原图：${asset.filename}`} />
+                      <span>第 {idx + 1} 张 · {asset.filename}</span>
+                    </button>
+                  ))}
+                </div>
+                {viewerAssetIndex !== null && viewingNote.assets![viewerAssetIndex] && (
+                  <div className="note-reader-asset-lightbox">
+                    <img
+                      src={api.noteAssetUrl(viewingNote.assets![viewerAssetIndex].asset_id, viewingNote.assets![viewerAssetIndex].scope)}
+                      alt={`放大查看手写原图：${viewingNote.assets![viewerAssetIndex].filename}`}
+                    />
+                  </div>
+                )}
+              </section>
+            )}
+
             <div className="note-preview reader-prose">
-              <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>
-                {normalizeMathDelimiters(viewingNote.content)}
-              </ReactMarkdown>
+              <NoteMarkdownPreview markdown={viewingNote.content} />
             </div>
             {(viewingNote.references || []).length > 0 && (
               <footer className="note-reader-footer">
@@ -844,10 +1355,16 @@ export function NotesPage() {
                     onClick={() => {
                       setDraft(null);
                       setViewingNote(item);
+                      setViewerAssetIndex(null);
                     }}
                   >
                     <h3><MathText text={item.title} /></h3>
                   </button>
+                  {(item.assets || []).length > 0 && (
+                    <span className="note-card-assets-badge">
+                      <ImageIcon size={12} />含 {item.assets!.length} 张原图
+                    </span>
+                  )}
                   <span className="note-item-meta">{item.scope === "global" ? "全局" : "本资料库"}</span>
                 </div>
                 <p
@@ -855,6 +1372,7 @@ export function NotesPage() {
                   onClick={() => {
                     setDraft(null);
                     setViewingNote(item);
+                    setViewerAssetIndex(null);
                   }}
                 >
                   <MathText text={item.content} />
@@ -877,6 +1395,7 @@ export function NotesPage() {
                 <div className="note-item-actions">
                   <small>更新于 {new Date(item.updated_at).toLocaleString("zh-CN")}</small>
                   <div>
+                    <IconButton label="导出 .md" onClick={() => void exportNoteMarkdown(item)}><Download size={16} /></IconButton>
                     <IconButton label="基于此笔记出题" onClick={() => practiceFromNote(item.title, item.content)}><Sparkles size={16} /></IconButton>
                     <IconButton label="编辑" onClick={() => startEdit(item)}><Pencil size={16} /></IconButton>
                     <IconButton label="删除" onClick={() => void removeNote(item)}><Trash2 size={16} /></IconButton>
@@ -889,7 +1408,7 @@ export function NotesPage() {
               : (
                 <EmptyState
                   title="还没有笔记"
-                  description="记录你的思考、公式推导和手写笔记拍照识字。笔记可关联资料，也能一键生成自测题。"
+                  description="记录你的思考、公式推导和手写笔记拍照识字。笔记可关联资料、保留手写原图并导出 Markdown，也能一键生成自测题。"
                   state="journaling"
                   action={
                     <div className="library-empty-actions">
