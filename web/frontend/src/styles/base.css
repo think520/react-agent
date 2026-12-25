@@ -189,8 +189,9 @@ kbd { color: var(--faint); font-family: inherit; font-size: 12px; }
 .message-references { display: flex; max-width: 82%; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
 .message-references button { display: inline-flex; min-width: 0; max-width: 230px; min-height: 26px; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 6px; padding: 0 7px; background: transparent; color: var(--muted); font-size: 12px; }
 .message-references button:hover { border-color: rgba(27,54,93,.2); color: var(--blue); }
-.message-references button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.message-references button small { color: var(--faint); }
+.message-references button svg { flex-shrink: 0; }
+.message-references button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-references button small { flex-shrink: 0; color: var(--faint); white-space: nowrap; }
 .assistant-message { margin-bottom: var(--space-6); }
 .assistant-message.failed { border-left: 2px solid var(--danger); padding-left: 16px; }
 .assistant-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; color: var(--blue); font-size: 13px; font-weight: 700; }
