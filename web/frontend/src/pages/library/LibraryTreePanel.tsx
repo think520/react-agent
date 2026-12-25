@@ -140,18 +140,17 @@ export function LibraryTreePanel(props: LibraryTreePanelProps) {
     />
     {collection === "material" && (
       <details className="library-organize">
-        <summary>整理建议</summary>
+        <summary>整理建议{organizeProposals?.length ? `（${organizeProposals.length} 组）` : ""}</summary>
         <div>
-          {organizeProposals === null ? (
-            <>
-              <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadOrganizeProposals()}>
-                看看有什么可以整理的
-              </button>
-              <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadAiProposals()}>
-                让 AI 归类
-              </button>
-            </>
-          ) : organizeProposals.length === 0 ? (
+          <div className="migration-actions">
+            <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadOrganizeProposals()}>
+              {organizeProposals === null ? "看看有什么可以整理的" : "规则检查"}
+            </button>
+            <button className="quiet-button" type="button" disabled={organizeBusy} onClick={() => void loadAiProposals()}>
+              让 AI 归类
+            </button>
+          </div>
+          {organizeProposals === null ? null : organizeProposals.length === 0 ? (
             <p className="text-faint">资料库已经很整齐了。</p>
           ) : (
             <>
@@ -162,8 +161,8 @@ export function LibraryTreePanel(props: LibraryTreePanelProps) {
                   ? "模型这次没能参与，下面是规则建议 —— 执行前由你确认，执行后可一键撤销。"
                   : "规则建议 —— 执行前由你确认，执行后可一键撤销。"}
             </p>
-            {organizeProposals.map((proposal) => (
-              <div key={proposal.kind}>
+            {organizeProposals.map((proposal, idx) => (
+              <div key={`${proposal.kind}:${proposal.suggested_folder}:${idx}`}>
                 <strong>{proposal.title}（{proposal.items.length} 份）</strong>
                 <p>{proposal.reason}</p>
                 <ul>

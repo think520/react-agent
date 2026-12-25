@@ -74,19 +74,25 @@ def to_web_events(event: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
 
     if event_type == TOOL_START:
         tool_name = str(event.get("tool_name", ""))
-        return [("status", {
+        payload: dict[str, Any] = {
             "phase": "running",
             "message": _TOOL_STATUS.get(tool_name, "正在处理"),
             "tool_name": tool_name,
-        })]
+        }
+        if event.get("tool_call_id"):
+            payload["tool_call_id"] = str(event["tool_call_id"])
+        return [("status", payload)]
 
     if event_type == TOOL_END:
-        web_events: list[tuple[str, dict[str, Any]]] = [("status", {
+        end_payload: dict[str, Any] = {
             "phase": "completed" if event.get("ok") else "failed",
             "message": _TOOL_COMPLETED_STATUS.get(str(event.get("tool_name") or ""), "处理完成") if event.get("ok") else "处理失败",
             "tool_name": event.get("tool_name"),
             "elapsed": event.get("elapsed"),
-        })]
+        }
+        if event.get("tool_call_id"):
+            end_payload["tool_call_id"] = str(event["tool_call_id"])
+        web_events: list[tuple[str, dict[str, Any]]] = [("status", end_payload)]
         for artifact in event.get("artifacts") or []:
             artifact_type = artifact.get("type")
             # 2026-10-17 死代码清理：practice / learning_update 这两个类型全仓库没有生产者

@@ -33,6 +33,7 @@ import yaml
 from core.db import (
     backup_sqlite,
     clear_schema_migrated_cache,
+    close_all_connections,
     integrity_check_sqlite,
     remove_sqlite_sidecars,
 )
@@ -60,8 +61,9 @@ LIBRARY_META_FILES = (
     "checkpoint.json",
     "sync_state.json",
     "import_report.json",
-    "embedding_signature.json",
 )
+
+MAX_RESTORE_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB safety cap against zip bombs
 
 LIBRARY_META_DIRS = (
     "archive",
@@ -156,58 +158,156 @@ def _normalize_knowledge_db_paths(db_path: Path, workspace_root: Path) -> None:
     conn = sqlite3.connect(str(db_path))
     try:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "documents" not in tables:
-            return
-        rows = conn.execute("SELECT id, path FROM documents WHERE path IS NOT NULL AND path != ''").fetchall()
-        updates: list[tuple[str, str]] = []
         root_resolved = workspace_root.resolve()
-        for doc_id, stored_path in rows:
-            raw = str(stored_path or "")
-            if not raw:
+        for table, id_col in (("documents", "id"), ("directory_entries", "document_id")):
+            if table not in tables:
                 continue
-            candidate = Path(raw)
-            if candidate.is_absolute():
-                try:
-                    rel = candidate.resolve().relative_to(root_resolved).as_posix()
-                    updates.append((rel, doc_id))
-                except ValueError:
-                    # External file outside library: strip machine path, keep filename only if not portable
+            rows = conn.execute(
+                f"SELECT {id_col}, path FROM {table} WHERE path IS NOT NULL AND path != ''"
+            ).fetchall()
+            updates: list[tuple[str, str]] = []
+            for row_id, stored_path in rows:
+                raw = str(stored_path or "")
+                if not raw:
                     continue
-            else:
-                updates.append((raw.replace("\\", "/"), doc_id))
-        if updates:
-            conn.executemany("UPDATE documents SET path = ? WHERE id = ?", updates)
-            conn.commit()
+                candidate = Path(raw)
+                if candidate.is_absolute():
+                    try:
+                        rel = candidate.resolve().relative_to(root_resolved).as_posix()
+                        updates.append((rel, row_id))
+                    except ValueError:
+                        continue
+                else:
+                    updates.append((raw.replace("\\", "/"), row_id))
+            if updates:
+                conn.executemany(f"UPDATE {table} SET path = ? WHERE {id_col} = ?", updates)
+        conn.commit()
     finally:
         conn.close()
 
 
 def _rebase_knowledge_db_paths(db_path: Path, target_root: Path) -> None:
-    """Rebase portable relative POSIX paths in restored ``knowledge.db`` to ``target_root``."""
+    """Rebase portable relative paths and reset vector status on restored ``knowledge.db``.
+
+    ``qdrant/`` is excluded from backups as a rebuildable index, so restored
+    documents MUST be marked ``vector_status = 'pending'`` to ensure
+    ``backfill_vectors`` rebuilds semantic search instead of silently querying
+    an empty Qdrant collection.
+    """
     if not db_path.is_file():
         return
     conn = sqlite3.connect(str(db_path))
     try:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "documents" not in tables:
-            return
-        rows = conn.execute("SELECT id, path FROM documents WHERE path IS NOT NULL AND path != ''").fetchall()
-        updates: list[tuple[str, str]] = []
         target_resolved = target_root.resolve()
-        for doc_id, stored_path in rows:
-            raw = str(stored_path or "")
-            if not raw:
+        for table, id_col in (("documents", "id"), ("directory_entries", "document_id")):
+            if table not in tables:
                 continue
-            if os.path.isabs(raw) or re.match(r"^[A-Za-z]:", raw):
-                continue
-            candidate = (target_resolved / Path(raw)).resolve()
-            if _is_within(candidate, target_resolved):
-                updates.append((str(candidate), doc_id))
-        if updates:
-            conn.executemany("UPDATE documents SET path = ? WHERE id = ?", updates)
-            conn.commit()
+            rows = conn.execute(
+                f"SELECT {id_col}, path FROM {table} WHERE path IS NOT NULL AND path != ''"
+            ).fetchall()
+            updates: list[tuple[str, str]] = []
+            for row_id, stored_path in rows:
+                raw = str(stored_path or "")
+                if not raw:
+                    continue
+                if os.path.isabs(raw) or re.match(r"^[A-Za-z]:", raw):
+                    continue
+                candidate = (target_resolved / Path(raw)).resolve()
+                if _is_within(candidate, target_resolved):
+                    updates.append((str(candidate), row_id))
+            if updates:
+                conn.executemany(f"UPDATE {table} SET path = ? WHERE {id_col} = ?", updates)
+
+        if "documents" in tables:
+            doc_cols = {row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()}
+            reset_parts: list[str] = []
+            if "vector_status" in doc_cols:
+                reset_parts.append("vector_status = 'pending'")
+            if "vector_indexed_hash" in doc_cols:
+                reset_parts.append("vector_indexed_hash = NULL")
+            if "vector_error" in doc_cols:
+                reset_parts.append("vector_error = NULL")
+            if reset_parts:
+                conn.execute(f"UPDATE documents SET {', '.join(reset_parts)}")
+        conn.commit()
     finally:
         conn.close()
+
+
+def _sanitize_restored_source_roots(store_dir: Path, target_root: Path) -> None:
+    """Drop stale machine-specific external roots from ``source_roots.json`` on cross-path restore."""
+    roots_file = store_dir / "source_roots.json"
+    if not roots_file.is_file():
+        return
+    try:
+        payload = json.loads(roots_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(payload, dict):
+        return
+
+    changed = False
+    raw_course_dirs = payload.get("course_dirs")
+    if isinstance(raw_course_dirs, list):
+        kept_courses: list[str] = []
+        for entry in raw_course_dirs:
+            raw_path = str(entry or "").strip()
+            if not raw_path:
+                continue
+            p = Path(raw_path)
+            if not p.is_absolute():
+                kept_courses.append(raw_path)
+            elif _is_within(p, target_root) or p.is_dir():
+                kept_courses.append(raw_path)
+            else:
+                # Re-map inside target if a sibling subfolder with the same name exists.
+                candidate = target_root / p.name
+                if candidate.is_dir():
+                    kept_courses.append(str(candidate))
+        if kept_courses != raw_course_dirs:
+            payload["course_dirs"] = kept_courses
+            changed = True
+
+    raw_vault = payload.get("vault_path")
+    if isinstance(raw_vault, str) and raw_vault.strip():
+        vault_p = Path(raw_vault.strip())
+        if vault_p.is_absolute() and not _is_within(vault_p, target_root) and not vault_p.is_dir():
+            payload["vault_path"] = None
+            changed = True
+
+    if changed:
+        roots_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _stream_hash_zip_member(zf: zipfile.ZipFile, member: str, max_remaining: int) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    total = 0
+    with zf.open(member, "r") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_remaining:
+                raise ValueError("backup_uncompressed_limit_exceeded")
+            digest.update(chunk)
+    return total, digest.hexdigest()
+
+
+def _stream_extract_zip_member(zf: zipfile.ZipFile, member: str, dest: Path, max_remaining: int) -> int:
+    total = 0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with zf.open(member, "r") as src, dest.open("wb") as dst:
+        while True:
+            chunk = src.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_remaining:
+                raise ValueError("backup_uncompressed_limit_exceeded")
+            dst.write(chunk)
+    return total
 
 
 def _count_sqlite_rows(db_path: Path, table: str) -> int:
@@ -598,10 +698,15 @@ class BackupService:
                     )
 
                 mismatched: list[str] = []
+                total_uncompressed = 0
                 for rel, expected in declared_map.items():
-                    data = zf.read(rel)
-                    actual_sha = hashlib.sha256(data).hexdigest()
-                    if len(data) != int(expected.get("size", -1)) or actual_sha != str(expected.get("sha256") or ""):
+                    remaining = MAX_RESTORE_UNCOMPRESSED_BYTES - total_uncompressed
+                    try:
+                        actual_size, actual_sha = _stream_hash_zip_member(zf, rel, remaining)
+                    except ValueError:
+                        return _err("备份包解压体积超出安全上限，已拒绝处理", code="backup_too_large")
+                    total_uncompressed += actual_size
+                    if actual_size != int(expected.get("size", -1)) or actual_sha != str(expected.get("sha256") or ""):
                         mismatched.append(rel)
                 if mismatched:
                     return _err(
@@ -617,7 +722,7 @@ class BackupService:
                     if rel_db not in declared_map:
                         return _err(f"清单声明的数据库不存在于备份中：{rel_db}", code="backup_corrupt")
                     out_db = temp_dir / Path(rel_db).name
-                    out_db.write_bytes(zf.read(rel_db))
+                    _stream_extract_zip_member(zf, rel_db, out_db, MAX_RESTORE_UNCOMPRESSED_BYTES)
                     ok_db, detail = integrity_check_sqlite(str(out_db))
                     if not ok_db:
                         return _err(
@@ -700,6 +805,7 @@ class BackupService:
         moved_to_target = False
         try:
             # Stage extract & prepare library directory before touching live locations
+            total_extracted = 0
             with zipfile.ZipFile(archive_path, "r") as zf:
                 for info in zf.infolist():
                     if info.is_dir() or info.filename == MANIFEST_FILENAME:
@@ -707,20 +813,24 @@ class BackupService:
                     out = (staging / info.filename).resolve()
                     if not _is_within(out, staging):
                         raise ValueError(f"Unsafe archive path: {info.filename}")
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    out.write_bytes(zf.read(info.filename))
+                    remaining = MAX_RESTORE_UNCOMPRESSED_BYTES - total_extracted
+                    total_extracted += _stream_extract_zip_member(zf, info.filename, out, remaining)
 
             staged_lib = staging / "library"
             if not staged_lib.is_dir():
                 raise ValueError("备份中缺少 library 目录")
 
             storage_rel = str(verified.get("storage_dir") or ".bobodan")
-            staged_kb_db = staged_lib / storage_rel / "knowledge.db"
+            staged_store_dir = staged_lib / storage_rel
+            staged_kb_db = staged_store_dir / "knowledge.db"
             if staged_kb_db.is_file():
                 _rebase_knowledge_db_paths(staged_kb_db, target)
                 ok_db, detail = integrity_check_sqlite(str(staged_kb_db))
                 if not ok_db:
                     raise sqlite3.DatabaseError(f"knowledge.db rebase verification failed: {detail}")
+            # Remove stale vector signature (qdrant/ is excluded from backups) and stale external roots
+            (staged_store_dir / "embedding_signature.json").unlink(missing_ok=True)
+            _sanitize_restored_source_roots(staged_store_dir, target)
 
             descriptor_path = staged_lib / LIBRARY_DESCRIPTOR
             if descriptor_path.is_file() and new_library_id:
@@ -743,6 +853,11 @@ class BackupService:
             # Restore optional global stores (NEVER touches provider.json)
             restored_global: list[str] = []
             if apply_global:
+                from service.memory_consolidation import cancel_all_scheduled
+
+                cancel_all_scheduled()
+                clear_retrieval_cache()
+                close_all_connections(str(self.home))
                 self.home.mkdir(parents=True, exist_ok=True)
                 staged_global = staging / "global"
                 if staged_global.is_dir():
@@ -805,6 +920,7 @@ class BackupService:
             # Full rollback: restore target, global stores, and libraries.json to exact pre-restore state
             clear_retrieval_cache()
             clear_schema_migrated_cache()
+            close_all_connections()
 
             if moved_to_target and target.exists():
                 shutil.rmtree(target, ignore_errors=True)

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -16,6 +17,8 @@ from web.backend.deps import get_library_service, get_workspace, reset_dependenc
 from web.backend.errors import APIError, unwrap_service_result
 
 router = APIRouter()
+
+MAX_BACKUP_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MiB upload cap
 
 
 class CreateBackupRequest(BaseModel):
@@ -49,12 +52,20 @@ async def _write_upload_to_temp(upload: UploadFile) -> Path:
     fd, raw_path = tempfile.mkstemp(prefix="bobodan-backup-upload-", suffix=".zip")
     os.close(fd)
     temp_path = Path(raw_path)
+    written = 0
     try:
         with temp_path.open("wb") as handle:
             while True:
                 chunk = await upload.read(65536)
                 if not chunk:
                     break
+                written += len(chunk)
+                if written > MAX_BACKUP_UPLOAD_BYTES:
+                    raise APIError(
+                        413,
+                        "backup_too_large",
+                        "上传的备份包超过 512 MB 上限；大体积备份请使用本机已保存备份或命令行恢复。",
+                    )
                 handle.write(chunk)
     except Exception:
         temp_path.unlink(missing_ok=True)
@@ -115,7 +126,7 @@ async def verify_backup(
         else:
             raise APIError(400, "invalid_request", "请上传备份文件或指定 backup_id。")
 
-        result = unwrap_service_result(service.verify_backup(str(target_archive)))
+        result = unwrap_service_result(await run_in_threadpool(service.verify_backup, str(target_archive)))
         return {key: value for key, value in result.items() if key != "ok"}
     finally:
         if temp_path is not None:
@@ -146,7 +157,8 @@ async def restore_backup(
             raise APIError(400, "invalid_request", "请上传备份文件或指定 backup_id。")
 
         result = unwrap_service_result(
-            service.restore_backup(
+            await run_in_threadpool(
+                service.restore_backup,
                 str(target_archive),
                 target_dir,
                 restore_global=restore_global,

@@ -12,6 +12,7 @@ import {} from "./LibraryTreePanel";
 import {} from "./LibraryHeader";
 import { createLibraryMaterialActions } from "./libraryActions";
 import { EmptyState, formatRelativeDate } from "../../components/common";
+import { MathText } from "../../components/MathText";
 import {} from "../../lib/api";
 import type {} from "../../lib/api";
 import { DocumentReader } from "../../components/DocumentReader";
@@ -34,6 +35,7 @@ export interface LibraryReadingAreaProps {
   searchParams: URLSearchParams;
   setError: (value: string) => void;
   setSections: (value: DocumentSection[]) => void;
+  onDocumentUpdated?: (document: DocumentSummary) => void;
   readerReloadToken: number;
   askAboutDocument: MaterialActions["askAboutDocument"];
   setEditingDocumentId: Dispatch<SetStateAction<string | null>>;
@@ -95,6 +97,7 @@ export function LibraryReadingArea(props: LibraryReadingAreaProps) {
     searchParams,
     setError,
     setSections,
+    onDocumentUpdated,
     readerReloadToken,
     tabsReady = true,
   } = props;
@@ -256,7 +259,7 @@ export function LibraryReadingArea(props: LibraryReadingAreaProps) {
           </details>
         )}
       </div>}
-      {selected.summary && <p>{selected.summary}</p>}
+      {selected.summary && <p><MathText text={selected.summary} /></p>}
     </header>}
     {selected && (
       <DocumentReader
@@ -268,6 +271,7 @@ export function LibraryReadingArea(props: LibraryReadingAreaProps) {
         scrollRef={readerScrollRef}
         onError={setError}
         onSectionsLoaded={setSections}
+        onDocumentUpdated={onDocumentUpdated}
         reloadToken={readerReloadToken}
       />
     )}

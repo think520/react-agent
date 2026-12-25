@@ -557,6 +557,12 @@ export function LibraryPage() {
               searchParams={searchParams}
               setError={setError}
               setSections={setSections}
+              onDocumentUpdated={(updated) => {
+                setDocuments((current) => current.map((doc) => (
+                  doc.document_id === updated.document_id ? { ...doc, ...updated } : doc
+                )));
+                void Promise.all([loadTree(), loadDocuments()]);
+              }}
               readerReloadToken={readerReloadToken}
               askAboutDocument={askAboutDocument}
               setEditingDocumentId={setEditingDocumentId}

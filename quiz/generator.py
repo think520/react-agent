@@ -22,6 +22,7 @@ WRONG_ANSWER_VARIANT_PROMPT = """你是一个错题变式生成器。请根据�
 3. 答案和解析必须能够由给出的原始资料支持，不得补充资料外事实。
 4. source_ids 只能使用原始资料中出现的来源编号。
 5. 所有内容使用中文。
+6. 涉及数学公式、希腊字母、上下标或推导箭头时，必须使用标准 LaTeX 语法（行内 `$...$`、独立公式 `$$...$$`），JSON 字符串中的反斜杠请双写转义（如 `\\frac`、`\\xi`、`\\Rightarrow`）。
 
 原题：{question}
 原题类型：{question_type}
@@ -50,6 +51,7 @@ QUESTION_GENERATION_PROMPT = """你是一个题目生成器。请根据末尾提
 9. 所有内容用中文
 10. 解析直接说明知识原理，不要引用选项字母（例如不要写“选 B”）
 11. 生成多道题时应覆盖不同知识点或侧面，避免重复考察同一结论
+12. 涉及数学公式、希腊字母、上下标或推导箭头时，题干、选项与解析中必须使用标准 LaTeX 语法（行内 `$...$`、独立公式 `$$...$$`），JSON 字符串中的反斜杠请双写转义（如 `\\frac`、`\\xi`、`\\Rightarrow`）
 
 严格按以下 JSON 数组格式输出，不要添加 markdown 代码块或其他文字：
 [
@@ -89,6 +91,7 @@ WEB_QUESTION_EXTRACTION_PROMPT = """你是一个题目提取器。下面是联�
 4. 每道题标注 concepts（原文出现的概念名）与 difficulty（easy/medium/hard）
 5. 每道题提供 source_ids，只能选下面实际出现的来源编号
 6. 所有内容用中文；原文是英文时题面也保持原文语言
+7. 原文含数学公式、希腊字母或推导箭头时，保留或规范为标准 LaTeX（行内 `$...$`、独立公式 `$$...$$`），JSON 字符串中的反斜杠请双写转义
 
 最多提取 {count} 道。**如果这些网页里没有现成的题目，就返回空数组 []**，不要凑数。
 
@@ -550,14 +553,31 @@ class QuestionGenerator:
             concepts="、".join(original.concepts),
             material="\n\n".join(material_parts),
         )
-        response = self.llm.complete([{"role": "user", "content": prompt}])
-        raw_text = response.content if hasattr(response, "content") else str(response)
-        items = [item for item in _parse_json_from_llm(raw_text) if _validate_question(item)]
-        original_label = self._normalized_label(original.question)
-        item = next(
-            (candidate for candidate in items if self._normalized_label(candidate["question"]) != original_label),
-            None,
-        )
+        item = None
+        for attempt in range(2):
+            current_prompt = prompt
+            if attempt:
+                current_prompt += (
+                    "\n\n上一次返回无法解析或与原题过于雷同。请换一种提问角度重新生成 1 道变式题，"
+                    "只输出严格 JSON 数组，不要使用 Markdown 代码块，不要添加解释文字。"
+                )
+            try:
+                response = self.llm.complete([{"role": "user", "content": current_prompt}])
+                raw_text = response.content if hasattr(response, "content") else str(response)
+            except Exception as exc:
+                logger.warning("Wrong-answer variant LLM call failed (attempt %d): %s", attempt + 1, exc)
+                self.failure_kind = "model_error"
+                return None
+            items = [cand for cand in _parse_json_from_llm(raw_text) if _validate_question(cand)]
+            item = next(
+                (
+                    cand for cand in items
+                    if not _is_near_duplicate_stem(str(cand["question"]), [original.question])
+                ),
+                None,
+            )
+            if item is not None:
+                break
         if not item:
             self.failure_kind = "invalid_model_output"
             return None

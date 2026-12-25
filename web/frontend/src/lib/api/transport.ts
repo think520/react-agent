@@ -164,11 +164,11 @@ export type QuestionPipelineEvent =
       /** W1 E5：实时卡片要显示的字段。 */
       difficulty?: string; concepts?: string[];
     } }
-  | { event: "quiz_question_failed"; index: number; total: number; topic?: string }
+  | { event: "quiz_question_failed"; index: number; total: number; topic?: string; reason?: string }
   | { event: "pipeline_done"; question_ids: number[]; total: number }
   | { event: "pipeline_cancelled"; emitted: number; total: number }
   | { event: "pipeline_failed"; code?: string; error?: string }
-  | { event: "pipeline_result"; ok?: boolean; question_ids?: number[]; plan_source?: string };
+  | { event: "pipeline_result"; ok?: boolean; code?: string; error?: string; question_ids?: number[]; plan_source?: string };
 
 /** W1 E5：逐题生成并**边出边收**（每题一帧，不等整批）。 */
 export async function streamQuestionPipeline(
@@ -176,6 +176,7 @@ export async function streamQuestionPipeline(
   onEvent: (event: QuestionPipelineEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  const libraryId = getActiveLibraryId();
   const response = await fetch("/api/quiz/pipeline/stream", {
     ...json({
       topic: body.topic,
@@ -184,6 +185,9 @@ export async function streamQuestionPipeline(
       // W1 E5：课程范围可选（界面暂时只发资料范围）。
       ...(body.course ? { course: body.course } : {}),
     }),
+    headers: libraryId
+      ? { "Content-Type": "application/json", "X-Bobodan-Library-ID": libraryId }
+      : { "Content-Type": "application/json" },
     signal,
   });
   if (!response.ok || !response.body) {
@@ -201,26 +205,37 @@ export async function streamQuestionPipeline(
     );
   }
 
+  const dispatchFrame = (frame: string) => {
+    const dataLines: string[] = [];
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (!dataLines.length) return;
+    try {
+      onEvent(JSON.parse(dataLines.join("\n")) as QuestionPipelineEvent);
+    } catch {
+      // A malformed frame must not kill the stream.
+    }
+  };
+
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    // SSE frames are separated by a blank line; a partial tail stays in the buffer.
-    const frames = buffer.split("\n\n");
+    buffer += decoder.decode(value, { stream: !done });
+    // SSE frames are separated by a blank line (LF or CRLF); a partial tail stays in the buffer.
+    const frames = buffer.split(/\r?\n\r?\n/);
     buffer = frames.pop() ?? "";
     for (const frame of frames) {
-      for (const line of frame.split("\n")) {
-        if (!line.startsWith("data: ")) continue;
-        try {
-          onEvent(JSON.parse(line.slice("data: ".length)) as QuestionPipelineEvent);
-        } catch {
-          // A malformed frame must not kill the stream.
-        }
-      }
+      dispatchFrame(frame);
     }
+    if (done) break;
+  }
+  if (buffer.trim()) {
+    dispatchFrame(buffer);
   }
 }
 

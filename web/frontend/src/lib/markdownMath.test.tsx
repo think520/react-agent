@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   MARKDOWN_REHYPE_PLUGINS,
   MARKDOWN_REMARK_PLUGINS,
+  decodeHtmlEntities,
   hasMathMarkup,
   normalizeMathDelimiters,
 } from "./markdownMath";
@@ -59,5 +60,21 @@ describe("markdownMath", () => {
     expect(hasMathMarkup("求极限 $\\lim_{x \\to 0} \\frac{\\sin x}{x}$")).toBe(true);
     expect(hasMathMarkup("公式 \\(E = mc^2\\)")).toBe(true);
     expect(hasMathMarkup("普通中文题目，没有公式。")).toBe(false);
+  });
+
+  it("Wave A7: promotes standalone single-line $$...$$ to display math so \\tag{*} renders without ParseError", () => {
+    const raw = "由中值定理可得：\n$$\\ln(1+x)=\\frac{x}{1+\\xi}.\\tag{*}$$\n证毕。";
+    const normalized = normalizeMathDelimiters(raw);
+    const { container } = render(
+      <ReactMarkdown
+        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+        rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+      >
+        {normalized}
+      </ReactMarkdown>,
+    );
+    expect(container.querySelector(".katex-display")).not.toBeNull();
+    expect(container.querySelector(".katex-error")).toBeNull();
+    expect(decodeHtmlEntities("0 &lt; \\xi &lt; x &amp; y")).toBe("0 < \\xi < x & y");
   });
 });

@@ -68,12 +68,37 @@ function patchLast(state: ChatStreamState, patch: (message: ChatMessage) => Chat
 
 function pushProcess(
   state: ChatStreamState,
-  entry: { phase: string; message: string; toolName?: string; elapsed?: number },
+  entry: { phase: string; message: string; toolName?: string; toolCallId?: string; elapsed?: number },
 ): ChatStreamState {
-  return patchLast(state, (message) => ({
-    ...message,
-    process: [...(message.process || []), entry],
-  }));
+  return patchLast(state, (message) => {
+    const existing = message.process || [];
+    if (entry.phase !== "running" && entry.phase !== "narration") {
+      // 原位更新对应的 running 步骤，避免同一次工具调用出现「正在查找」+「已找到」两条重复记录。
+      let matchIdx = -1;
+      if (entry.toolCallId) {
+        for (let i = existing.length - 1; i >= 0; i -= 1) {
+          if (existing[i].toolCallId === entry.toolCallId && existing[i].phase === "running") {
+            matchIdx = i;
+            break;
+          }
+        }
+      }
+      if (matchIdx < 0 && entry.toolName) {
+        for (let i = existing.length - 1; i >= 0; i -= 1) {
+          if (existing[i].toolName === entry.toolName && existing[i].phase === "running") {
+            matchIdx = i;
+            break;
+          }
+        }
+      }
+      if (matchIdx >= 0) {
+        const next = existing.slice();
+        next[matchIdx] = { ...existing[matchIdx], ...entry };
+        return { ...message, process: next };
+      }
+    }
+    return { ...message, process: [...existing, entry] };
+  });
 }
 
 /**
@@ -113,9 +138,13 @@ export function foldChatStream(state: ChatStreamState, input: ChatFoldInput): Ch
   }
   if (input.kind === "settle") {
     return patchLast(state, (message) => {
-      if (input.failed) return { ...message, pending: false, failed: true };
-      if (input.stopped) return { ...message, pending: false, stopped: true };
-      return { ...message, pending: false };
+      const settledProcess = message.process?.map((step) => (
+        step.phase === "running" ? { ...step, phase: input.failed ? "failed" : "completed" } : step
+      ));
+      const base = settledProcess ? { ...message, process: settledProcess } : message;
+      if (input.failed) return { ...base, pending: false, failed: true };
+      if (input.stopped) return { ...base, pending: false, stopped: true };
+      return { ...base, pending: false };
     });
   }
 
@@ -140,7 +169,13 @@ export function foldChatStream(state: ChatStreamState, input: ChatFoldInput): Ch
         status: data.message,
         brandState: reading ? "reading" : writing ? "writing" : applied.brandState,
       },
-      { phase: data.phase, message: data.message, toolName: data.tool_name, elapsed: data.elapsed },
+      {
+        phase: data.phase,
+        message: data.message,
+        toolName: data.tool_name,
+        toolCallId: data.tool_call_id,
+        elapsed: data.elapsed,
+      },
     );
   }
 

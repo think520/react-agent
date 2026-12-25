@@ -143,7 +143,7 @@
 .library-tree-row.selected { background: var(--blue-wash); color: var(--blue); }
 .library-tree-row.active { background: var(--blue-wash); color: var(--blue); font-weight: 650; }
 .library-tree-row.file:disabled { cursor: default; color: var(--muted); }
-.library-tree-row .library-tree-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-tree-row .library-tree-name { display: block; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-tree-row .library-tree-meta { flex: 0 0 auto; color: var(--muted); font-size: 12px; }
 .library-tree-row .library-tree-meta em { font-style: normal; color: var(--clay); }
 .library-tree-pending { display: none; }
@@ -166,12 +166,12 @@
 .reader-more-actions > summary::-webkit-details-marker { display: none; }
 .reader-more-actions > summary:hover { background: var(--paper-soft); color: var(--ink); }
 .reader-more-actions > div { position: absolute; z-index: 30; right: 0; top: 44px; display: grid; min-width: 180px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 4px; background: var(--paper); box-shadow: var(--shadow-float); }
-/* ④：阅读区标签条（参考项目：tab 条就是面板 header 的名字那一半）。 */
-.reader-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); padding: 0 var(--space-3) var(--space-2); }
-.reader-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; max-width: 220px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--paper); }
-.reader-tab.active { border-color: rgba(27,54,93,0.28); background: var(--blue-wash); color: var(--blue); }
-.reader-tab > button:first-child { min-width: 0; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; color: inherit; padding: 6px 8px; font-size: 12.5px; cursor: pointer; }
-.reader-tab-close { border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); padding: 4px 6px; font-size: 14px; line-height: 1; cursor: pointer; }
+/* ④：阅读区标签条（吸顶不透明、不压缩、单处定义防规则冲突；关闭按钮 flex-shrink:0 永不被裁切）。 */
+.reader-tabs { position: sticky; top: 0; z-index: 20; display: flex; flex: 0 0 auto; align-items: center; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); padding: 8px var(--space-3); background: var(--paper); }
+.reader-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; max-width: 210px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--paper); color: var(--muted); }
+.reader-tab.active { border-color: color-mix(in srgb, var(--blue) 32%, transparent); background: var(--blue-wash); color: var(--blue); font-weight: 650; }
+.reader-tab > button:first-child { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; color: inherit; padding: 5px 6px 5px 9px; font-size: 12.5px; cursor: pointer; }
+.reader-tab-close { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); padding: 4px 6px; font-size: 14px; line-height: 1; cursor: pointer; }
 .reader-tab-close:hover { background: var(--paper-soft); color: var(--ink); }
 /* ③：树上的写操作（新建文件夹 / 行内重命名 / 行操作菜单）与已归档列表。 */
 .library-tree-create { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--muted); font-size: 12.5px; }
@@ -273,11 +273,4 @@
 .scroll-indicator-thumb { position: absolute; right: 2px; width: 6px; border-radius: var(--radius-sm); background: rgba(122,112,101,.38); transition: width var(--dur-base) var(--ease-out), background var(--dur-base) var(--ease-out); }
 .scroll-indicator:hover .scroll-indicator-thumb, .scroll-indicator.active .scroll-indicator-thumb { width: 8px; background: rgba(90,82,73,.6); }
 
-/* Reader tabs (TASKS_LIBRARY_REWORK task 2.3.1). */
-/* 吸顶标签栏必须**不透明**：原来写的是不存在的 `--bg`（无 fallback → 声明被丢掉），
-   于是滚动时正文从它下面透出来，看着就是一条挡视野的"透明条"（2026-09-24 用户反馈）。 */
-/* flex: 0 0 auto 是必须的：阅读列是 flex 容器，标签条作为子项会被压缩 ——
-   实测它曾被压成 18px 高（按钮 31px 直接溢出），用户看到的就是"导航条变窄了"（2026-09-24）。 */
-.reader-tabs { position: sticky; top: 0; z-index: 20; display: flex; flex: 0 0 auto; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); padding: 8px 0; background: var(--paper); }
-.reader-tab { flex: 0 0 auto; max-width: 200px; overflow: hidden; border: 1px solid var(--border); border-radius: 6px 6px 0 0; padding: 6px 12px; background: transparent; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.reader-tab.active { background: var(--paper-soft); color: var(--blue); border-bottom-color: var(--paper-soft); font-weight: 650; }
+/* Reader tabs unified above to prevent duplicate rule conflict that clipped close buttons. */

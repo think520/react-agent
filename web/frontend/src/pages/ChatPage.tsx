@@ -152,6 +152,7 @@ export function ChatPage() {
   const [pendingOcrTarget, setPendingOcrTarget] = useState<{
     file: File;
     filename: string;
+    replaceAttachmentIndex?: number;
   } | null>(null);
   const [chatOcrCapability, setChatOcrCapability] = useState<OcrCapabilityStatus | null>(null);
   const [chatOcrChecking, setChatOcrChecking] = useState(false);
@@ -341,7 +342,33 @@ export function ChatPage() {
     strictDocumentScope,
   });
 
-  const activeProvider = settings?.providers.find((provider) => provider.name === (selectedProvider.split("::")[0] || selectedProvider));
+  const activeProviderName = selectedProvider.split("::")[0] || selectedProvider;
+  const activeModelId = selectedProvider.includes("::") ? selectedProvider.split("::", 2)[1] : "";
+  const activeProvider = settings?.providers.find((provider) => provider.name === activeProviderName);
+  const activeModelMeta = activeProvider?.models?.find((model) => model.id === (activeModelId || activeProvider.model));
+  const activeModelSupportsVision = activeModelMeta?.supports_vision ?? activeProvider?.supports_vision;
+  const activeModelLabel = activeModelMeta?.name || activeModelId || activeProvider?.model || activeProviderName || "当前模型";
+  const visionModelOptions = useMemo(() => {
+    const out: Array<{ ref: string; label: string }> = [];
+    for (const provider of settings?.providers || []) {
+      if (!provider.configured) continue;
+      const models = provider.models?.length
+        ? provider.models
+        : (provider.model ? [{ id: provider.model, name: provider.model, supports_vision: provider.supports_vision }] : []);
+      for (const model of models) {
+        if ((model.kind || "chat") !== "chat") continue;
+        if (model.supports_vision === true) {
+          out.push({
+            ref: `${provider.name}::${model.id}`,
+            label: `${model.name || model.id}（${provider.name}）`,
+          });
+        }
+      }
+    }
+    return out;
+  }, [settings?.providers]);
+  const firstImageAttachmentIndex = attachments.findIndex((item) => item.type === "image");
+  const showVisionGuardrail = firstImageAttachmentIndex >= 0 && activeModelSupportsVision === false;
   const slashItems = useMemo<SlashItem[]>(() => [
     ...WEB_COMMANDS,
     ...(settings?.skills || []).filter((skill) => skill.enabled).map((skill) => ({
@@ -424,6 +451,7 @@ export function ChatPage() {
   const openChatOcrConfirm = useCallback(async (target: {
     file: File;
     filename: string;
+    replaceAttachmentIndex?: number;
   }) => {
     setPendingOcrTarget(target);
     setChatOcrError("");
@@ -439,6 +467,30 @@ export function ChatPage() {
     }
   }, []);
 
+  function startOcrForAttachedImage(index: number) {
+    const item = attachments[index];
+    if (!item || item.type !== "image" || !item.data_url) return;
+    const match = /^data:([^;,]+);base64,(.+)$/.exec(item.data_url);
+    if (!match) {
+      setError("无法读取该图片内容以执行 OCR。");
+      return;
+    }
+    try {
+      const mime = match[1] || item.mime_type || "image/png";
+      const binary = atob(match[2]);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const file = new File([bytes], item.name || "image.png", { type: mime });
+      void openChatOcrConfirm({
+        file,
+        filename: item.name || "图片",
+        replaceAttachmentIndex: index,
+      });
+    } catch {
+      setError("图片数据格式异常，无法发起 DeepSeek OCR。");
+    }
+  }
+
   async function confirmChatOcr() {
     if (!pendingOcrTarget || chatOcrRunning) return;
     setChatOcrRunning(true);
@@ -449,7 +501,15 @@ export function ChatPage() {
         purpose: "rich_layout_recognition",
       });
       const extracted = result.attachment;
-      setAttachments((current) => [...current, extracted].slice(0, MAX_CHAT_ATTACHMENTS));
+      const replaceIdx = pendingOcrTarget.replaceAttachmentIndex;
+      setAttachments((current) => {
+        if (typeof replaceIdx === "number" && replaceIdx >= 0 && replaceIdx < current.length) {
+          const next = [...current];
+          next[replaceIdx] = extracted;
+          return next;
+        }
+        return [...current, extracted].slice(0, MAX_CHAT_ATTACHMENTS);
+      });
       setPendingOcrTarget(null);
       const truncatedNote = extracted.warnings?.includes("ocr_page_truncated")
         ? "（部分页面内容较长已截断）"
@@ -692,6 +752,38 @@ export function ChatPage() {
             ) : null}
           </footer>
         </section>
+      )}
+      {showVisionGuardrail && !pendingOcrTarget && (
+        <div className="vision-guard-banner" role="status">
+          <div className="vision-guard-copy">
+            <strong>当前模型「{activeModelLabel}」不支持直接看图</strong>
+            <small>拍题、几何图或手写草稿建议切换到多模态视觉模型；若为纯文字/公式图片也可经确认走 DeepSeek OCR 识字。</small>
+          </div>
+          <div className="vision-guard-actions">
+            {visionModelOptions.length > 0 ? (
+              <button
+                type="button"
+                className="primary-button"
+                disabled={sending}
+                onClick={() => void changeProvider(visionModelOptions[0].ref)}
+              >
+                切换到 {visionModelOptions[0].label}
+              </button>
+            ) : (
+              <button type="button" className="primary-button" onClick={openModelsSettings}>
+                配置视觉模型
+              </button>
+            )}
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={sending}
+              onClick={() => startOcrForAttachedImage(firstImageAttachmentIndex)}
+            >
+              <ScanText size={14} />OCR 识字后提问
+            </button>
+          </div>
+        </div>
       )}
       <div
         className={`composer${composerDragging ? " dragging" : ""}`}

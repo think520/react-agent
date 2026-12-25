@@ -25,6 +25,18 @@ _SCHEDULE_LOCK = threading.Lock()
 _RUN_LOCK = threading.Lock()
 _TIMERS: dict[str, threading.Timer] = {}
 
+
+def cancel_all_scheduled() -> int:
+    """Cancel pending consolidation timers and wait for any in-flight write to settle."""
+    with _SCHEDULE_LOCK:
+        timers = list(_TIMERS.values())
+        _TIMERS.clear()
+    for timer in timers:
+        timer.cancel()
+    with _RUN_LOCK:
+        pass
+    return len(timers)
+
 _PROMPT = """You organize personal learning knowledge for Bobodan.
 
 Read only the user-visible conversation below. Return at most 3 useful long-term knowledge candidates.

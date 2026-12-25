@@ -125,6 +125,10 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
   onOpenSources: (attribution: Attribution) => void;
 }) {
   const visibleArtifacts = useMemo(() => normalizeMessageArtifacts(message.artifacts), [message.artifacts]);
+  const runSummaryArtifact = useMemo(
+    () => message.artifacts?.find((artifact): artifact is RunSummaryArtifact => artifact.type === "run_summary"),
+    [message.artifacts],
+  );
   const followUps = useMemo(
     () => (isLatest && onFollowUp ? buildFollowUpSuggestions(message) : []),
     [isLatest, message, onFollowUp],
@@ -132,8 +136,8 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
   return <article className={`assistant-message ${isLatest ? "is-latest" : "is-history"} ${message.failed ? "failed" : ""}`}>
     <div className="assistant-heading"><img src={message.failed ? "/assets/brand/expressions/bobodan-expression-curious.webp" : "/assets/brand/expressions/bobodan-expression-neutral.webp"} alt="" /><span>{assistantName}</span></div>
     {message.pending && status && <BobodanProcess state={brandState} detail={status} />}
-    {!message.pending && <RunSummary artifact={message.artifacts?.find((artifact): artifact is RunSummaryArtifact => artifact.type === "run_summary")} />}
-    {!message.pending && message.process?.length ? <ProcessFoldBlock steps={message.process} /> : null}
+    {!message.pending && runSummaryArtifact && <RunSummary artifact={runSummaryArtifact} />}
+    {!message.pending && !runSummaryArtifact && message.process?.length ? <ProcessFoldBlock steps={message.process} /> : null}
     <BlockErrorBoundary><div className="answer-prose" data-selectable-answer={message.pending ? undefined : "true"}><AnswerMarkdown attribution={message.attribution} content={message.content || (message.pending ? "正在整理回答…" : message.failed ? "回答没有完成。" : "本轮没有生成可显示的内容。")} /></div></BlockErrorBoundary>
     {visibleArtifacts.map((artifact) => <BlockErrorBoundary key={artifact.artifact_id}>{renderArtifact(artifact)}</BlockErrorBoundary>)}
     {!message.pending && (message.attribution?.support_warnings?.length ?? 0) > 0 && (

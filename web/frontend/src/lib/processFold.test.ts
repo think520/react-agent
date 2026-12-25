@@ -22,4 +22,15 @@ describe("foldProcess", () => {
     expect(result.folded).toBe(false);
     expect(result.steps).toEqual([]);
   });
+
+  it("Wave A7: settled folded summary does not stay stuck on '正在处理'", () => {
+    const result = foldProcess([
+      { phase: "completed", message: "正在处理" },
+      { phase: "completed", message: "已找到相关本地资料" },
+      { phase: "completed", message: "知识地图关系已准备好" },
+    ]);
+    expect(result.folded).toBe(true);
+    expect(result.summary).not.toContain("正在处理");
+    expect(result.summary).toContain("知识地图关系已准备好");
+  });
 });

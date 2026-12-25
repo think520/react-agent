@@ -529,7 +529,12 @@ class ConceptStore(SQLiteStoreMixin):
             rows = con.execute(
                 "SELECT * FROM evidence WHERE rel_id = ?", (rel_id,)
             ).fetchall()
-        return [dict(r) for r in rows]
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            item["location_stale"] = bool(item.get("location_stale"))
+            result.append(item)
+        return result
 
     def evidence_for_document(self, document_id: str) -> list[dict[str, Any]]:
         with self._connect() as con:
@@ -537,7 +542,12 @@ class ConceptStore(SQLiteStoreMixin):
                 "SELECT * FROM evidence WHERE document_id = ?",
                 (document_id,),
             ).fetchall()
-        return [dict(row) for row in rows]
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["location_stale"] = bool(item.get("location_stale"))
+            result.append(item)
+        return result
 
     def update_evidence_location(
         self,

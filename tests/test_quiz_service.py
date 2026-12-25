@@ -437,6 +437,60 @@ def test_wrong_answer_variant_falls_back_to_concept_regen_without_chunks(store, 
     assert provider.call_count == 1, provider.call_count
 
 
+def test_wrong_answer_variant_fallback_stays_scoped_to_original_document(store, svc, workspace, monkeypatch):
+    """Wave A10 回归：变式生成失败走 concept_fallback 时，必须透传原题 document_ids，禁止跨学科漂移。"""
+    kb = KBSQLiteStore(workspace)
+    kb.init_db()
+    kb.upsert_document("doc-calc", "calc/mvt.md", "h1", title="微分中值定理", course="高等数学")
+    kb.insert_chunks([make_chunk_row(
+        "c-mvt", "doc-calc", "calc/mvt.md", 0,
+        "柯西中值定理要求两函数在闭区间连续、开区间可导且分母导数非零。",
+    )])
+    kb.upsert_document("doc-prob", "prob/bayes.md", "h2", title="朴素贝叶斯", course="概率论")
+    kb.insert_chunks([make_chunk_row(
+        "c-bayes", "doc-prob", "prob/bayes.md", 0,
+        "拉普拉斯平滑用于在朴素贝叶斯中避免零概率问题。",
+    )])
+    kb.close()
+
+    original = Question(
+        type="single_choice",
+        question="柯西中值定理对分母函数 g(x) 有何要求？",
+        options=["A. 可积", "B. 开区间导数非零"],
+        answer="B",
+        explanation="分母导数不能为零。",
+        concepts=["柯西中值定理"],
+        sources=[{
+            "source_type": "local", "source_id": "c-mvt", "title": "微分中值定理",
+            "document_id": "doc-calc", "chunk_id": "c-mvt",
+        }],
+    )
+    original.id = store.add_question(original)
+    session = store.create_session([original.id])
+    attempt_id = store.record_attempt(QuizAttempt(
+        session_id=session.id, question_id=original.id, user_answer="A", is_correct=False,
+    ))
+
+    # 前两次变式生成输出不可解析（触发重试后失败），第三次 concept_fallback 必须仅检索 doc-calc
+    provider = ScriptedProvider([
+        "not json 1",
+        "not json 2",
+        '[{"type":"true_false","question":"柯西中值定理要求 g\'(x) 在开区间内处处不为零。","options":[],"answer":"true","explanation":"定理前提。","concepts":["柯西中值定理"],"difficulty":"medium","source_ids":["S1"]}]',
+    ])
+    monkeypatch.setattr("service.quiz_service._get_llm_provider", lambda config=None: provider)
+
+    result = svc.generate_wrong_answer_variant(attempt_id)
+    assert result["ok"] is True, result
+    assert result["mode"] == "concept_fallback"
+    assert result["reason"] == "variant_failed"
+    saved = store.get_question(result["question_id"])
+    assert saved.sources and saved.sources[0]["document_id"] == "doc-calc"
+    # 第三次调用喂给模型的材料中绝不能混入朴素贝叶斯
+    fallback_prompt = provider.requests[2]["messages"][0]["content"]
+    assert "拉普拉斯平滑" not in fallback_prompt
+    assert "柯西中值定理" in fallback_prompt
+
+
 def test_wrong_answer_variant_replays_original_as_last_resort(store, svc, workspace, monkeypatch):
     """When neither chunks nor a concept-based regen produce a question, the
     original question is replayed so the review item is never a dead end."""

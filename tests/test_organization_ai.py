@@ -110,3 +110,38 @@ def test_rules_only_path_is_unchanged_when_no_model_is_given(library):
     assert result["source"] == "rules"
     assert result["degraded"] == ""
     assert result["proposals"][0]["kind"] == "loose_materials"
+
+
+def test_organization_includes_raw_inbox_excludes_raw_folder_and_applies_undo(library):
+    """Wave A8 回归：Web 上传落地在 raw/inbox/ 的文件必须纳入整理、排除 raw 目标目录并可应用与撤销。"""
+    inbox = library / "raw" / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    inbox_file = inbox / "特征值速记.md"
+    inbox_file.write_text("# 特征值与特征向量\n\n矩阵的对角化条件。", encoding="utf-8")
+
+    service = KBService(str(library))
+    rule_res = service.propose_organization()
+    assert rule_res["ok"]
+    assert rule_res["proposals"]
+    assert "raw/inbox/特征值速记.md" in rule_res["proposals"][0]["items"]
+
+    provider = FakeProvider(reply=_reply([
+        {"folder": "raw", "items": ["raw/inbox/特征值速记.md"], "reason": "应被拒绝的保留目录"},
+        {"folder": "线性代数", "items": ["raw/inbox/特征值速记.md"], "reason": "线性代数主题"},
+    ]))
+    ai_res = service.propose_organization(llm_provider=provider)
+    assert ai_res["ok"] and ai_res["source"] == "model"
+    assert [p["suggested_folder"] for p in ai_res["proposals"]] == ["线性代数"]
+    user_payload = json.loads(provider.prompts[0][1]["content"])
+    assert "raw" not in user_payload["existing_folders"]
+    assert "wiki" not in user_payload["existing_folders"]
+
+    applied = service.apply_organization(["raw/inbox/特征值速记.md"], "线性代数")
+    assert applied["ok"], applied
+    assert (library / "线性代数" / "特征值速记.md").is_file()
+    assert not inbox_file.exists()
+
+    undone = service.undo_organization()
+    assert undone["ok"], undone
+    assert inbox_file.is_file()
+    assert not (library / "线性代数" / "特征值速记.md").exists()

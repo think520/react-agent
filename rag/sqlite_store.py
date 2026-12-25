@@ -16,7 +16,13 @@ from pathlib import Path
 
 from rag.schema import RetrievalHit
 from knowledge.paths import knowledge_path
-from core.db import create_connection, mark_schema_migrated, schema_migrated
+from core.db import (
+    _track_connection,
+    _untrack_and_close,
+    create_connection,
+    mark_schema_migrated,
+    schema_migrated,
+)
 
 
 # 文档行的统一取法：带 chunk_count，列表、按 source 取、Wiki 族取三处同口径。
@@ -48,11 +54,12 @@ class KBSQLiteStore:
                 str(self.db_path),
                 check_same_thread=self.check_same_thread,
             )
+            _track_connection(str(self.db_path), self._conn)
         return self._conn
 
     def close(self) -> None:
         if self._conn:
-            self._conn.close()
+            _untrack_and_close(self._conn)
             self._conn = None
 
     # ── schema ──────────────────────────────────────────────────────────

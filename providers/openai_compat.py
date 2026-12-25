@@ -52,7 +52,12 @@ class OpenAICompatibleProvider:
         self.max_retries = max_retries
 
     @staticmethod
-    def _format_user_content(content: str | list, attachments: list | None) -> str | list[dict]:
+    def _format_user_content(
+        content: str | list,
+        attachments: list | None,
+        *,
+        allow_images: bool = True,
+    ) -> str | list[dict]:
         """Format a user message with optional file/image attachments for OpenAI-compatible APIs."""
         if not attachments:
             return content
@@ -61,6 +66,7 @@ class OpenAICompatibleProvider:
 
         file_blocks: list[str] = []
         image_urls: list[str] = []
+        omitted_image_notes: list[str] = []
         for att in attachments:
             if not isinstance(att, dict):
                 continue
@@ -70,12 +76,17 @@ class OpenAICompatibleProvider:
                 suffix = "\n[注：文件内容较长，已截断前段]" if att.get("truncated") else ""
                 file_blocks.append(f'<attached_file name="{name}">\n{att["text"]}{suffix}\n</attached_file>')
             elif att_type == "image" and isinstance(att.get("data_url"), str) and att["data_url"].startswith("data:image/"):
-                image_urls.append(att["data_url"])
+                if allow_images:
+                    image_urls.append(att["data_url"])
+                else:
+                    name = str(att.get("name") or "image")
+                    omitted_image_notes.append(f"[已附图片：{name}（当前模型不支持直接看图，已省略图像数据）]")
 
         combined_text = content
-        if file_blocks:
+        extra_blocks = [*file_blocks, *omitted_image_notes]
+        if extra_blocks:
             prefix = f"{content}\n\n" if content.strip() else ""
-            combined_text = prefix + "\n\n".join(file_blocks)
+            combined_text = prefix + "\n\n".join(extra_blocks)
 
         if not image_urls:
             return combined_text
@@ -119,6 +130,9 @@ class OpenAICompatibleProvider:
 
     def _convert_messages(self, messages: List[dict]) -> List[dict]:
         """Convert session messages to OpenAI API format."""
+        from providers.catalog import classify_model_vision
+
+        allow_images = classify_model_vision(self.model, provider_name=self.name) is not False
         raw = []
         for msg in messages:
             role = msg.get("role", "user")
@@ -127,7 +141,9 @@ class OpenAICompatibleProvider:
             if role == "system":
                 raw.append({"role": "system", "content": content})
             elif role == "user":
-                formatted = self._format_user_content(content, msg.get("attachments"))
+                formatted = self._format_user_content(
+                    content, msg.get("attachments"), allow_images=allow_images,
+                )
                 raw.append({"role": "user", "content": formatted})
             elif role == "assistant":
                 tool_calls = msg.get("tool_calls")

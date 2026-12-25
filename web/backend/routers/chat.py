@@ -1694,6 +1694,19 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
             "The selected AI provider is unavailable. Check its configuration and try again.",
         ) from exc
 
+    if any(item.get("type") == "image" for item in sanitized_attachments):
+        from providers.catalog import resolve_model_supports_vision
+
+        providers_cfg = (config.get("llm") or {}).get("providers") or {}
+        provider_cfg = providers_cfg.get(provider_name) if isinstance(providers_cfg, dict) else None
+        active_model = str(getattr(provider, "model", None) or model_name or "")
+        if resolve_model_supports_vision(provider_cfg, model_id=active_model, provider_name=provider_name or "") is False:
+            raise APIError(
+                422,
+                "vision_not_supported",
+                f"当前模型（{active_model or provider_name}）不支持图片输入。请切换支持视觉的多模态模型，或使用 DeepSeek OCR 识字后再发送。",
+            )
+
     session.provider_name = provider_name
     session.model_name = model_name
     web_evidence = None
@@ -1998,9 +2011,43 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
             })
         except Exception as exc:
             logger.exception("Web chat run failed: %s", exc)
+            from providers.errors import ProviderError
+
+            failure_code = "run_failed"
+            failure_message = "The AI run failed. Please try again."
+            if isinstance(exc, ProviderError):
+                status_code = getattr(exc, "status_code", None)
+                raw_msg = str(exc).strip()
+                if "不支持图片输入" in raw_msg:
+                    failure_code = "vision_not_supported"
+                    failure_message = raw_msg
+                    # 避免未识别为非视觉的自定义模型 400 后把图片留在历史里污染后续纯文本轮次。
+                    for msg in reversed(session.messages):
+                        if msg.get("role") == "user" and msg.get("attachments"):
+                            cleaned_atts = [
+                                item for item in msg["attachments"]
+                                if not (isinstance(item, dict) and item.get("type") == "image")
+                            ]
+                            if cleaned_atts:
+                                msg["attachments"] = cleaned_atts
+                            else:
+                                msg.pop("attachments", None)
+                            break
+                elif status_code in (401, 403):
+                    failure_code = "provider_auth_error"
+                    failure_message = "模型认证失败（API Key 无效或权限不足），请前往「设置 → AI 与模型」检查配置。"
+                elif status_code == 402:
+                    failure_code = "provider_insufficient_balance"
+                    failure_message = "当前模型账号余额不足，请检查供应商账户余额或切换其他模型。"
+                elif status_code == 429:
+                    failure_code = "provider_rate_limited"
+                    failure_message = "当前模型触发频率限制，请稍等片刻后重试。"
+                elif status_code in (400, 404, 413, 422):
+                    failure_code = "provider_request_rejected"
+                    failure_message = raw_msg[:280] if raw_msg else "模型拒绝了本次请求，请检查模型配置或输入内容。"
             failure = {
-                "code": "run_failed",
-                "message": "The AI run failed. Please try again.",
+                "code": failure_code,
+                "message": failure_message,
             }
             # F06：失败也要写进会话（下面 finally 会保存）—— 否则刷新之后这一轮凭空消失，
             # 用户只看见自己那句提问，也不知道刚才到底发生了什么。

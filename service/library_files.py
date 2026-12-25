@@ -344,9 +344,20 @@ class LibraryFilesMixin:
 
     #: 交给模型归类的文件数上限（提示词要短；整理不是批量搬迁）
     ORGANIZE_MODEL_LIMIT = 60
+    _RESERVED_ORGANIZE_FOLDERS = frozenset({"raw", "wiki"})
+
+    @classmethod
+    def _is_organizable_relative(cls, relative: str) -> bool:
+        """允许整理库根直属文件，以及 Web 上传落地的 `raw/inbox/<filename>` 收件箱文件。"""
+        if not relative:
+            return False
+        if "/" not in relative:
+            return True
+        parts = relative.split("/")
+        return len(parts) == 3 and parts[0] == "raw" and parts[1] == "inbox" and bool(parts[2])
 
     def _loose_root_materials(self) -> tuple[list[str], list[str]]:
-        """库根那一层的资料文件，以及现有顶层文件夹名（给模型当参考）。"""
+        """库根与 `raw/inbox/` 收件箱里待整理的资料文件，以及现有学科/主题文件夹名。"""
         from obsidian.scan_policy import is_repo_metadata
         from rag.parsers import SUPPORTED_EXTENSIONS
 
@@ -361,7 +372,8 @@ class LibraryFilesMixin:
             if name.startswith("."):
                 continue
             if entry.is_dir(follow_symlinks=False):
-                folders.append(name)
+                if name.lower() not in self._RESERVED_ORGANIZE_FOLDERS:
+                    folders.append(name)
                 continue
             if name in {"BOBODAN_LIBRARY.yaml", "WIKI_SCHEMA.md"}:
                 continue
@@ -369,16 +381,42 @@ class LibraryFilesMixin:
             if extension not in SUPPORTED_EXTENSIONS or is_repo_metadata(name):
                 continue
             loose.append(name)
+
+        inbox_dir = os.path.join(self.workspace, "raw", "inbox")
+        if os.path.isdir(inbox_dir):
+            try:
+                inbox_entries = sorted(os.scandir(inbox_dir), key=lambda item: item.name.casefold())
+            except OSError:
+                inbox_entries = []
+            for entry in inbox_entries:
+                name = entry.name
+                if name.startswith(".") or not entry.is_file(follow_symlinks=False):
+                    continue
+                extension = os.path.splitext(name)[1].lower()
+                if extension not in SUPPORTED_EXTENSIONS or is_repo_metadata(name):
+                    continue
+                loose.append(f"raw/inbox/{name}")
         return loose, folders
 
     def _rule_organization_proposals(self, loose: list[str]) -> list[dict[str, Any]]:
-        """确定性规则：先把最明显的一类说出来（散落在库根的资料）。"""
+        """确定性规则：先把最明显的一类说出来（散落在库根或收件箱的资料）。"""
         if not loose:
             return []
+        has_inbox = any(item.startswith("raw/inbox/") for item in loose)
+        has_root = any("/" not in item for item in loose)
+        if has_inbox and has_root:
+            title = "待整理的散落与收件箱资料"
+            reason = "这些资料位于资料库根目录或上传收件箱（raw/inbox），还没有归入课程/主题文件夹；放进对应文件夹会更好找。"
+        elif has_inbox:
+            title = "收件箱待归类资料"
+            reason = "这些新上传的资料还留在收件箱（raw/inbox）里，可以归入按课程或主题命名的文件夹。"
+        else:
+            title = "库根散落的资料"
+            reason = "这些资料直接躺在资料库根目录，没有归到任何文件夹里；放进一个按课程或主题命名的文件夹会更好找。"
         return [{
             "kind": "loose_materials",
-            "title": "库根散落的资料",
-            "reason": "这些资料直接躺在资料库根目录，没有归到任何文件夹里；放进一个按课程或主题命名的文件夹会更好找。",
+            "title": title,
+            "reason": reason,
             "items": loose,
             "suggested_folder": "未归类",
             "requires_confirmation": True,
@@ -387,24 +425,38 @@ class LibraryFilesMixin:
     def _model_organization_proposals(
         self, llm_provider: Any, loose: list[str], folders: list[str]
     ) -> tuple[list[dict[str, Any]], str]:
-        """让模型把库根散落的资料分到几个文件夹里 —— 只提议，且逐条验证。
+        """让模型把库根与收件箱里待整理的资料分到几个文件夹里 —— 只提议，且逐条验证。
 
-        模型在这里**没有任何动手能力**：它只能从给定的真实文件名里挑，服务端再
+        模型在这里**没有任何动手能力**：它只能从给定的真实文件列表里挑，服务端再
         把不存在的文件、越界或内部目录全部丢掉。剩下的才进"预览 → 用户确认"。
         """
         from core.llm_json import parse_llm_object
 
+        docs_by_path = self._documents_by_path()
+        file_descriptors: list[dict[str, str]] = []
+        for rel in loose[: self.ORGANIZE_MODEL_LIMIT]:
+            abs_path = os.path.abspath(os.path.join(self.workspace, rel))
+            doc = docs_by_path.get(abs_path) or {}
+            entry: dict[str, str] = {"path": rel}
+            title = str(doc.get("title") or "").strip()
+            summary = str(doc.get("summary") or "").strip()
+            if title and title != os.path.basename(rel):
+                entry["title"] = title[:80]
+            if summary:
+                entry["summary"] = summary[:120]
+            file_descriptors.append(entry)
+
         system = (
             "你是个人知识库的整理助手，只输出 JSON。"
-            "把资料库根目录里散落的文件分组到少量有意义的文件夹里。"
-            "硬性要求：只能使用给定的文件名，不得新增、改写或猜测文件名；"
-            "文件夹名用简短中文，不得以点开头，不得包含路径符号；"
-            "宁少勿多——无法归类的文件不要放进任何组。"
+            "把资料库根目录和上传收件箱里待整理的资料按学科或主题分组到少量有意义的文件夹里。"
+            "硬性要求：items 中必须逐字使用给定的 path（不要删改前缀或文件名），不得新增、改写或猜测文件；"
+            "文件夹名用简短中文，不得以点开头，不得使用 raw 或 wiki，不得包含路径符号；"
+            "优先复用已有文件夹；无法归类的文件不要放进任何组。"
         )
         user = json.dumps({
-            "files": loose[: self.ORGANIZE_MODEL_LIMIT],
+            "files": file_descriptors,
             "existing_folders": folders,
-            "output_format": {"groups": [{"folder": "文件夹名", "items": ["文件名"], "reason": "一句话理由"}]},
+            "output_format": {"groups": [{"folder": "文件夹名", "items": ["path 原值"], "reason": "一句话理由"}]},
         }, ensure_ascii=False)
         try:
             response = llm_provider.complete([
@@ -422,24 +474,34 @@ class LibraryFilesMixin:
             return [], "model_returned_nothing"
 
         allowed = set(loose)
+        # 兼容模型只回传了 basename 的情况（仅在 basename 唯一时映射回完整路径）。
+        basename_counts: dict[str, list[str]] = {}
+        for rel in loose:
+            basename_counts.setdefault(os.path.basename(rel), []).append(rel)
+        unique_basenames = {
+            base: paths[0] for base, paths in basename_counts.items() if len(paths) == 1
+        }
         used: set[str] = set()
         proposals: list[dict[str, Any]] = []
         for group in groups:
             if not isinstance(group, dict):
                 continue
             folder = self._clean_relative(str(group.get("folder") or ""))
-            if not folder or folder.startswith("."):
+            if not folder or folder.startswith(".") or folder.split("/")[0].lower() in self._RESERVED_ORGANIZE_FOLDERS:
                 continue
             target = os.path.abspath(os.path.join(self.workspace, folder))
             if not self._is_within_workspace(target, self.workspace) or self._is_internal_path(target):
                 continue
-            items = [
-                str(item) for item in (group.get("items") or [])
-                if str(item) in allowed and str(item) not in used
-            ]
+            items: list[str] = []
+            for raw_item in (group.get("items") or []):
+                candidate = str(raw_item)
+                if candidate not in allowed and candidate in unique_basenames:
+                    candidate = unique_basenames[candidate]
+                if candidate in allowed and candidate not in used:
+                    items.append(candidate)
+                    used.add(candidate)
             if not items:
                 continue
-            used.update(items)
             proposals.append({
                 "kind": "ai_group",
                 "title": f"归到「{folder}」",
@@ -564,7 +626,7 @@ class LibraryFilesMixin:
         seen: set[str] = set()
         for name in items or []:
             relative = self._clean_relative(name)
-            if not relative or "/" in relative or relative in seen:
+            if not self._is_organizable_relative(relative) or relative in seen:
                 continue
             seen.add(relative)
             source = os.path.abspath(os.path.join(self.workspace, relative))

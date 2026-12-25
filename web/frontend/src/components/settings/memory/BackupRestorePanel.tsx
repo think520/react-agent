@@ -154,7 +154,8 @@ export function BackupRestorePanel({ activeLibrary }: { activeLibrary: LibrarySu
       const result = restoreSource.kind === "file"
         ? await api.restoreBackupFile(restoreSource.file, options)
         : await api.restoreSavedBackup(restoreSource.backupId, options);
-      setNotice(`已恢复资料库「${result.library.name}」并完成校验（${result.verified_files} 个文件）。刷新页面或切换资料库即可使用。`);
+      window.dispatchEvent(new CustomEvent("bobodan:libraries-changed"));
+      setNotice(`已恢复资料库「${result.library.name}」并完成校验（${result.verified_files} 个文件），资料库列表已自动刷新。`);
     } catch (reason) {
       setError(userMessageFor(reason, "恢复失败，已尝试回滚到恢复前状态。"));
     } finally {
@@ -245,7 +246,11 @@ export function BackupRestorePanel({ activeLibrary }: { activeLibrary: LibrarySu
           accept=".zip,application/zip"
           hidden
           aria-label="选择备份压缩包"
-          onChange={(event) => void handleFileSelect(event.target.files?.[0] || null)}
+          onChange={(event) => {
+            const picked = event.target.files?.[0] || null;
+            event.target.value = "";
+            void handleFileSelect(picked);
+          }}
         />
         <button className="quiet-button" type="button" disabled={verifying || restoring} onClick={() => fileInputRef.current?.click()}>
           <Upload size={15} />

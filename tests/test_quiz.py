@@ -676,6 +676,20 @@ def test_evaluator_choice_normalization():
     # Lowercase should be normalized
     correct, _ = ev.evaluate(q, "b")
     assert correct is True
+    # Wave A3: "Dijkstra 算法" must NOT match letter "D"
+    q_d = Question(type="single_choice", question="Q", answer="D")
+    wrong, _ = ev.evaluate(q_d, "Dijkstra 算法")
+    assert wrong is False
+    assert ev.evaluate(q, "选 B")[0] is True
+    assert ev.evaluate(q, "B. 贪心策略")[0] is True
+
+
+def test_evaluator_short_answer_no_llm_rejects_single_char_partial():
+    q = Question(type="short_answer", question="Q", answer="光合作用的主要产物是葡萄糖")
+    ev = QuizEvaluator(llm_provider=None)
+    correct, _fb, verdict = ev.evaluate_with_verdict(q, "的")
+    assert correct is False
+    assert verdict == "incorrect"
 
 
 def test_evaluator_true_false_true():

@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, Edit2, FileText, Link2, MessageCircle, PenLine, Plus, Trash2, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
+import { MathText } from "./MathText";
 import { errorCodeOf } from "../lib/errorHints";
 import { useHandoffStore } from "../stores/handoffStore";
 import { useConfirm } from "../ui/Modal";
@@ -265,7 +266,7 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
             <span className={`concept-level-badge level-${detail.concept.level}`}>
               {detail.concept.level === "cluster" ? "主题簇" : detail.concept.level === "core" ? "核心概念" : "细分概念"}
             </span>
-            <h2 className="sidebar-concept-name">{detail.concept.name}</h2>
+            <h2 className="sidebar-concept-name"><MathText text={detail.concept.name} /></h2>
             <div className="sidebar-title-actions">
               <button className="btn-sm btn-ghost sidebar-ask" onClick={() => askAboutConcept(detail.concept.name)}><MessageCircle size={13} />问 AI</button>
               <button className="btn-sm btn-ghost sidebar-ask" onClick={openEditConcept}><Edit2 size={13} />编辑</button>
@@ -288,7 +289,7 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
 
           {/* Definition */}
           {!editingConcept && detail.concept.definition && (
-            <p className="sidebar-definition">{detail.concept.definition}</p>
+            <p className="sidebar-definition"><MathText text={detail.concept.definition} /></p>
           )}
 
           {/* Relations */}
@@ -348,12 +349,12 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
               {detail.relationships.map((rel) =>
                 (detail.evidence[rel.rel_id] || []).map((ev) => (
                   <div key={ev.evidence_id} className="sidebar-excerpt">
-                    <blockquote>"{ev.excerpt}"</blockquote>
+                    <blockquote>"<MathText text={ev.excerpt} />"</blockquote>
                     <cite>
                       <FileText size={12} />
                       {ev.document_title}
                       {ev.location_value && (<span className="excerpt-loc">{" "}— {ev.location_type} {ev.location_value}</span>)}
-                      {ev.location_stale && (<span className="excerpt-stale" title="原文可能已更新">⚠</span>)}
+                      {Boolean(ev.location_stale) && (<span className="excerpt-stale" title="原文可能已更新">⚠</span>)}
                     </cite>
                   </div>
                 ))
@@ -379,7 +380,7 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
               </div>
             ) : (
               <p className="sidebar-note-text">
-                {detail.concept.note || <span className="text-faint">点击编辑添加笔记…</span>}
+                {detail.concept.note ? <MathText text={detail.concept.note} /> : <span className="text-faint">点击编辑添加笔记…</span>}
               </p>
             )}
           </section>

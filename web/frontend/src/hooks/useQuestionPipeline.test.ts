@@ -95,3 +95,16 @@ it("取消后保留已就绪的题", async () => {
   await waitFor(() => expect(result.current.status).toBe("cancelled"));
   expect(result.current.questionIds).toEqual([11]);
 });
+
+it("Wave A1: 收到 0 题的 pipeline_done 或流提前结束时按失败处理，不再卡死在「已就绪 0 道」", async () => {
+  const { result } = renderHook(() => useQuestionPipeline());
+
+  await act(async () => { void result.current.start("中值定理", 3); });
+  await act(async () => { emit?.({ event: "quiz_question_failed", index: 0, total: 3, topic: "中值定理" } as never); });
+  expect(result.current.failedCount).toBe(1);
+  await act(async () => { emit?.({ event: "pipeline_done", question_ids: [], total: 3 } as never); });
+  await act(async () => { finish?.(); });
+
+  await waitFor(() => expect(result.current.status).toBe("failed"));
+  expect(result.current.error).toContain("未能产出有效题目");
+});

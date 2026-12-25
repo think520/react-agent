@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { Search, X } from "lucide-react";
 
 import { api } from "../../../lib/api";
+import { decodeHtmlEntities } from "../../../lib/markdownMath";
 import { formatEffectiveModeLabel, formatRetrieverChannel } from "../../../lib/retrievalStatus";
 import type { RagSearchTestResponse } from "../../../types";
+import { MathText } from "../../MathText";
 import { SettingsSection } from "../SettingsPrimitives";
 
 /** 交互式召回测试沙盒：空库自动收拢，有资料时支持真实主题一键试搜与命中链路诊断。 */
@@ -152,7 +154,9 @@ export function RagSearchTestCard({
                         {hit.heading_text ? ` · ${hit.heading_text}` : ""}
                       </small>
                     )}
-                    <p className="rag-hit-snippet">{hit.snippet || "（无文本预览）"}</p>
+                    <p className="rag-hit-snippet">
+                      {hit.snippet ? <MathText text={decodeHtmlEntities(hit.snippet)} /> : "（无文本预览）"}
+                    </p>
                   </article>
                 );
               })}

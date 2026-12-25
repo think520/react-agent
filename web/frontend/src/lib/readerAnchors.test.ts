@@ -93,4 +93,24 @@ describe("anchorDraftFromRange", () => {
 
     expect(anchorDraftFromRange(range, [])).toBeNull();
   });
+
+  it("Wave A5: resolves chunk_id and offsets from .reader-original view without data-chunk-id", () => {
+    document.body.innerHTML = `<div class="reader-original"><h2>拉格朗日中值定理</h2><p>存在一点 ξ 使得导数等于平均变化率。</p></div>`;
+    const p = document.querySelector(".reader-original p")!;
+    const text = p.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 10);
+
+    const draft = anchorDraftFromRange(range, [
+      { chunk_id: "c1", heading: "罗尔定理", text: "若端点函数值相等，则存在驻点。" },
+      { chunk_id: "c2", heading: "拉格朗日中值定理", text: "存在一点 ξ 使得导数等于平均变化率。" },
+    ]);
+
+    expect(draft).not.toBeNull();
+    expect(draft!.chunk_id).toBe("c2");
+    expect(draft!.quote).toBe("存在一点 ξ 使得导");
+    expect(draft!.char_start).toBe(0);
+    expect(draft!.char_end).toBe(10);
+  });
 });

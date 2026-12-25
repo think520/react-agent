@@ -1,11 +1,11 @@
 import { X } from "lucide-react";
 
-import { useNoticeStore } from "../stores/noticeStore";
+import { pauseNoticeTimer, resumeNoticeTimer, useNoticeStore } from "../stores/noticeStore";
 
 /**
  * App-level error surface (E1). Mounted once in AppShell so an operation that
  * fails inside a chat card, dialog or side panel is still visible wherever the
- * user is looking. Kept deliberately plain: the fuller toast system is H-c.
+ * user is looking. Info/success notices auto-dismiss after 5s (pausing on hover).
  */
 export function NoticeCenter() {
   const notices = useNoticeStore((state) => state.notices);
@@ -18,6 +18,8 @@ export function NoticeCenter() {
           key={notice.id}
           className={`notice notice-${notice.tone}`}
           role={notice.tone === "error" ? "alert" : "status"}
+          onMouseEnter={() => pauseNoticeTimer(notice.id)}
+          onMouseLeave={() => resumeNoticeTimer(notice.id, notice.tone)}
         >
           <span>{notice.message}</span>
           <button type="button" className="notice-dismiss" aria-label="关闭提示" onClick={() => dismissNotice(notice.id)}>

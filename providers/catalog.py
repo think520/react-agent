@@ -82,6 +82,112 @@ def classify_model_kind(model_id: str) -> str:
     return "chat"
 
 
+_VISION_POSITIVE_PATTERNS = (
+    "-vl",
+    "_vl",
+    "vision",
+    "multimodal",
+    "omni",
+    "gpt-4o",
+    "gpt-4.1",
+    "gpt-4.5",
+    "gpt-5",
+    "chatgpt-4o",
+    "gemini-",
+    "claude-3",
+    "claude-4",
+    "claude-sonnet",
+    "claude-opus",
+    "claude-haiku",
+    "glm-4v",
+    "glm-4.1v",
+    "glm-4.5v",
+    "grok-2-vision",
+    "grok-3",
+    "grok-4",
+    "pixtral",
+    "llava",
+    "minicpm-v",
+    "internvl",
+    "qvq",
+    "kimi-k2.5",
+    "step-1v",
+    "llama-4",
+)
+_VISION_NEGATIVE_PATTERNS = (
+    "deepseek-chat",
+    "deepseek-reasoner",
+    "deepseek-v2",
+    "deepseek-v3",
+    "deepseek-r1",
+    "deepseek-coder",
+    "moonshot-v1-",
+    "minimax-text",
+    "qwen-plus",
+    "qwen-max",
+    "qwen-turbo",
+    "qwen-long",
+    "qwen2.5-",
+    "qwen3-",
+    "glm-4-flash",
+    "glm-4-plus",
+    "glm-4-air",
+    "glm-4-long",
+    "llama-3.1-",
+    "llama-3.3-",
+    "mistral-large",
+    "mistral-small",
+)
+
+
+def classify_model_vision(
+    model_id: str,
+    provider_name: str = "",
+    preset: str = "",
+) -> bool | None:
+    """Infer whether a chat model accepts image_url input.
+
+    Returns ``True`` for known multimodal/vision models, ``False`` for known
+    text-only models, and ``None`` when unknown (custom/local models should not
+    be falsely blocked).
+    """
+    lower = (model_id or "").strip().lower()
+    if not lower:
+        prov = (preset or provider_name or "").strip().lower()
+        if prov == "deepseek":
+            return False
+        return None
+    if classify_model_kind(lower) != "chat":
+        return False
+    # Check positive vision markers first so e.g. qwen2.5-vl / deepseek-vl / llama-3.2-vision match True.
+    if any(token in lower for token in _VISION_POSITIVE_PATTERNS):
+        return True
+    if re.search(r"(?:^|/)o[134](?:-mini|-pro)?(?:$|[^a-z0-9])", lower):
+        return True
+    if any(token in lower for token in _VISION_NEGATIVE_PATTERNS):
+        return False
+    return None
+
+
+def resolve_model_supports_vision(
+    provider_cfg: dict[str, Any] | None,
+    model_id: str | None = None,
+    provider_name: str = "",
+) -> bool | None:
+    """Resolve supports_vision using explicit model/provider metadata first, then model id heuristics."""
+    cfg = provider_cfg if isinstance(provider_cfg, dict) else {}
+    target_model = (model_id or cfg.get("model_default") or cfg.get("model") or "").strip()
+    for item in cfg.get("models") or []:
+        if isinstance(item, dict) and str(item.get("id") or "").strip() == target_model:
+            if "supports_vision" in item and item["supports_vision"] is not None:
+                return bool(item["supports_vision"])
+            break
+    if "supports_vision" in cfg and cfg["supports_vision"] is not None:
+        return bool(cfg["supports_vision"])
+    preset = str(cfg.get("preset") or provider_name or "")
+    return classify_model_vision(target_model, provider_name=provider_name, preset=preset)
+
+
 _API_ENDPOINT_SUFFIXES = (
     "/chat/completions",
     "/embeddings",

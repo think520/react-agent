@@ -15,6 +15,7 @@ export interface ContextPanelView {
   desktop: boolean;
   rightAutoCollapsed: boolean;
   setPreview: (side: "left" | "right", open: boolean) => void;
+  setPanelOpen?: (side: "left" | "right", open: boolean) => void;
   setContextOpen: (open: boolean) => void;
   setConceptDetailId: (conceptId: string | null) => void;
   openConceptDetail: (conceptId: string) => void;
@@ -31,7 +32,7 @@ export interface ContextPanelView {
 export function ContextPanel({ view }: { view: ContextPanelView }) {
   const {
     contextOpen, conceptDetailId, desktop, rightAutoCollapsed,
-    setPreview, setContextOpen, setConceptDetailId, openConceptDetail,
+    setPreview, setPanelOpen, setContextOpen, setConceptDetailId, openConceptDetail,
     documents, review, reviewStatus, selectedDocumentIds, toggleDocumentScope,
     knowledgeContext, sourceContext, openMapForConcept,
   } = view;
@@ -43,8 +44,8 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
             label={conceptDetailId ? "返回学习书桌" : "关闭上下文"}
             onClick={() => conceptDetailId
               ? setConceptDetailId(null)
-              : desktop && rightAutoCollapsed
-                ? setPreview("right", false)
+              : desktop
+                ? (rightAutoCollapsed ? setPreview("right", false) : setPanelOpen?.("right", false))
                 : setContextOpen(false)}
           ><X size={18} strokeWidth={1.5} /></IconButton>
         </div>

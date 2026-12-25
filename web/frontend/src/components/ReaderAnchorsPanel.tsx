@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { NotebookPen, Quote, Target, Trash2 } from "lucide-react";
 
+import { MathText } from "./MathText";
+
 export interface ReaderAnchor {
   anchor_id: string;
   chunk_id: string;
@@ -80,7 +82,7 @@ export function ReaderAnchorsPanel({
         {anchors.map((anchor) => (
           <li key={anchor.anchor_id} className={`reader-anchor ${anchor.resolution?.status || ""}`}>
             <button type="button" className="reader-anchor-quote" onClick={() => onLocate(anchor)}>
-              {anchor.quote}
+              <MathText text={anchor.quote} />
             </button>
             <div className="reader-anchor-actions">
               <small>{anchorStatusLabel(anchor.resolution?.status)}</small>

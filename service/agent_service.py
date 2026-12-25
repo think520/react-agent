@@ -61,7 +61,7 @@ class AgentService:
         configured, is_default, ...}, ...]). `model` is the default model
         (back-compat); `models` is the selectable list (P5G.4).
         """
-        from providers.catalog import BUILTIN_PRESETS, resolve_api_key
+        from providers.catalog import BUILTIN_PRESETS, resolve_api_key, resolve_model_supports_vision
 
         providers_cfg = config.get("llm", {}).get("providers") or {}
         default_provider = config.get("llm", {}).get("default_provider", "")
@@ -69,7 +69,7 @@ class AgentService:
         providers = []
         for name, cfg in providers_cfg.items():
             api_key_env = cfg.get("api_key_env", "")
-            models = cfg.get("models") or []
+            raw_models = cfg.get("models") or []
             model_default = cfg.get("model_default") or cfg.get("model") or ""
             preset = cfg.get("preset") or name
             preset_meta = BUILTIN_PRESETS.get(preset, {})
@@ -77,6 +77,20 @@ class AgentService:
             if supports_embedding is None and "supports_embedding" in preset_meta:
                 supports_embedding = preset_meta["supports_embedding"]
             embedding_note = cfg.get("embedding_note") or preset_meta.get("embedding_note", "")
+            models = []
+            for raw_model in raw_models:
+                if not isinstance(raw_model, dict):
+                    continue
+                model_item = dict(raw_model)
+                model_vision = resolve_model_supports_vision(
+                    cfg, model_id=str(model_item.get("id") or ""), provider_name=name,
+                )
+                if model_vision is not None:
+                    model_item["supports_vision"] = bool(model_vision)
+                models.append(model_item)
+            default_vision = resolve_model_supports_vision(
+                cfg, model_id=model_default, provider_name=name,
+            )
             entry: dict[str, Any] = {
                 "name": name,
                 "type": cfg.get("type", "unknown"),
@@ -91,6 +105,8 @@ class AgentService:
             }
             if supports_embedding is not None:
                 entry["supports_embedding"] = bool(supports_embedding)
+            if default_vision is not None:
+                entry["supports_vision"] = bool(default_vision)
             if embedding_note:
                 entry["embedding_note"] = str(embedding_note)
             providers.append(entry)

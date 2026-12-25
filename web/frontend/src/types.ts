@@ -58,7 +58,7 @@ export interface ChatMessage {
   failed?: boolean;
   /** Set when the user stopped an in-flight run; the content is a partial answer. */
   stopped?: boolean;
-  process?: Array<{ phase: string; message: string; toolName?: string; elapsed?: number }>;
+  process?: Array<{ phase: string; message: string; toolName?: string; toolCallId?: string; elapsed?: number }>;
   artifacts?: ChatArtifact[];
   references?: ChatReference[];
   attachments?: ChatAttachment[];
@@ -344,6 +344,7 @@ export interface ProviderModel {
   id: string;
   name: string;
   kind?: ModelKind;
+  supports_vision?: boolean;
 }
 
 export interface ProviderSummary {
@@ -357,6 +358,7 @@ export interface ProviderSummary {
   preset?: string;
   base_url?: string;
   supports_embedding?: boolean;
+  supports_vision?: boolean;
   embedding_note?: string;
 }
 

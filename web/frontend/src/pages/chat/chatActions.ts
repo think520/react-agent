@@ -243,7 +243,6 @@ export function createChatActions(ctx: ChatActionContext) {
         onKnowledgeContext: receiveKnowledgeContext,
       }), controller.signal);
       settleLastMessage();
-      await new Promise((resolve) => window.setTimeout(resolve, 600));
       setStatus("");
       await refreshSessions();
       if (nextSessionId) {

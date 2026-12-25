@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle, ChevronDown, ChevronUp, Tag, X } from "lucide-react";
 import { api } from "../lib/api";
 import { DropdownSelect } from "./DropdownSelect";
+import { MathText } from "./MathText";
 import type { ConceptCandidate } from "../types";
 
 interface ExtractionSource {
@@ -48,6 +49,7 @@ type Phase = "extracting" | "ready" | "failed";
 
 export function CandidateReviewPanel({ onClose, onCandidatesChanged, onReturnToSource, extractionSource, onConceptsConfirmed }: Props) {
   const [candidates, setCandidates] = useState<ConceptCandidate[]>([]);
+  const [totalPending, setTotalPending] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -84,7 +86,9 @@ export function CandidateReviewPanel({ onClose, onCandidatesChanged, onReturnToS
     setError(null);
     api.graphCandidates("pending", extractionSource?.documentId)
       .then((r) => {
-        setCandidates(r.candidates.slice(0, BATCH));
+        const list = r.candidates || [];
+        setCandidates(list.slice(0, BATCH));
+        setTotalPending(typeof r.count === "number" ? r.count : list.length);
         if (extractionSource && !extractionSource.runId) setCompletedCount(r.count);
       })
       .catch((e) => setError(e.message || "加载失败"))
@@ -117,7 +121,9 @@ export function CandidateReviewPanel({ onClose, onCandidatesChanged, onReturnToS
         if (run.status === "completed" || run.status === "completed_with_warnings") {
           const result = await api.graphCandidates("pending", source.documentId);
           if (cancelled) return;
-          setCandidates(result.candidates.slice(0, BATCH));
+          const list = result.candidates || [];
+          setCandidates(list.slice(0, BATCH));
+          setTotalPending(typeof result.count === "number" ? result.count : list.length);
           setCompletedCount(run.stored_count);
           setWarnings(run.warnings || []);
           setError(null);
@@ -157,9 +163,14 @@ export function CandidateReviewPanel({ onClose, onCandidatesChanged, onReturnToS
 
   useEffect(() => {
     if (phase !== "ready" || loading || !hasReviewed || candidates.length > 0) return;
+    if (totalPending > 0) {
+      // 本批已审完但仍有待审候选，自动续拉下一批而非提前关闭弹窗。
+      loadCandidates();
+      return;
+    }
     const timer = window.setTimeout(onClose, 700);
     return () => window.clearTimeout(timer);
-  }, [candidates.length, hasReviewed, loading, onClose, phase]);
+  }, [candidates.length, hasReviewed, loadCandidates, loading, onClose, phase, totalPending]);
 
   // ── Keyboard shortcuts ───────────────────────────────────────────────
   // `act` reads the live `relationEdits` state to decide which relations to
@@ -206,6 +217,7 @@ export function CandidateReviewPanel({ onClose, onCandidatesChanged, onReturnToS
       }
       setHasReviewed(true);
       setCandidates((prev) => prev.filter((c) => c.candidate_id !== candidateId));
+      setTotalPending((count) => Math.max(0, count - 1));
       onCandidatesChanged();
       if (expandedId === candidateId) setExpandedId(null);
     } catch (reason) {
@@ -231,6 +243,7 @@ export function CandidateReviewPanel({ onClose, onCandidatesChanged, onReturnToS
       if (confirmedIds.length) onConceptsConfirmed?.(confirmedIds);
       setHasReviewed(true);
       setCandidates((current) => current.filter((candidate) => candidate.confidence !== "high"));
+      setTotalPending((count) => Math.max(0, count - highConf.length));
       onCandidatesChanged();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "批量确认失败，请重试。");
@@ -273,7 +286,9 @@ export function CandidateReviewPanel({ onClose, onCandidatesChanged, onReturnToS
             <>
               <span>待审查概念候选</span>
               {candidates.length > 0 && (
-                <span className="candidate-badge">{candidates.length}</span>
+                <span className="candidate-badge" title={`本批展示 ${candidates.length} 个，共 ${Math.max(totalPending, candidates.length)} 个待审查`}>
+                  {totalPending > candidates.length ? `${candidates.length} / ${totalPending}` : candidates.length}
+                </span>
               )}
             </>
           )}
@@ -423,9 +438,9 @@ function CandidateCard({
       </div>
 
       {/* Name + definition */}
-      <div className="candidate-name">{cand.name}</div>
+      <div className="candidate-name"><MathText text={cand.name} /></div>
       {cand.definition && (
-        <p className="candidate-definition">{cand.definition}</p>
+        <p className="candidate-definition"><MathText text={cand.definition} /></p>
       )}
 
       {/* Expanded: excerpt + suggested rels */}
@@ -433,7 +448,7 @@ function CandidateCard({
         <div className="candidate-expanded">
           {cand.excerpt && (
             <blockquote className="candidate-excerpt">
-              "{cand.excerpt}"
+              "<MathText text={cand.excerpt} />"
               {cand.source_doc_title && (
                 <cite> — 《{cand.source_doc_title}》</cite>
               )}
@@ -448,11 +463,11 @@ function CandidateCard({
                 };
                 return <div key={index} className={`candidate-relation-review ${edit.enabled ? "" : "disabled"}`}>
                   <label><input type="checkbox" checked={edit.enabled} onChange={(event) => onRelationEdit(index, { enabled: event.target.checked })} />保留</label>
-                  <span>{edit.direction === "outgoing" ? cand.name : relation.to_name}</span>
+                  <span><MathText text={edit.direction === "outgoing" ? cand.name : relation.to_name} /></span>
                   <DropdownSelect ariaLabel="关系类型" value={edit.rel_type} disabled={!edit.enabled} onChange={(value) => onRelationEdit(index, { rel_type: value })} options={RELATION_TYPES.map((type) => ({ value: type, label: type }))} />
-                  <span>{edit.direction === "outgoing" ? relation.to_name : cand.name}</span>
+                  <span><MathText text={edit.direction === "outgoing" ? relation.to_name : cand.name} /></span>
                   <button className="btn-sm btn-ghost" type="button" disabled={!edit.enabled} onClick={() => onRelationEdit(index, { direction: edit.direction === "outgoing" ? "incoming" : "outgoing" })}>反转方向</button>
-                  {relation.excerpt && <blockquote>“{relation.excerpt}”</blockquote>}
+                  {relation.excerpt && <blockquote>“<MathText text={relation.excerpt} />”</blockquote>}
                 </div>;
               })}
             </div>

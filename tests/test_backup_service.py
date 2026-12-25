@@ -366,3 +366,52 @@ def test_legacy_graph_migration_failure_rolls_back_databases_and_keeps_source(tm
     # ConceptStore was rolled back: "贝尔曼福特" is gone, "已有概念" remains
     after_candidates = [c["name"] for c in ConceptStore(str(concept_db)).list_candidates()]
     assert after_candidates == ["已有概念"]
+
+
+def test_restore_resets_vector_status_rebases_directory_entries_and_drops_stale_signature(tmp_path):
+    """Wave A4 回归：恢复后重置 vector_status='pending'、移除旧 embedding_signature.json、同步重写 directory_entries.path 与失效外部 source_roots。"""
+    src_home, src_root, _ = _seed_library(tmp_path / "src")
+    kb = KBSQLiteStore(str(src_root))
+    kb.init_db()
+    conn = kb._get_conn()
+    material = (src_root / "raw" / "inbox" / "dijkstra.md").resolve()
+    conn.execute("UPDATE documents SET vector_status='indexed', vector_indexed_hash='abc123' WHERE id='doc-dijkstra'")
+    conn.execute(
+        "INSERT OR REPLACE INTO directory_entries (document_id, title, summary, keywords_json, source, path, course, chunk_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("doc-dijkstra", "Dijkstra", "最短路", "[]", "inbox/dijkstra.md", str(material), "", 1),
+    )
+    conn.commit()
+    kb.close()
+
+    # Create stale embedding_signature.json and external source_roots.json
+    store_dir = src_root / ".bobodan"
+    (store_dir / "embedding_signature.json").write_text('{"model":"old-emb","dim":1024}', encoding="utf-8")
+    (store_dir / "source_roots.json").write_text(
+        json.dumps({"course_dirs": ["/nonexistent/old-machine/course-folder"], "vault_path": "/nonexistent/old-vault"}),
+        encoding="utf-8",
+    )
+
+    archive = tmp_path / "full.zip"
+    created = BackupService(home=str(src_home)).create_backup(str(src_root), str(archive), include_global=False)
+    assert created["ok"] is True, created
+
+    dst_home = tmp_path / "dst-home"
+    dst_target = tmp_path / "dst-restored"
+    restored = BackupService(home=str(dst_home)).restore_backup(str(archive), str(dst_target), restore_global=False)
+    assert restored["ok"] is True, restored
+
+    restored_store = dst_target / ".bobodan"
+    assert not (restored_store / "embedding_signature.json").exists()
+    roots_data = json.loads((restored_store / "source_roots.json").read_text(encoding="utf-8"))
+    assert "/nonexistent/old-machine/course-folder" not in (roots_data.get("course_dirs") or [])
+    assert roots_data.get("vault_path") is None
+
+    check = sqlite3.connect(str(restored_store / "knowledge.db"))
+    try:
+        doc_row = check.execute("SELECT path, vector_status, vector_indexed_hash FROM documents WHERE id='doc-dijkstra'").fetchone()
+        dir_row = check.execute("SELECT path FROM directory_entries WHERE document_id='doc-dijkstra'").fetchone()
+    finally:
+        check.close()
+    expected_path = str((dst_target / "raw" / "inbox" / "dijkstra.md").resolve())
+    assert doc_row == (expected_path, "pending", None)
+    assert dir_row == (expected_path,)

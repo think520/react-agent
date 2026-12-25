@@ -185,6 +185,22 @@ export function AppShell() {
       .finally(() => setInitialDataLoaded(true));
   }, [loadScopedData, refreshSettings]);
 
+  useEffect(() => {
+    const onLibrariesChanged = () => {
+      void api.libraries().then(async (registry) => {
+        setLibraries(registry.libraries);
+        const active = registry.libraries.find((item) => item.library_id === registry.active_library_id && item.available);
+        if (active) {
+          setActiveLibraryId(active.library_id);
+          setActiveLibrary(active);
+          await loadScopedData();
+        }
+      }).catch(() => undefined);
+    };
+    window.addEventListener("bobodan:libraries-changed", onLibrariesChanged);
+    return () => window.removeEventListener("bobodan:libraries-changed", onLibrariesChanged);
+  }, [loadScopedData]);
+
   useAppearanceSync(settings);
 
   useEffect(() => {
@@ -307,7 +323,21 @@ export function AppShell() {
   useEffect(() => {
     setSidebarOpen(false);
     setContextOpen(false);
-  }, [location.pathname, setContextOpen, setSidebarOpen]);
+    setPreview("left", false);
+    setPreview("right", false);
+  }, [location.pathname, setContextOpen, setPreview, setSidebarOpen]);
+
+  useEffect(() => {
+    if (!leftPreview && !rightPreview) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPreview("left", false);
+        setPreview("right", false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [leftPreview, rightPreview, setPreview]);
 
   const activeSession = useMemo(
     () => sessions.find((session) => session.chat_session_id === params.sessionId),
@@ -460,6 +490,7 @@ export function AppShell() {
     desktop,
     rightAutoCollapsed,
     setPreview,
+    setPanelOpen,
     setContextOpen,
     setConceptDetailId,
     openConceptDetail,
@@ -532,6 +563,14 @@ export function AppShell() {
         })}
       </nav>
       {(sidebarOpen || contextOpen) && <button className="scrim" aria-label="关闭浮层" onClick={() => { setSidebarOpen(false); setContextOpen(false); }} />}
+      {desktop && (leftPreview || rightPreview) && (
+        <button
+          type="button"
+          className="desktop-preview-scrim"
+          aria-label="收起侧边浮层"
+          onClick={() => { setPreview("left", false); setPreview("right", false); }}
+        />
+      )}
       {onboardingOpen && <OnboardingDialog
         settings={settings}
         documents={documents}

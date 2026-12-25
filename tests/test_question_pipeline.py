@@ -448,3 +448,71 @@ def test_pipeline_forwards_plan_constraints_and_emitted_stems(monkeypatch, tmp_p
     assert "本题聚焦知识点：极限与连续" in second_q_prompt
     assert "优先使用题型：short_answer" in second_q_prompt
     assert "关于极限的定义，下列哪项正确？" in second_q_prompt
+
+
+def test_pipeline_instantiates_llm_from_config_and_fails_cleanly_on_zero_questions(monkeypatch, tmp_path):
+    """Wave A1 回归：后端未显式传 llm 时自动用 config 构造模型；若全部失败，绝不返回 ok=True + 0 题。"""
+    import quiz.pipeline as pipeline_module
+    from service.runtime_service import RuntimeService
+
+    chunks = [{"chunk_id": "c1", "title": "高数", "text": "罗尔定理与拉格朗日中值定理……"}]
+    monkeypatch.setattr(pipeline_module, "_explore", lambda **kwargs: chunks)
+    monkeypatch.setattr("quiz.generator.search_index", lambda *args, **kwargs: chunks)
+
+    created_with: list[tuple] = []
+
+    def fake_create(cfg, provider_name=None, model=None):
+        created_with.append((provider_name, model))
+        return StubLLM(plan=PLAN_JSON, question=_question_json("罗尔定理"))
+
+    monkeypatch.setattr(RuntimeService, "create_provider", staticmethod(fake_create))
+    outcome = run_question_pipeline(
+        workspace=str(tmp_path),
+        topic="中值定理",
+        count=1,
+        llm=None,
+        config={"llm": {"default_provider": "deepseek"}},
+        provider_name="deepseek",
+        model="deepseek-chat",
+    )
+    assert outcome["ok"] is True, outcome
+    assert len(outcome["question_ids"]) == 1, outcome
+    assert created_with == [("deepseek", "deepseek-chat")]
+
+    # 若模型输出不可解析导致 0 题产出，必须发 pipeline_failed 且 ok=False
+    monkeypatch.setattr(
+        RuntimeService,
+        "create_provider",
+        staticmethod(lambda cfg, provider_name=None, model=None: StubLLM(plan=PLAN_JSON, question="not json")),
+    )
+    events: list[dict] = []
+    failed = run_question_pipeline(
+        workspace=str(tmp_path),
+        topic="中值定理",
+        count=1,
+        llm=None,
+        config={"llm": {"default_provider": "deepseek"}},
+        on_event=events.append,
+    )
+    assert failed["ok"] is False, failed
+    assert failed["code"] == "generation_failed", failed
+    assert any(ev["event"] == "pipeline_failed" for ev in events), events
+    assert not any(ev["event"] == "pipeline_done" for ev in events), events
+
+
+def test_pipeline_reuses_explore_chunks_when_subtopic_rag_misses(monkeypatch, tmp_path):
+    """Wave A1 回归：子主题检索无命中时复用阶段 1 证据生成，避免静默跳过。"""
+    import quiz.pipeline as pipeline_module
+
+    explore_chunks = [{"chunk_id": "c1", "title": "高数", "text": "柯西中值定理的证明与推论……"}]
+    monkeypatch.setattr(pipeline_module, "_explore", lambda **kwargs: explore_chunks)
+    monkeypatch.setattr("quiz.generator.search_index", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "quiz.generator.QuestionGenerator._fallback_documents",
+        lambda self, q, doc_ids: ([], q),
+    )
+
+    llm = StubLLM(plan=PLAN_JSON, question=_question_json("柯西中值定理"))
+    outcome = run_question_pipeline(workspace=str(tmp_path), topic="中值定理", count=1, llm=llm)
+    assert outcome["ok"] is True, outcome
+    assert len(outcome["question_ids"]) == 1, outcome

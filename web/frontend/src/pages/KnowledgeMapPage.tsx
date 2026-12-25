@@ -13,6 +13,7 @@ import { readerLocation } from "../lib/documentLinks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { List, Map as MapIcon, Link2, Maximize2, Network, Plus, Sparkles, Table, X } from "lucide-react";
+import { MathText } from "../components/MathText";
 import { api } from "../lib/api";
 import { shouldIgnoreShortcut } from "../lib/ime";
 import { useUiStore } from "../stores/uiStore";
@@ -515,11 +516,11 @@ function DirectorySection({
                 onClick={() => onSelect(c.concept_id)}
               >
                 <span className="km-dir-head">
-                  <span className="km-dir-name">{c.name}</span>
+                  <span className="km-dir-name"><MathText text={c.name} /></span>
                   {statusBadge && <span className={statusBadge.className}>{statusBadge.label}</span>}
                 </span>
                 {c.definition && (
-                  <span className="km-dir-def">{c.definition}</span>
+                  <span className="km-dir-def"><MathText text={c.definition} /></span>
                 )}
               </button>
             </li>
@@ -594,7 +595,7 @@ function SourcesView({ concepts, relationships, selectedConceptId, onConceptSele
               >
                 <td>
                   <button className="km-src-name" onClick={() => onConceptSelect(c.concept_id)}>
-                    {c.name}
+                    <MathText text={c.name} />
                   </button>
                 </td>
                 <td>
@@ -605,7 +606,7 @@ function SourcesView({ concepts, relationships, selectedConceptId, onConceptSele
                   </span>
                 </td>
                 <td>{relCount}</td>
-                <td className="km-src-def">{c.definition || "—"}</td>
+                <td className="km-src-def">{c.definition ? <MathText text={c.definition} /> : "—"}</td>
               </tr>
             );
           })}

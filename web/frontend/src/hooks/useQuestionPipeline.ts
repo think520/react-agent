@@ -24,10 +24,13 @@ export function useQuestionPipeline() {
   const [status, setStatus] = useState<Status>("idle");
   const [questions, setQuestions] = useState<PipelineQuestion[]>([]);
   const [questionIds, setQuestionIds] = useState<number[]>([]);
+  const [failedCount, setFailedCount] = useState(0);
   const [plan, setPlan] = useState<Array<{ topic: string; question_type?: string; difficulty?: string }>>([]);
   const [planSource, setPlanSource] = useState("");
   const [error, setError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+  const emittedCountRef = useRef(0);
+  const terminalRef = useRef<Status | null>(null);
 
   const handle = useCallback((event: QuestionPipelineEvent) => {
     if (event.event === "quiz_plan") {
@@ -37,6 +40,7 @@ export function useQuestionPipeline() {
     }
     if (event.event === "quiz_question_emitted") {
       const payload = event.question;
+      emittedCountRef.current += 1;
       setQuestions((current) => [
         ...current,
         {
@@ -50,22 +54,40 @@ export function useQuestionPipeline() {
       setQuestionIds((current) => [...current, event.question_id]);
       return;
     }
+    if (event.event === "quiz_question_failed") {
+      setFailedCount((current) => current + 1);
+      return;
+    }
     if (event.event === "pipeline_done") {
-      if (event.question_ids?.length) setQuestionIds(event.question_ids);
-      setStatus("done");
+      const ids = event.question_ids?.length ? event.question_ids : [];
+      if (ids.length > 0) {
+        setQuestionIds(ids);
+        terminalRef.current = "done";
+        setStatus("done");
+      } else if (emittedCountRef.current > 0) {
+        terminalRef.current = "done";
+        setStatus("done");
+      } else {
+        setError("逐题生成未能产出有效题目，请检查模型配置或换一个主题重试。");
+        terminalRef.current = "failed";
+        setStatus("failed");
+      }
       return;
     }
     if (event.event === "pipeline_cancelled") {
+      terminalRef.current = "cancelled";
       setStatus("cancelled");
       return;
     }
     if (event.event === "pipeline_failed") {
       setError(event.error || "逐题生成失败。");
+      terminalRef.current = "failed";
       setStatus("failed");
       return;
     }
     if (event.event === "pipeline_result" && event.ok === false) {
-      setError("没有找到可用于出题的资料。");
+      setError((current) => current || event.error || "没有找到可用于出题的资料。");
+      terminalRef.current = "failed";
       setStatus("failed");
     }
   }, []);
@@ -74,9 +96,12 @@ export function useQuestionPipeline() {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    emittedCountRef.current = 0;
+    terminalRef.current = null;
     setStatus("running");
     setQuestions([]);
     setQuestionIds([]);
+    setFailedCount(0);
     setPlan([]);
     setPlanSource("");
     setError("");
@@ -86,13 +111,24 @@ export function useQuestionPipeline() {
         handle,
         controller.signal,
       );
-      setStatus((current) => (current === "running" ? "done" : current));
+      if (terminalRef.current === null) {
+        if (emittedCountRef.current > 0) {
+          terminalRef.current = "done";
+          setStatus("done");
+        } else {
+          setError("逐题生成连接提前结束且未产出题目，请稍后重试。");
+          terminalRef.current = "failed";
+          setStatus("failed");
+        }
+      }
     } catch (reason) {
       if (controller.signal.aborted) {
+        terminalRef.current = "cancelled";
         setStatus("cancelled");
         return;
       }
       setError(reason instanceof Error ? reason.message : "逐题生成失败。");
+      terminalRef.current = "failed";
       setStatus("failed");
     }
   }, [handle]);
@@ -102,5 +138,5 @@ export function useQuestionPipeline() {
     abortRef.current = null;
   }, []);
 
-  return { status, questions, questionIds, plan, planSource, error, start, cancel };
+  return { status, questions, questionIds, failedCount, plan, planSource, error, start, cancel };
 }

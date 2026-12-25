@@ -330,11 +330,22 @@ class QuizService:
         if question_id not in session.question_ids:
             return _err(f"题目 {question_id} 不属于练习 session {session_id}。")
 
-        try:
-            llm = _get_llm_provider(self.config)
-            evaluator = QuizEvaluator(llm)
-        except Exception:
+        if question.type in ("single_choice", "true_false"):
             evaluator = QuizEvaluator()
+        else:
+            try:
+                llm = _get_llm_provider(self.config)
+                evaluator = QuizEvaluator(llm)
+            except Exception as exc:
+                # 简答题离线精确命中可直接判定正确，其余情况绝不静默降级为朴素子串匹配。
+                if answer.strip().lower() == question.answer.strip().lower():
+                    evaluator = QuizEvaluator()
+                else:
+                    logger.warning("Short-answer grading provider unavailable for question %s: %s", question_id, exc)
+                    return _err(
+                        "简答题批改需要可用的 AI 模型，本次作答未记录，请检查「设置 → AI 与模型」配置后重试。",
+                        code="grading_unavailable",
+                    )
 
         try:
             is_correct, feedback, verdict = evaluator.evaluate_with_verdict(question, answer)
@@ -615,13 +626,43 @@ class QuizService:
             except Exception as exc:
                 logger.warning("Could not generate wrong-answer variant: %s", exc)
 
+        orig_doc_ids = list(dict.fromkeys(
+            str(source.get("document_id"))
+            for source in (original.sources or [])
+            if source.get("document_id")
+        ))
         concepts = [name for name in (original.concepts or []) if name]
         if concepts:
             try:
-                fallback = QuestionGenerator(self.workspace, llm).generate_from_query(
+                fallback_gen = QuestionGenerator(self.workspace, llm)
+                fallback_gen.avoid_questions = [original.question]
+                fallback = fallback_gen.generate_from_query(
                     query="、".join(concepts),
                     count=1,
+                    document_ids=orig_doc_ids or None,
                 )
+                if not fallback and orig_doc_ids:
+                    # 原文档已被删除时，按原文档所属课程做同科兜底，绝不无提示跨学科漂移。
+                    orig_course = None
+                    try:
+                        kb_lookup = KBSQLiteStore(self.workspace)
+                        try:
+                            kb_lookup.init_db()
+                            for doc_id in orig_doc_ids:
+                                doc = kb_lookup.get_document(doc_id)
+                                if doc and doc.get("course"):
+                                    orig_course = str(doc["course"])
+                                    break
+                        finally:
+                            kb_lookup.close()
+                    except Exception:
+                        orig_course = None
+                    if orig_course:
+                        fallback = fallback_gen.generate_from_query(
+                            query="、".join(concepts),
+                            course=orig_course,
+                            count=1,
+                        )
                 if fallback:
                     question = fallback[0]
                     question.id = store.add_question(question)

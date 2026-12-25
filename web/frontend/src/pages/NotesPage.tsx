@@ -1,11 +1,12 @@
 import { readerLocation } from "../lib/documentLinks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, Eye, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
-import { useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 
 import { api } from "../lib/api";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
+import { MathText } from "../components/MathText";
 import type { AppOutletContext } from "../components/AppShell";
 import { IconButton, EmptyState, LoadingState } from "../components/common";
 import { MemoryManagerDialog } from "../components/MemoryManagerDialog";
@@ -64,6 +65,7 @@ function parseMarkdown(markdown: string): { title: string; content: string } {
 
 /** P5G.5 体验整改：个人笔记一级入口，沉浸式 Markdown 编辑（非填表）。 */
 export function NotesPage() {
+  const navigate = useNavigate();
   const { documents, activeLibrary, settings } = useOutletContext<AppOutletContext>();
   const draftLibraryId = activeLibrary?.library_id;
   const storageKeyFor = useCallback(
@@ -321,14 +323,14 @@ export function NotesPage() {
             <article key={item.id}>
               <div className="note-item-head">
                 <IconButton label={item.pinned ? "取消置顶" : "置顶"} className={item.pinned ? "active" : ""} onClick={() => void togglePin(item)}><Pin size={16} /></IconButton>
-                <h3>{item.title}</h3>
+                <h3><MathText text={item.title} /></h3>
                 <span className="note-item-meta">{item.scope === "global" ? "全局" : "本资料库"}</span>
               </div>
-              <p>{item.content}</p>
+              <p><MathText text={item.content} /></p>
               {(item.references || []).length > 0 && (
                 <div className="note-item-refs">
                   <BookOpen size={16} />
-                  {(item.references || []).map((ref) => <button key={ref.document_id} className="text-link" type="button" onClick={() => window.location.assign(readerLocation({ document_id: ref.document_id, collection: "material" }) || "/library")}>{ref.title}</button>)}
+                  {(item.references || []).map((ref) => <button key={`${ref.document_id}:${ref.chunk_id || ""}`} className="text-link" type="button" onClick={() => navigate(readerLocation({ document_id: ref.document_id, chunk_id: ref.chunk_id, collection: "material" }) || "/library")}>{ref.title}</button>)}
                 </div>
               )}
               <div className="note-item-actions">

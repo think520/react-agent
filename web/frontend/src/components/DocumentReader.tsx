@@ -15,6 +15,7 @@ import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import type { AppOutletContext } from "./AppShell";
 import type { SelectionAnchor } from "../hooks/useTextSelection";
 import { EmptyState, LoadingState } from "./common";
+import { MathText } from "./MathText";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { api, documentAssetUrl, documentRawEmbedUrl, downloadDocumentRaw, fetchDocumentRawText, splitFrontmatter } from "../lib/api";
 import { userMessageFor } from "../lib/errorHints";
@@ -52,6 +53,8 @@ export interface DocumentReaderProps {
   onError?: (message: string) => void;
   /** 小节加载好后回给外壳一份：顶栏的「提取概念」用它判断按钮可用与正文内容。 */
   onSectionsLoaded?: (sections: DocumentSection[]) => void;
+  /** OCR 或内容刷新后通知外壳更新文件树与文档元数据（避免左侧灰点不刷新）。 */
+  onDocumentUpdated?: (document: DocumentSummary) => void;
   /** 外壳保存资料编辑后递增，用来重新拉一次小节。 */
   reloadToken?: number;
 }
@@ -64,6 +67,7 @@ export function DocumentReader({
   scrollRef,
   onError,
   onSectionsLoaded,
+  onDocumentUpdated,
   reloadToken = 0,
 }: DocumentReaderProps) {
   const location = useLocation();
@@ -435,42 +439,59 @@ export function DocumentReader({
     navigate("/chat");
   }
 
-  // W1 E7：把划线画进正文（按引文定位）。React 重渲染会重建这段 DOM，所以每次渲染后
-  // 都对齐一次：不再需要的撤掉、缺的补上 —— 幂等且不写 state，不会引发循环。
+  // W1 E7 + Wave A5：把划线画进正文（按小节视图与原文视图均支持）。React 重渲染会重建这段 DOM，
+  // 所以每次渲染后都对齐一次：不再需要的撤掉、缺的补上 —— 幂等且不写 state，不会引发循环。
   useEffect(() => {
     const sectionElements = Array.from(document.querySelectorAll<HTMLElement>("[data-chunk-id]"));
-    if (!sectionElements.length) return;
-    const wanted = new Map<string, Set<string>>();
-    readerAnchors.forEach((anchor) => {
-      if (!anchor.chunk_id || !anchor.quote) return;
-      const quotes = wanted.get(anchor.chunk_id) || new Set<string>();
-      quotes.add(anchor.quote);
-      wanted.set(anchor.chunk_id, quotes);
-    });
-    sectionElements.forEach((element) => {
-      const quotes = wanted.get(element.dataset.chunkId || "") || new Set<string>();
-      const marks = Array.from(element.querySelectorAll<HTMLElement>(`mark.${HIGHLIGHT_CLASS}`));
+    if (sectionElements.length) {
+      const wanted = new Map<string, Set<string>>();
+      readerAnchors.forEach((anchor) => {
+        if (!anchor.chunk_id || !anchor.quote) return;
+        const quotes = wanted.get(anchor.chunk_id) || new Set<string>();
+        quotes.add(anchor.quote);
+        wanted.set(anchor.chunk_id, quotes);
+      });
+      sectionElements.forEach((element) => {
+        const quotes = wanted.get(element.dataset.chunkId || "") || new Set<string>();
+        const marks = Array.from(element.querySelectorAll<HTMLElement>(`mark.${HIGHLIGHT_CLASS}`));
+        marks.forEach((mark) => {
+          if (!quotes.has(mark.dataset.quote || "")) unwrapHighlight(mark);
+        });
+        quotes.forEach((quote) => {
+          // 同段多条划线是常态：只跳过"这一条已经画过"的，其余照画。
+          if (marks.some((mark) => mark.isConnected && mark.dataset.quote === quote)) return;
+          highlightQuote(element, quote);
+        });
+      });
+    }
+    const originalElement = document.querySelector<HTMLElement>(".reader-original");
+    if (originalElement) {
+      const allQuotes = new Set<string>();
+      readerAnchors.forEach((anchor) => {
+        if (anchor.quote) allQuotes.add(anchor.quote);
+      });
+      const marks = Array.from(originalElement.querySelectorAll<HTMLElement>(`mark.${HIGHLIGHT_CLASS}`));
       marks.forEach((mark) => {
-        if (!quotes.has(mark.dataset.quote || "")) unwrapHighlight(mark);
+        if (!allQuotes.has(mark.dataset.quote || "")) unwrapHighlight(mark);
       });
-      quotes.forEach((quote) => {
-        // 同段多条划线是常态：只跳过"这一条已经画过"的，其余照画。
+      allQuotes.forEach((quote) => {
         if (marks.some((mark) => mark.isConnected && mark.dataset.quote === quote)) return;
-        highlightQuote(element, quote);
+        highlightQuote(originalElement, quote);
       });
-    });
+    }
   });
 
-  // W1 E7：把选区存成划线锚点（四元组 + 引文；原文里找不到偏移就如实存 null）。
+  // W1 E7 + Wave A5：把选区存成划线锚点（原文与按小节视图均可反查小节）。
   async function saveAnchorFromSelection() {
     if (!selected) return;
     const range = selectionRangeRef.current;
     const draft = anchorDraftFromRange(
       range,
-      sections.map((section) => ({ chunk_id: section.chunk_id, text: section.text })),
+      sections.map((section) => ({ chunk_id: section.chunk_id, text: section.text, heading: section.heading })),
     );
+    clearReaderSelection();
     if (!draft) {
-      setAnchorError("这段选区不在任何小节里，暂时无法划线。");
+      setAnchorError("当前文档尚未提取出可定位的小节，暂时无法划线。");
       return;
     }
     setAnchorError("");
@@ -483,10 +504,6 @@ export function DocumentReader({
       });
       const result = await api.documentAnchors(selected.document_id);
       setReaderAnchors(result.anchors || []);
-      setSelectionQuote("");
-      selectionRangeRef.current = null;
-      setSelectionAnchor(null);
-      window.getSelection()?.removeAllRanges();
     } catch (reason) {
       setAnchorError(reason instanceof Error ? reason.message : "划线没能保存。");
     }
@@ -625,14 +642,13 @@ export function DocumentReader({
   async function saveNoteFromSelection() {
     if (!selectionQuote || !selected) return;
     const range = selectionRangeRef.current;
-    const node = range?.startContainer;
-    const el = node instanceof Element ? node : node?.parentElement;
-    const cid = el?.closest("[data-chunk-id]")?.getAttribute("data-chunk-id") ?? null;
+    const draft = anchorDraftFromRange(
+      range,
+      sections.map((section) => ({ chunk_id: section.chunk_id, text: section.text, heading: section.heading })),
+    );
+    const cid = draft?.chunk_id ?? null;
     const quote = selectionQuote;
-    setSelectionQuote("");
-    selectionRangeRef.current = null;
-    setSelectionAnchor(null);
-    window.getSelection()?.removeAllRanges();
+    clearReaderSelection();
     await triggerNoteAction({
       kind: "single",
       quote,
@@ -697,6 +713,7 @@ export function DocumentReader({
       setSections(result.sections);
       onSectionsLoaded?.(result.sections);
       setOcrDocOverride(result.document);
+      onDocumentUpdated?.(result.document);
       setOcrPanelOpen(false);
       setForcedSections(true);
       const truncatedNote = result.ocr.warnings?.includes("ocr_page_truncated")
@@ -1003,7 +1020,7 @@ export function DocumentReader({
                   setPendingChunk(null);
                 }
               }} key={section.chunk_id}>
-              {showHeading && <h3>{section.heading}</h3>}
+              {showHeading && <h3><MathText text={section.heading || ""} /></h3>}
               <div className="section-location">{section.page_start ? "第 " + section.page_start + " 页" : section.slide_start ? "第 " + section.slide_start + " 页" : "资料片段"}</div>
               <div className="reader-section-prose">
                 <ReactMarkdown
@@ -1033,7 +1050,7 @@ export function DocumentReader({
           <div className="reader-related-notes">
             <span><NotebookPen size={14} />相关笔记</span>
             {relatedNotes.map((note) => (
-              <div key={note.id}><strong>{note.title}</strong><p>{note.content}</p><small>更新于 {new Date(note.updated_at).toLocaleString("zh-CN")}</small></div>
+              <div key={note.id}><strong><MathText text={note.title} /></strong><p><MathText text={note.content} /></p><small>更新于 {new Date(note.updated_at).toLocaleString("zh-CN")}</small></div>
             ))}
           </div>
         )}
@@ -1062,7 +1079,7 @@ export function DocumentReader({
                   className={activeChunkId === section.chunk_id ? "active" : ""}
                   onClick={() => jumpToChunk(section.chunk_id)}
                 >
-                  {section.heading}
+                  <MathText text={section.heading || ""} />
                 </button>
               ))}
               {!sections.some((section) => section.heading) && <p className="text-faint">暂无章节标题。</p>}

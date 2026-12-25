@@ -187,6 +187,15 @@ export function PracticePage() {
   const [aiError, setAiError] = useState("");
   const [aiWorking, setAiWorking] = useState(false);
 
+  useEffect(() => {
+    if (!aiOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAiOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [aiOpen]);
+
   const libraryId = activeLibrary?.library_id;
   const loadSession = useCallback(async (sessionId: number) => {
     setLoading(true);
@@ -357,8 +366,10 @@ export function PracticePage() {
 
   async function askAi(event: FormEvent) {
     event.preventDefault();
-    if (!currentQuestion || !aiQuestion.trim() || aiWorking) return;
+    const submittedQuestion = aiQuestion.trim();
+    if (!currentQuestion || !submittedQuestion || aiWorking) return;
     setAiWorking(true);
+    setAiQuestion("");
     setAiAnswer("");
     aiBufferRef.current?.reset();
     setAiError("");
@@ -370,7 +381,7 @@ export function PracticePage() {
       const prompt = [
         `我正在做这道题：${currentQuestion.question}`,
         `我的当前答案：${answer || "还没有作答"}`,
-        `我的问题：${aiQuestion.trim()}`,
+        `我的问题：${submittedQuestion}`,
         "请只围绕当前题目给出分步提示或指出思考方向，不要直接替我完成答案。",
       ].join("\n\n");
       // W1 E14：辅导会话声明自己的类别，别让它混进主会话列表。
@@ -436,13 +447,37 @@ export function PracticePage() {
               <header>
                 <strong>
                   {pipeline.status === "running"
-                    ? `正在逐题生成… 已就绪 ${pipeline.questions.length} 道`
+                    ? `正在逐题生成… 已就绪 ${pipeline.questions.length} 道${pipeline.failedCount ? `（${pipeline.failedCount} 道失败跳过）` : ""}`
                     : pipeline.status === "cancelled"
                       ? `已停止，保留已就绪的 ${pipeline.questions.length} 道`
-                      : `已就绪 ${pipeline.questions.length} 道，正在开始练习…`}
+                      : pipeline.status === "failed"
+                        ? (pipeline.questions.length > 0
+                          ? `部分题目生成失败，已保留 ${pipeline.questions.length} 道`
+                          : "逐题生成未能完成")
+                        : `已就绪 ${pipeline.questions.length} 道，正在开始练习…`}
                 </strong>
                 {pipeline.status === "running" && (
                   <button type="button" className="quiet-button" onClick={pipeline.cancel}>停止</button>
+                )}
+                {pipeline.status === "cancelled" && pipeline.questionIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={working}
+                    onClick={() => void (async () => {
+                      setWorking(true);
+                      try {
+                        const created = await api.startPractice(effectiveScope.course, pipeline.questionIds, "practice");
+                        navigate(`/practice/${created.practice_session_id}`);
+                      } catch (reason) {
+                        setError(toErrorMessage(reason, "暂时无法创建练习。"));
+                      } finally {
+                        setWorking(false);
+                      }
+                    })()}
+                  >
+                    练习这 {pipeline.questionIds.length} 道
+                  </button>
                 )}
               </header>
               {/* W1 E5：每道就绪的题直接渲染成**可读卡片**（题型/难度/选项），
@@ -456,16 +491,16 @@ export function PracticePage() {
                         <span className="practice-card-difficulty">{difficultyLabel(item.difficulty)}</span>
                       )}
                     </header>
-                    <p className="practice-card-question">{item.question}</p>
+                    <p className="practice-card-question"><MathText text={item.question} /></p>
                     {item.options.length > 0 && (
                       <ul className="practice-card-options">
-                        {item.options.map((option) => <li key={option}>{option}</li>)}
+                        {item.options.map((option) => <li key={option}><MathText text={option} /></li>)}
                       </ul>
                     )}
                   </li>
                 ))}
               </ol>
-              {pipeline.error && <p className="error-hint">{pipeline.error}</p>}
+              {pipeline.error && <p className="error-hint" role="alert">{pipeline.error}</p>}
             </section>
           )}
           <label htmlFor="practice-topic">想练习什么？</label>
@@ -553,20 +588,25 @@ export function PracticePage() {
   }
 
   const progress = Math.max(4, ((session.progress.current_index + (result ? 1 : 0)) / session.progress.total) * 100);
+  const stripOptionPrefix = (raw: string) => raw.replace(/^\s*[A-Ha-h]\s*[.．、)）:：]\s*/, "").trim() || raw;
   const answerChoices = currentQuestion.type === "true_false"
     ? [
         { value: "true", marker: "对", label: "正确" },
         { value: "false", marker: "错", label: "错误" },
       ]
-    : (currentQuestion.options || []).map((option, index) => ({
-        value: option,
-        marker: String.fromCharCode(65 + index),
-        label: option,
-      }));
+    : (currentQuestion.options || []).map((option, index) => {
+        const marker = String.fromCharCode(65 + index);
+        return {
+          value: marker,
+          marker,
+          label: stripOptionPrefix(option),
+        };
+      });
   const visibleExplanation = result ? distinctExplanation(result.feedback, result.explanation) : "";
   return (
-    <section className="page-scroll practice-page">
+    <section className={`page-scroll practice-page${aiOpen ? " with-ai-drawer" : ""}`}>
       {confirmElement}
+      <div className="practice-main-scroll">
       <div className="practice-container">
         <header className="practice-header"><div><span>{questionTypeLabel(currentQuestion.type, currentQuestion.type_label)} · {difficultyLabel(currentQuestion.difficulty)}</span><strong>第 {session.progress.current_index + 1} / {session.progress.total} 题</strong>{resolution && <small>已将“{resolution.original}”按“{resolution.resolved}”理解</small>}</div><button className="quiet-button" onClick={() => void abandon()}><LogOut size={15} />退出练习</button></header>
         <div className="progress-track"><span style={{ width: `${progress}%` }} /></div>
@@ -580,11 +620,12 @@ export function PracticePage() {
           {error && <ErrorNotice message={error} />}
           {result && <div className={`answer-feedback ${result.verdict === "partial" ? "partial" : result.is_correct ? "correct" : "review"}`}><div>{result.verdict === "partial" || result.is_correct ? <img className="brand-expression" src="/assets/brand/expressions/bobodan-expression-content.webp" width="42" height="42" alt="" /> : <CheckCircle2 size={19} />}<strong>{verdictLabel(result)}</strong></div><p><MathText text={result.feedback} /></p>{visibleExplanation && <p><MathText text={visibleExplanation} /></p>}{result.verdict !== "correct" && result.correct_answer && <small>参考答案：<MathText text={result.correct_answer} /></small>}{result.mastery_changes?.length ? <div className="mastery-changes">{result.mastery_changes.map((change, index) => change.concept ? <small key={index}>知识点「{change.concept}」：{masteryStatusText(change.status)}</small> : null)}</div> : null}</div>}
           <footer className="practice-actions">
-            <button type="button" className="quiet-button" onClick={() => setAiOpen(true)}><CircleHelp size={16} />问 AI</button>
+            <button type="button" className="quiet-button" onClick={() => setAiOpen((open) => !open)}><CircleHelp size={16} />{aiOpen ? "收起问 AI" : "问 AI"}</button>
             {result ? <button type="button" className="primary-button" onClick={() => void nextQuestion()}>{result.session_completed ? "查看小结" : "下一题"}<ArrowRight size={16} /></button>
               : <button type="submit" className="primary-button" disabled={!answer.trim() || working}>{working ? "正在批改" : "提交答案"}<ArrowRight size={16} /></button>}
           </footer>
         </form>
+      </div>
       </div>
       {aiOpen && <aside className="practice-ai-drawer" role="dialog" aria-modal="false" aria-labelledby="practice-ai-title">
         <header><div><span>当前题目辅导</span><strong id="practice-ai-title">问 Bobodan</strong></div><button className="icon-button" type="button" aria-label="关闭问 AI" onClick={() => setAiOpen(false)}><X size={18} /></button></header>
@@ -593,7 +634,7 @@ export function PracticePage() {
         {aiStatus && <div className="practice-ai-status" role="status">{aiStatus}</div>}
         {aiError && <ErrorNotice message={aiError} />}
         <form onSubmit={(event) => void askAi(event)}>
-          <textarea rows={3} value={aiQuestion} aria-label="向 AI 追问当前题目" onChange={(event) => setAiQuestion(event.target.value)} />
+          <textarea rows={3} value={aiQuestion} placeholder="继续追问这道题的思路或某一步…" aria-label="向 AI 追问当前题目" onChange={(event) => setAiQuestion(event.target.value)} />
           <button className="primary-button" disabled={aiWorking || !aiQuestion.trim()}><Send size={15} />{aiWorking ? "正在思考" : "发送"}</button>
         </form>
       </aside>}

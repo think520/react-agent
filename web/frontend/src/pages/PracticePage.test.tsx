@@ -88,7 +88,9 @@ describe("PracticePage AI tutor", () => {
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     await waitFor(() => expect(streamChat).toHaveBeenCalledTimes(1));
     expect(vi.mocked(streamChat).mock.calls[0][1]).toBeUndefined();
+    expect(screen.getByLabelText("向 AI 追问当前题目")).toHaveValue("");
 
+    fireEvent.change(screen.getByLabelText("向 AI 追问当前题目"), { target: { value: "能再解释一下第一步吗？" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     await waitFor(() => expect(streamChat).toHaveBeenCalledTimes(2));
     expect(vi.mocked(streamChat).mock.calls[1][1]).toBe("tutor-session-1");

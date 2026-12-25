@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from service.quiz_service import QuizService
-from web.backend.deps import get_preferences, get_config, get_request_workspace
+from web.backend.deps import get_preferences, get_config, get_request_workspace, parse_provider_ref
 from web.backend.errors import APIError, unwrap_service_result
 
 router = APIRouter()
@@ -70,6 +70,20 @@ def stream_question_pipeline(body: QuestionPipelineRequest, request: Request) ->
 
     workspace = get_request_workspace(request)
     config = get_config()
+    preferences = get_preferences(config)
+    pref_provider, pref_model = parse_provider_ref(
+        (preferences.get("ai") or {}).get("default_provider")
+    )
+    personalization = ""
+    if bool((preferences.get("memory") or {}).get("enabled", True)):
+        try:
+            from service.memory_service import MemoryService
+
+            personalization = str(
+                MemoryService(workspace).personalization_context(body.topic).get("content") or ""
+            )
+        except Exception:
+            personalization = ""
     token = CancelToken()
     events: queue.Queue = queue.Queue()
     done = threading.Event()
@@ -81,14 +95,15 @@ def stream_question_pipeline(body: QuestionPipelineRequest, request: Request) ->
                 topic=body.topic,
                 count=body.count,
                 config=config,
+                provider_name=pref_provider,
+                model=pref_model,
                 document_ids=body.document_ids or None,
                 course=body.course,
+                personalization=personalization,
                 on_event=events.put,
                 cancel_token=token,
             )
-            events.put({"event": "pipeline_result", **{
-                key: value for key, value in result.items() if key != "error"
-            }})
+            events.put({"event": "pipeline_result", **result})
         except Exception as exc:  # pragma: no cover - 兜底，具体异常依生成实现而定
             events.put({"event": "pipeline_failed", "code": "internal_error", "error": str(exc)})
         finally:
@@ -100,7 +115,13 @@ def stream_question_pipeline(body: QuestionPipelineRequest, request: Request) ->
     def frames():
         try:
             while True:
-                event = events.get()
+                try:
+                    event = events.get(timeout=1.0)
+                except queue.Empty:
+                    if done.is_set():
+                        break
+                    yield ": keepalive\n\n"
+                    continue
                 if event is None:
                     break
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
@@ -108,7 +129,15 @@ def stream_question_pipeline(body: QuestionPipelineRequest, request: Request) ->
             # 客户端断开（或正常结束）都置位：线程自己会在下一题边界停下。
             token.cancel()
 
-    return StreamingResponse(frames(), media_type="text/event-stream")
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 def _service(request: Request) -> QuizService:

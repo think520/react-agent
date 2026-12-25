@@ -61,14 +61,22 @@ describe("foldChatStream：基本过渡", () => {
     expect(state.messages[0].process?.at(-1)?.message).toBe("我先查一下资料。");
   });
 
-  it("status 既更新状态行，也留一条过程", () => {
-    const state = foldChatStream(pending(), frame("status", {
-      phase: "tool", message: "正在查找你的资料", tool_name: "rag_search",
+  it("status 既更新状态行，也留一条过程；同一 tool_call_id 完成时原位更新不重复追加", () => {
+    const started = foldChatStream(pending(), frame("status", {
+      phase: "running", message: "正在查找你的资料", tool_name: "rag_search", tool_call_id: "tc-1",
     }));
 
-    expect(state.status).toBe("正在查找你的资料");
-    expect(state.brandState).toBe("reading");
-    expect(state.messages[0].process?.at(-1)?.toolName).toBe("rag_search");
+    expect(started.status).toBe("正在查找你的资料");
+    expect(started.brandState).toBe("reading");
+    expect(started.messages[0].process).toHaveLength(1);
+    expect(started.messages[0].process?.[0]?.toolName).toBe("rag_search");
+
+    const finished = foldChatStream(started, frame("status", {
+      phase: "completed", message: "已找到相关本地资料", tool_name: "rag_search", tool_call_id: "tc-1", elapsed: 0.4,
+    }));
+    expect(finished.messages[0].process).toHaveLength(1);
+    expect(finished.messages[0].process?.[0]?.phase).toBe("completed");
+    expect(finished.messages[0].process?.[0]?.message).toBe("已找到相关本地资料");
   });
 
   it("citation / personalization 贴到消息上", () => {

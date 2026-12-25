@@ -1,10 +1,17 @@
 import logging
+import re
+import unicodedata
 
 from core.llm_json import parse_llm_object
 
 from .schema import Question
 
 logger = logging.getLogger(__name__)
+
+_CHOICE_ANSWER_RE = re.compile(
+    r"^\s*(?:选\s*|答案[是为：:]\s*)?([A-H])(?:\s*[.．、,，)）:：]|\s*$)",
+    re.IGNORECASE,
+)
 
 GRADING_PROMPT = """你是一个批改老师。请根据题目、参考答案和学生答案评判简答题（考虑语义等价性，不要求完全一致）：
 - 完全正确用 "correct"。
@@ -97,14 +104,14 @@ class QuizEvaluator:
 
     def _evaluate_choice(self, question: Question, user_answer: str) -> tuple[bool, str]:
         """Auto-grade single_choice: normalize answer letter and compare."""
-        normalized = user_answer.strip().upper()
-        if len(normalized) > 1:
-            # Try to extract letter from "A" or "A." or "选A"
-            for ch in normalized:
-                if ch in "ABCD":
-                    normalized = ch
-                    break
-        correct = normalized == question.answer.strip().upper()
+        raw = unicodedata.normalize("NFKC", str(user_answer or "")).strip()
+        match = _CHOICE_ANSWER_RE.match(raw)
+        normalized = match.group(1).upper() if match else raw.upper()
+        expected = unicodedata.normalize("NFKC", str(question.answer or "")).strip().upper()
+        expected_match = _CHOICE_ANSWER_RE.match(expected)
+        if expected_match:
+            expected = expected_match.group(1).upper()
+        correct = bool(normalized) and normalized == expected
         if correct:
             feedback = "正确！"
         else:
@@ -131,12 +138,15 @@ class QuizEvaluator:
         bookkeeping keeps working, while the verdict drives honest UI labels.
         """
         if not self.llm:
-            # Fallback: simple string matching
+            # Fallback: simple string matching (only non-trivial overlap earns partial)
             expected = question.answer.strip().lower()
             actual = user_answer.strip().lower()
             if expected == actual:
                 return True, "正确！", "correct"
-            if expected in actual or actual in expected:
+            if len(actual) >= 2 and expected and (
+                expected in actual
+                or (actual in expected and (len(actual) / len(expected)) >= 0.4)
+            ):
                 # W1 E15：守三态约定（partial ⇒ is_correct=False，与 _parse_grading_response 一致）。
                 # 旧代码在这里返回 True + "correct"，同一句"基本正确"在两条路径下被判成不同状态。
                 return False, "基本正确。", "partial"

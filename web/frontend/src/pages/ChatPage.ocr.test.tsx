@@ -163,4 +163,49 @@ describe("ChatPage scanned-document OCR confirmation and native multimodal image
     expect(screen.queryByRole("button", { name: /确认并 OCR 识字/ })).not.toBeInTheDocument();
     expect(ocrSpy).not.toHaveBeenCalled();
   });
+
+  it("Wave A2: shows inline guardrail banner with 1-click vision switch and explicit OCR detour when model supports_vision is false", async () => {
+    hoisted.ctx = {
+      ...shellContext(),
+      settings: {
+        default_provider: "deepseek",
+        providers: [
+          {
+            name: "deepseek",
+            configured: true,
+            model: "deepseek-chat",
+            supports_vision: false,
+            models: [{ id: "deepseek-chat", name: "DeepSeek Chat", supports_vision: false }],
+          },
+          {
+            name: "openai",
+            configured: true,
+            model: "gpt-4o-mini",
+            supports_vision: true,
+            models: [{ id: "gpt-4o-mini", name: "GPT-4o mini", supports_vision: true }],
+          },
+        ],
+        skills: [],
+        preferences: {
+          revision: 0,
+          assistant: { display_name: "Bobodan", answer_depth: "standard" },
+          memory: { enabled: true },
+        },
+      },
+    };
+    setAttachments([
+      {
+        type: "image",
+        name: "problem.png",
+        mime_type: "image/png",
+        data_url: "data:image/png;base64,iVBORw0KGgo=",
+      },
+    ]);
+
+    render(<MemoryRouter initialEntries={["/chat"]}><ChatPage /></MemoryRouter>);
+
+    expect(screen.getByText(/不支持直接看图/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /切换到 GPT-4o mini/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /OCR 识字后提问/ })).toBeInTheDocument();
+  });
 });

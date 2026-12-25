@@ -14,12 +14,14 @@ import {
 export function MathText({ text }: { text: string }) {
   if (!hasMathMarkup(text)) return <>{text}</>;
   return (
-    <ReactMarkdown
-      remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-      rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-      components={{ p: ({ children }) => <>{children}</> }}
-    >
-      {normalizeMathDelimiters(text)}
-    </ReactMarkdown>
+    <span className="math-text">
+      <ReactMarkdown
+        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+        rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+        components={{ p: ({ children }) => <>{children}</> }}
+      >
+        {normalizeMathDelimiters(text)}
+      </ReactMarkdown>
+    </span>
   );
 }

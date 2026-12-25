@@ -3,6 +3,7 @@ import { ArrowRight, BookOpenCheck, Brain, Library, RefreshCw } from "lucide-rea
 import { useNavigate } from "react-router-dom";
 
 import { EmptyState, ErrorNotice, LoadingState, textValue } from "../components/common";
+import { MathText } from "../components/MathText";
 import { api } from "../lib/api";
 import { wrongAnswerFallbackNotice } from "../lib/wrongAnswerMode";
 import { masteryLabel, nextObjectiveText } from "../lib/reviewObjective";
@@ -125,7 +126,7 @@ export function ReviewPage() {
         <header className="page-heading"><div><h2>今天的复习</h2></div><div className="heading-actions"><button className="quiet-button" onClick={() => navigate("/practice/bank")}><Library size={16} />题库</button><button className="quiet-button" onClick={() => void loadQueue()}><RefreshCw size={16} />刷新</button></div></header>
         {error && <ErrorNotice message={error} />}
         {loading ? <LoadingState label="正在整理复习队列…" state="thinking" /> : items.length ? <>
-          {queue?.personalization?.length ? <details className="personalization-chip review-personalization"><summary><Brain size={16} />复习排序依据 <span>{queue.personalization.length}</span></summary><div>{queue.personalization.map((reference) => <section key={reference.id}><strong>{reference.title}</strong><p>{reference.content}</p><small>{reference.scope === "global" ? "全局" : "当前资料库"}</small></section>)}</div></details> : null}
+          {queue?.personalization?.length ? <details className="personalization-chip review-personalization"><summary><Brain size={16} />复习排序依据 <span>{queue.personalization.length}</span></summary><div>{queue.personalization.map((reference) => <section key={reference.id}><strong><MathText text={reference.title} /></strong><p><MathText text={reference.content} /></p><small>{reference.scope === "global" ? "全局" : "当前资料库"}</small></section>)}</div></details> : null}
           {/* W1 E6：先把"今天下一件该做什么"说出来（纯函数引擎给优先级）。 */}
           {nextObjectiveText(queue?.next_objective) && (
             <p className="review-objective">{nextObjectiveText(queue?.next_objective)}</p>
@@ -140,8 +141,8 @@ export function ReviewPage() {
               <span className="review-index">{String(index + 1).padStart(2, "0")}</span>
               <span className={`review-kind ${item.kind}`}>{item.kind}</span>
               <div>
-                <h3>{item.title}</h3>
-                <p>{item.meta}</p>
+                <h3><MathText text={item.title} /></h3>
+                <p><MathText text={item.meta} /></p>
                 {item.mastery && <small className="review-mastery">{item.mastery}</small>}
                 {item.weakPrerequisites.length > 0 && (
                   <div className="review-prereqs">

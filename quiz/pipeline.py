@@ -133,10 +133,39 @@ def _explore(
         )
         if not result.get("ok"):
             return []
-        return list(result.get("results") or [])
+        found = list(result.get("results") or [])
+        if found:
+            return found
+        # 与批量出题保持一致：关键词检索未命中时尝试按选中文档或标题模糊匹配兜底。
+        from quiz.generator import QuestionGenerator
+
+        fallback_chunks, _ = QuestionGenerator(workspace, None)._fallback_documents(
+            topic, list(document_ids) if document_ids else None,
+        )
+        return fallback_chunks
     except Exception as exc:
         logger.warning("Explore retrieval failed: %s", exc)
         return []
+
+
+def _resolve_pipeline_llm(
+    llm: Any,
+    config: dict | None,
+    *,
+    provider_name: str | None = None,
+    model: str | None = None,
+) -> tuple[Any, str | None]:
+    if llm is not None:
+        return llm, None
+    if config is None:
+        return None, "未配置可用的 AI 模型，无法逐题生成。"
+    try:
+        from service.runtime_service import RuntimeService
+
+        return RuntimeService.create_provider(config, provider_name=provider_name, model=model), None
+    except Exception as exc:
+        logger.warning("Failed to create LLM provider for question pipeline: %s", exc)
+        return None, f"当前 AI 模型不可用，无法逐题生成：{exc}"
 
 
 def run_question_pipeline(
@@ -146,6 +175,8 @@ def run_question_pipeline(
     count: int = 5,
     llm: Any = None,
     config: dict | None = None,
+    provider_name: str | None = None,
+    model: str | None = None,
     document_ids: list[str] | None = None,
     course: str | None = None,
     personalization: str = "",
@@ -160,7 +191,11 @@ def run_question_pipeline(
         workspace=workspace, topic=topic, document_ids=document_ids, course=course,
     )
     if not chunks:
-        emit({"event": "pipeline_failed", "code": "no_evidence"})
+        emit({
+            "event": "pipeline_failed",
+            "code": "no_evidence",
+            "error": "没有找到可用于出题的资料。先放进材料，或换一个更贴近资料的主题。",
+        })
         return {
             "ok": False,
             "code": "no_evidence",
@@ -169,7 +204,20 @@ def run_question_pipeline(
         }
     emit({"event": "explore_done", "chunks": len(chunks)})
 
-    plan, source = build_plan(topic, count, llm=llm)
+    resolved_llm, llm_error = _resolve_pipeline_llm(
+        llm, config, provider_name=provider_name, model=model,
+    )
+    if resolved_llm is None:
+        err_msg = llm_error or "当前 AI 模型不可用，无法逐题生成。"
+        emit({"event": "pipeline_failed", "code": "provider_unavailable", "error": err_msg})
+        return {
+            "ok": False,
+            "code": "provider_unavailable",
+            "error": err_msg,
+            "question_ids": [],
+        }
+
+    plan, source = build_plan(topic, count, llm=resolved_llm)
     emit({
         "event": "quiz_plan",
         "source": source,
@@ -195,27 +243,35 @@ def run_question_pipeline(
                 "question_ids": question_ids,
                 "plan_source": source,
             }
+        failure_reason = ""
         try:
-            generator = QuestionGenerator(workspace, llm) if llm is not None else None
-            if generator is not None:
-                # W1 E5：个性化只调**讲法与难度偏好**，永远不参与来源绑定
-                # （题目来源仍由检索到的 chunk 决定，见 generate_from_chunks）。
-                generator.personalization_context = personalization or ""
-                generator.focus_topic = item.topic
-                generator.preferred_type = item.question_type
-                generator.preferred_difficulty = item.difficulty
-                generator.avoid_questions = list(emitted_stems)
-            if generator is None:
-                generated: list[Any] = []
-            else:
-                generated = generator.generate_from_query(
-                    item.topic, course=course, count=1, document_ids=document_ids,
-                )
+            generator = QuestionGenerator(workspace, resolved_llm)
+            # W1 E5：个性化只调**讲法与难度偏好**，永远不参与来源绑定
+            # （题目来源仍由检索到的 chunk 决定，见 generate_from_chunks）。
+            generator.personalization_context = personalization or ""
+            generator.focus_topic = item.topic
+            generator.preferred_type = item.question_type
+            generator.preferred_difficulty = item.difficulty
+            generator.avoid_questions = list(emitted_stems)
+            generated = generator.generate_from_query(
+                item.topic, course=course, count=1, document_ids=document_ids,
+            )
+            if not generated and generator.failure_kind == "no_evidence" and chunks:
+                # 阶段 1 已探明可用证据：子主题词检索落空时直接复用阶段 1 证据，避免白白失败。
+                generated = generator.generate_from_chunks(chunks, count=1)
+            failure_reason = generator.failure_kind or ""
         except Exception as exc:
             logger.warning("Question %d failed: %s", index, exc)
             generated = []
+            failure_reason = "internal_error"
         if not generated:
-            emit({"event": "quiz_question_failed", "index": index, "total": total, "topic": item.topic})
+            emit({
+                "event": "quiz_question_failed",
+                "index": index,
+                "total": total,
+                "topic": item.topic,
+                "reason": failure_reason or "generation_failed",
+            })
             continue
         question = generated[0]
         question.id = store.add_question(question)
@@ -238,6 +294,18 @@ def run_question_pipeline(
                 "concepts": list(getattr(question, "concepts", None) or []),
             },
         })
+
+    if not question_ids:
+        err_msg = "逐题生成未能产出有效题目，请检查模型配置或换一个更贴近资料的主题后重试。"
+        emit({"event": "pipeline_failed", "code": "generation_failed", "error": err_msg})
+        return {
+            "ok": False,
+            "code": "generation_failed",
+            "error": err_msg,
+            "question_ids": [],
+            "plan_source": source,
+            "failed": total,
+        }
 
     emit({"event": "pipeline_done", "question_ids": question_ids, "total": total})
     return {
