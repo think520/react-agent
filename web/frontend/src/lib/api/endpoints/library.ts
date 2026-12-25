@@ -12,7 +12,7 @@ import type {
 } from "../../../types";
 import type { } from "../../chatStreamEvents";
 import type {
-  KnowledgeSyncSummary, KnowledgeTree, ImportBatchResult, ArchivedEntry,
+  KnowledgeSyncSummary, KnowledgeTree, LibrarySyncStatus, ImportBatchResult, ArchivedEntry,
   OrganizationProposalResult, OrganizationBatch, } from "../types";
 import type { } from "../transport";
 
@@ -85,6 +85,9 @@ export const libraryApi = {
     { method: "POST" },
   ),
   knowledgeTree: () => request<{ ok: boolean; tree: KnowledgeTree }>("/api/kb/tree"),
+  librarySyncStatus: (id: string) => request<LibrarySyncStatus>(
+    `/api/libraries/${encodeURIComponent(id)}/sync-status`,
+  ),
   syncLibrary: (id: string) => request<KnowledgeSyncSummary>(
     `/api/libraries/${encodeURIComponent(id)}/sync`,
     { method: "POST" },

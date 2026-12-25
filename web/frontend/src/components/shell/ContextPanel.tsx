@@ -32,6 +32,7 @@ export interface ContextPanelView {
   documentImporting: boolean;
   selectedDocumentIds: string[];
   toggleDocumentScope: (documentId: string) => void;
+  setDocumentScope: (documentIds: string[]) => void;
   clearDocumentScope: () => void;
   startDocumentImport: () => void;
   importDroppedFiles: (files: File[]) => void;
@@ -57,6 +58,7 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
     documentImporting,
     selectedDocumentIds,
     toggleDocumentScope,
+    setDocumentScope,
     clearDocumentScope,
     startDocumentImport,
     importDroppedFiles,
@@ -225,6 +227,7 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
           activeDocumentId={activeDocumentPreview?.documentId ?? null}
           revealDocumentId={activeDocumentPreview?.documentId ?? null}
           onToggleDocumentScope={toggleDocumentScope}
+          onSetDocumentScope={setDocumentScope}
           onClearDocumentScope={clearDocumentScope}
           onOpenDocument={openDocumentById}
           onStartImport={startDocumentImport}

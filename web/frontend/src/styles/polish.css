@@ -209,8 +209,8 @@
   box-shadow: 0 0 0 2px var(--blue), var(--shadow-float);
 }
 .composer textarea {
-  min-height: 52px;
-  padding: 16px 18px 8px;
+  min-height: 74px;
+  padding: 14px 18px 8px;
   color: var(--ink);
   font-size: 15px;
   line-height: 1.65;

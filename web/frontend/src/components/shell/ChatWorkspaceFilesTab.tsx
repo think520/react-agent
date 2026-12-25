@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { ExternalLink, RefreshCw, Search, Upload, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
-import { api, type KnowledgeTree, type KnowledgeTreeFile } from "../../lib/api";
+import { api, type KnowledgeTree, type KnowledgeTreeFile, type KnowledgeTreeFolder, type LibrarySyncStatus } from "../../lib/api";
 import { setReferences, useChatUiStore } from "../../stores/chatStore";
 import { notifyError, notifyInfo } from "../../stores/noticeStore";
-import { LibraryTree } from "../LibraryTree";
+import { collectFiles, LibraryTree } from "../LibraryTree";
 import type { LibrarySummary } from "../../types";
+
+const SYNC_CHECK_THROTTLE_MS = 3000;
 
 export interface ChatWorkspaceFilesTabProps {
   activeLibrary: LibrarySummary | null;
@@ -16,6 +18,7 @@ export interface ChatWorkspaceFilesTabProps {
   activeDocumentId?: string | null;
   revealDocumentId?: string | null;
   onToggleDocumentScope: (documentId: string) => void;
+  onSetDocumentScope: (documentIds: string[]) => void;
   onClearDocumentScope: () => void;
   onOpenDocument: (documentId: string, title?: string) => void;
   onStartImport: () => void;
@@ -31,6 +34,7 @@ export function ChatWorkspaceFilesTab({
   activeDocumentId,
   revealDocumentId,
   onToggleDocumentScope,
+  onSetDocumentScope,
   onClearDocumentScope,
   onOpenDocument,
   onStartImport,
@@ -43,7 +47,9 @@ export function ChatWorkspaceFilesTab({
   const [query, setQuery] = useState("");
   const [selectedFolder, setSelectedFolder] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<LibrarySyncStatus | null>(null);
   const [dragging, setDragging] = useState(false);
+  const lastStatusCheckAt = useRef(0);
 
   const loadTree = useCallback(async () => {
     if (!activeLibrary) {
@@ -61,15 +67,57 @@ export function ChatWorkspaceFilesTab({
     }
   }, [activeLibrary]);
 
+  const checkSyncStatus = useCallback(async (force = false) => {
+    if (!activeLibrary) {
+      setSyncStatus(null);
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - lastStatusCheckAt.current < SYNC_CHECK_THROTTLE_MS) return;
+    lastStatusCheckAt.current = now;
+    try {
+      const next = await api.librarySyncStatus(activeLibrary.library_id);
+      setSyncStatus(next);
+    } catch {
+      // 探测失败不干扰主流程
+    }
+  }, [activeLibrary]);
+
   useEffect(() => {
     void loadTree();
-  }, [loadTree, documentImportVersion]);
+    void checkSyncStatus(true);
+  }, [loadTree, checkSyncStatus, documentImportVersion]);
+
+  // 切回窗口 / 标签页重新可见时自动做一次轻量外部变动探测（Q5 定案）
+  useEffect(() => {
+    if (!activeLibrary) return;
+    const onFocus = () => { void checkSyncStatus(false); };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void checkSyncStatus(false);
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [activeLibrary, checkSyncStatus]);
 
   async function handleSync() {
     if (!activeLibrary || syncing) return;
     setSyncing(true);
     try {
       const summary = await api.syncLibrary(activeLibrary.library_id);
+      setSyncStatus({
+        ok: true,
+        dirty: false,
+        added_count: 0,
+        modified_count: 0,
+        removed_count: 0,
+        total_changes: 0,
+        sample_changes: [],
+        truncated: false,
+      });
       await Promise.all([loadTree(), onReloadScopedData()]);
       const added = summary.added_files?.length ?? 0;
       const changed = summary.changed_files ?? 0;
@@ -84,6 +132,22 @@ export function ChatWorkspaceFilesTab({
     } finally {
       setSyncing(false);
     }
+  }
+
+  function handleToggleFolderScope(folder: KnowledgeTreeFolder) {
+    const folderDocIds = collectFiles(folder)
+      .map((file) => file.document_id)
+      .filter((id): id is string => Boolean(id));
+    if (!folderDocIds.length) return;
+    const allSelected = folderDocIds.every((id) => selectedDocumentIds.includes(id));
+    if (allSelected) {
+      const folderSet = new Set(folderDocIds);
+      onSetDocumentScope(selectedDocumentIds.filter((id) => !folderSet.has(id)));
+      notifyInfo(`已取消聚焦目录「${folder.name}」`);
+      return;
+    }
+    onSetDocumentScope(folderDocIds);
+    notifyInfo(`本轮已聚焦目录「${folder.name}」（${folderDocIds.length} 份资料）`);
   }
 
   function handleReferenceFile(file: KnowledgeTreeFile) {
@@ -124,6 +188,10 @@ export function ChatWorkspaceFilesTab({
   }
 
   const hasFiles = Boolean(tree && (tree.children.length > 0 || tree.files.length > 0));
+  const pendingChanges = syncStatus?.dirty ? syncStatus.total_changes : 0;
+  const syncTooltip = pendingChanges > 0
+    ? `检测到 ${pendingChanges} 份外部文件变动（新增 ${syncStatus?.added_count || 0} · 更新 ${syncStatus?.modified_count || 0} · 移除 ${syncStatus?.removed_count || 0}），点击增量同步`
+    : "扫描本地文件夹并增量同步索引";
 
   return (
     <div
@@ -151,13 +219,15 @@ export function ChatWorkspaceFilesTab({
         <div className="workspace-toolbar-actions">
           <button
             type="button"
-            className="workspace-mini-btn"
+            className={`workspace-mini-btn${pendingChanges > 0 ? " has-updates" : ""}`}
             disabled={!activeLibrary || syncing}
-            title="扫描本地文件夹并增量同步索引"
+            title={syncTooltip}
+            aria-label={pendingChanges > 0 ? `同步（检测到 ${pendingChanges} 份外部变动）` : "同步项目文件"}
             onClick={() => void handleSync()}
           >
             <RefreshCw size={13} className={syncing ? "is-spinning" : ""} />
             <span>{syncing ? "同步中" : "同步"}</span>
+            {pendingChanges > 0 && <span className="workspace-sync-dot" aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -208,6 +278,7 @@ export function ChatWorkspaceFilesTab({
             revealDocumentId={revealDocumentId}
             selectedDocumentIds={selectedDocumentIds}
             onToggleDocumentScope={onToggleDocumentScope}
+            onToggleFolderScope={handleToggleFolderScope}
             onReferenceDocument={handleReferenceFile}
             onOpenDocument={(docId) => onOpenDocument(docId)}
           />

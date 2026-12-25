@@ -88,6 +88,15 @@ def activate_library(library_id: str) -> dict:
         raise APIError(404, "library_not_found", str(exc)) from exc
 
 
+@router.get("/{library_id}/sync-status")
+def library_sync_status(library_id: str) -> dict:
+    """只读轻量探测：判断项目文件夹是否存在未同步的外部变动（新增/修改/移除）。"""
+    try:
+        return get_library_service().sync_status(library_id)
+    except (OSError, ValueError) as exc:
+        raise APIError(404, "library_not_found", str(exc)) from exc
+
+
 @router.post("/{library_id}/sync")
 def sync_library(library_id: str) -> dict:
     try:

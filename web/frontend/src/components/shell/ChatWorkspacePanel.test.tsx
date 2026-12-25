@@ -84,6 +84,7 @@ function makeView(overrides: Partial<ContextPanelView> = {}): ContextPanelView {
     documentImporting: false,
     selectedDocumentIds: [],
     toggleDocumentScope: vi.fn(),
+    setDocumentScope: vi.fn(),
     clearDocumentScope: vi.fn(),
     startDocumentImport: vi.fn(),
     importDroppedFiles: vi.fn(),
@@ -148,6 +149,36 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (path.endsWith("/api/kb/tree")) return jsonResponse({ ok: true, tree: TREE });
+    if (path.endsWith("/api/libraries/lib-1/sync-status")) {
+      return jsonResponse({
+        ok: true,
+        dirty: true,
+        added_count: 1,
+        modified_count: 1,
+        removed_count: 0,
+        total_changes: 2,
+        sample_changes: ["03-new.md", "01-梯度下降.md"],
+        truncated: false,
+      });
+    }
+    if (path.endsWith("/api/libraries/lib-1/sync") && init?.method === "POST") {
+      return jsonResponse({
+        ok: true,
+        scanned_files: 3,
+        updated_files: 2,
+        changed_files: 1,
+        error_files: 0,
+        errors: [],
+        extraction_counts: {},
+        added_files: ["03-new.md"],
+        removed_files: [],
+        duplicates_cleaned: [],
+        pending_removal: [],
+        skipped_files: [],
+        scan_incomplete: false,
+        incomplete_reasons: [],
+      });
+    }
     if (path.includes("/api/memory/knowledge/by-document/doc-1")) {
       return jsonResponse({
         items: mockNoteItems.filter((item) =>
@@ -285,5 +316,31 @@ describe("Chat 3-tab right workspace (ContextPanel)", () => {
     // Single-slot mode shows ← 返回 button that returns to 3-tab list
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
     expect(useUiStore.getState().workspacePreview).toBeNull();
+  });
+
+  it("supports folder-level scope focus and external change dirty dot with sync reset", async () => {
+    const setScope = vi.fn();
+    render(
+      <MemoryRouter>
+        <ContextPanel view={makeView({ setDocumentScope: setScope })} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("02-线性代数")).toBeTruthy();
+
+    // External change detection lights the dirty indicator on 同步 button
+    const syncBtn = await screen.findByRole("button", { name: "同步（检测到 2 份外部变动）" });
+    expect(syncBtn.className).toContain("has-updates");
+    expect(syncBtn.getAttribute("title")).toContain("检测到 2 份外部文件变动");
+
+    // Folder-level scope focus sets selectedDocumentIds to that folder's indexed docs
+    fireEvent.click(screen.getByRole("button", { name: "本轮聚焦目录 02-线性代数" }));
+    expect(setScope).toHaveBeenCalledWith(["doc-2"]);
+
+    // Clicking 同步 runs incremental sync and clears the dirty indicator
+    fireEvent.click(syncBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "同步项目文件" }).className).not.toContain("has-updates");
+    });
   });
 });

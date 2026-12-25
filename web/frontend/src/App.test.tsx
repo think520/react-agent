@@ -37,6 +37,9 @@ describe("Bobodan app shell", () => {
         },
       });
       if (path.endsWith("/api/libraries")) return jsonResponse({ active_library_id: "library-1", libraries: [{ library_id: "library-1", name: "Study Library", created_at: "", last_opened_at: "", active: true, available: true }] });
+      if (path.endsWith("/sync-status")) return jsonResponse({ ok: true, dirty: false, added_count: 0, modified_count: 0, removed_count: 0, total_changes: 0, sample_changes: [], truncated: false });
+      if (path.endsWith("/api/kb/tree")) return jsonResponse({ ok: true, tree: { type: "folder", name: "Study Library", path: "", children: [], files: [], material_count: 0, indexed_count: 0, ignored_count: 0, ignored_here: [] } });
+      if (path.endsWith("/api/practice/active")) return jsonResponse({ sessions: [] });
       if (path.endsWith("/api/chat/sessions")) return jsonResponse({ sessions: [] });
       if (path.includes("/api/kb/documents")) return jsonResponse({ documents: [] });
       if (path.endsWith("/api/learning/review-queue")) return jsonResponse({ due_concepts: [], wrong_answers: [], weaknesses: [] });

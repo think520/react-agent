@@ -50,6 +50,7 @@ export function AppShell() {
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [libraries, setLibraries] = useState<LibrarySummary[]>([]);
   const [activeLibrary, setActiveLibrary] = useState<LibrarySummary | null>(null);
+  const [librarySwitchRevision, setLibrarySwitchRevision] = useState(0);
   const { confirm, confirmElement } = useConfirm();
   // E8：留下这次"需要处理"的文件对象，才能提供真正的重试（而不是假按钮）。
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
@@ -204,7 +205,12 @@ export function AppShell() {
         const active = registry.libraries.find((item) => item.library_id === registry.active_library_id && item.available);
         if (active) {
           setActiveLibraryId(active.library_id);
-          setActiveLibrary(active);
+          setActiveLibrary((prev) => {
+            if (prev && prev.library_id !== active.library_id) {
+              setLibrarySwitchRevision((n) => n + 1);
+            }
+            return active;
+          });
           await loadScopedData();
         }
       }).catch(() => undefined);
@@ -297,6 +303,7 @@ export function AppShell() {
     clearDocumentScope();
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
+    setLibrarySwitchRevision((n) => n + 1);
     const registry = await api.libraries();
     setLibraries(registry.libraries);
     await loadScopedData();
@@ -315,6 +322,7 @@ export function AppShell() {
     clearDocumentScope();
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
+    setLibrarySwitchRevision((n) => n + 1);
     const registry = await api.libraries();
     setLibraries(registry.libraries);
     await loadScopedData();
@@ -335,6 +343,7 @@ export function AppShell() {
     setLastChatSession(null);
     setActiveLibraryId(result.library.library_id);
     setActiveLibrary(result.library);
+    setLibrarySwitchRevision((n) => n + 1);
     clearDocumentScope();
     const registry = await api.libraries();
     setLibraries(registry.libraries);
@@ -377,6 +386,7 @@ export function AppShell() {
     const library = await api.activateLibrary(libraryId);
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
+    setLibrarySwitchRevision((n) => n + 1);
     setLibraries((current) => current.map((item) => ({
       ...item,
       active: item.library_id === library.library_id,
@@ -443,6 +453,15 @@ export function AppShell() {
   const leftOpen = leftSavedOpen && !leftAutoCollapsed;
   const rightOpen = showRightWorkspace && rightSavedOpen && !rightAutoCollapsed;
 
+  // 面板已真实停靠展开时清掉悬停预览标志，避免 desktop-preview-scrim 残留遮挡点击。
+  useEffect(() => {
+    if (leftOpen && leftPreview) setPreview("left", false);
+  }, [leftOpen, leftPreview, setPreview]);
+
+  useEffect(() => {
+    if ((rightOpen || !showRightWorkspace) && rightPreview) setPreview("right", false);
+  }, [rightOpen, rightPreview, setPreview, showRightWorkspace]);
+
   const openRightPanel = useCallback(() => {
     if (!desktop) {
       setContextOpen(true);
@@ -503,6 +522,8 @@ export function AppShell() {
 
   function schedulePreview(side: "left" | "right", open: boolean) {
     if (!desktop) return;
+    if (side === "left" && leftOpen) return;
+    if (side === "right" && (rightOpen || !showRightWorkspace)) return;
     if (previewTimer.current !== null) window.clearTimeout(previewTimer.current);
     previewTimer.current = window.setTimeout(() => setPreview(side, open), 200);
   }
@@ -606,6 +627,7 @@ export function AppShell() {
     documentImporting,
     selectedDocumentIds,
     toggleDocumentScope,
+    setDocumentScope,
     clearDocumentScope,
     startDocumentImport,
     importDroppedFiles,
@@ -707,7 +729,7 @@ export function AppShell() {
             </>
           )}
         </header>
-        <Outlet key={activeLibrary?.library_id || "none"} context={outletContext} />
+        <Outlet key={librarySwitchRevision} context={outletContext} />
       </main>
       {showRightWorkspace && <ContextPanel view={contextPanelView} />}
       {!leftOpen && <div className="panel-hover-edge left" onMouseEnter={() => schedulePreview("left", true)} onMouseLeave={() => schedulePreview("left", false)} />}
@@ -719,7 +741,7 @@ export function AppShell() {
         })}
       </nav>
       {(sidebarOpen || contextOpen) && <button className="scrim" aria-label="关闭浮层" onClick={() => { setSidebarOpen(false); setContextOpen(false); }} />}
-      {desktop && (leftPreview || rightPreview) && (
+      {desktop && ((leftPreview && !leftOpen) || (showRightWorkspace && rightPreview && !rightOpen)) && (
         <button
           type="button"
           className="desktop-preview-scrim"

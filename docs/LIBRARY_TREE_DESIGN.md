@@ -63,10 +63,10 @@
 16. 目录（章节/页码）= 工具条上的按钮 → 浮层/抽屉，默认收起；**每个标签页各有自己的目录**。
 17. 搜索 = 一个输入框、结果分两段：上「资料名匹配」（就地过滤树），下「内容命中」（片段 + 所属资料，点进去定位并高亮该段，走已有的 `?chunk=` 通道）。
 
-### 3.4 联动
+### 3.4 联动（资料库页 × `/chat` 右侧工作台）
 
-18. 树里 Ctrl/Shift 多选（文件或**整个文件夹**）= **资料范围**；顶部一条 chip 显示「范围：ai-agents-from-zero（47 份）」并可一键清除。
-19. 树上选中后工具条出现「**问 AI**」：跳到聊天并把选中项放成**这条消息**的一次性引用；与 sticky「资料范围」分开显示。
+18. 树里勾选文件或**整个文件夹**（`/chat` 右侧工作台「文件」叶支持目录行一键「本轮聚焦此目录」）= **资料范围**（`selectedDocumentIds`），与输入框「全库优先 / 仅这些」联动并可一键清除。
+19. `/chat` 右侧「文件」叶复用同一棵 `LibraryTree`（紧凑伴随态）：单击文件直接在右侧同屏预览（复用 `DocumentReader`），点正文 `[1]` 引用时自动 `Auto-Reveal` 展开祖先目录并高亮该文件；行尾支持一键 `@` 引用进输入框；切回窗口时轻量探测外部变动，在 `同步` 按钮亮起暖橘提示点，点击后执行增量同步。重度管理（批量整理与撤销、归档恢复、批量提取、Markdown 精编）仍留在无右栏的 `/library` 页。
 
 ### 3.5 破坏性语义与整理
 
@@ -89,6 +89,7 @@
 **新增**：
 
 - `GET /api/kb/tree`（只读）：文件夹 / 资料文件 / 忽略计数 / 索引徽章；隐藏内部目录；**不暴露绝对路径**。
+- `GET /api/libraries/{id}/sync-status`（只读轻量探测，零写库）：对比磁盘白名单资料与 `knowledge.db` 已索引记录，返回 `dirty` / `added_count` / `modified_count` / `removed_count` / `total_changes` / `sample_changes`（仅相对路径），驱动前端切窗后的外部变动提示点。
 - `GET /api/kb/archive` + `POST /api/kb/archive/{entry}/restore`（已归档列表与恢复）。
 - `POST /api/kb/documents/{id}/move`（**含身份迁移**，返回迁移报告；重命名能力并入 move）。`POST /api/kb/documents/{id}/rename` ⏳ **未交付**（2026-10-28 校验：`web/backend/routers/kb.py:714` 只有 `/move`）。
 - 同步摘要字段扩展（已交付）：`skipped_files`（元文件）/ `duplicates_cleaned` / `pending_removal` / `errors[{source, error}]`（`obsidian/sync.py:52-72`、`94-103`；校验：2026-10-28）。

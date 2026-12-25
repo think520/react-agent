@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AtSign, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal } from "lucide-react";
+import { AtSign, Check, ChevronDown, ChevronRight, Crosshair, Folder, FolderOpen, FolderPlus, MoreHorizontal } from "lucide-react";
 
 import type { KnowledgeTreeFile, KnowledgeTreeFolder } from "../lib/api";
 import { DesktopMenu, type DesktopMenuItem } from "../ui";
@@ -80,6 +80,7 @@ export interface TreeActions {
   onDeleteFolder?: (relativePath: string) => void;
   selectedDocumentIds?: string[];
   onToggleDocumentScope?: (documentId: string) => void;
+  onToggleFolderScope?: (folder: KnowledgeTreeFolder) => void;
   onReferenceDocument?: (file: KnowledgeTreeFile) => void;
 }
 
@@ -114,6 +115,7 @@ export function LibraryTree({
   onDeleteFolder,
   selectedDocumentIds,
   onToggleDocumentScope,
+  onToggleFolderScope,
   onReferenceDocument,
 }: {
   tree: KnowledgeTreeFolder;
@@ -207,6 +209,7 @@ export function LibraryTree({
             onDeleteFolder={onDeleteFolder}
             selectedDocumentIds={selectedDocumentIds}
             onToggleDocumentScope={onToggleDocumentScope}
+            onToggleFolderScope={onToggleFolderScope}
             onReferenceDocument={onReferenceDocument}
           />
         ))}
@@ -247,6 +250,7 @@ function TreeFolder({
   onDeleteFolder,
   selectedDocumentIds,
   onToggleDocumentScope,
+  onToggleFolderScope,
   onReferenceDocument,
 }: {
   folder: KnowledgeTreeFolder;
@@ -262,6 +266,9 @@ function TreeFolder({
 } & TreeActions) {
   const open = expanded.has(folder.path);
   const files = collectFiles(folder);
+  const indexedDocIds = files.map((file) => file.document_id).filter((id): id is string => Boolean(id));
+  const folderFullyScoped = indexedDocIds.length > 0 && indexedDocIds.every((id) => selectedDocumentIds?.includes(id));
+  const folderPartiallyScoped = !folderFullyScoped && indexedDocIds.some((id) => selectedDocumentIds?.includes(id));
   const pending = files.filter((file) => treeStatusTone(file) !== "complete").length;
   const selected = selectedFolder === folder.path;
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -270,7 +277,7 @@ function TreeFolder({
 
   return (
     <li role="treeitem" aria-expanded={open} aria-selected={selected}>
-      <div className={`library-tree-row folder ${selected ? "selected" : ""} ${menuOpen ? "menu-open" : ""}`} style={{ paddingLeft: 6 + depth * indentStep }}>
+      <div className={`library-tree-row folder ${selected ? "selected" : ""} ${folderFullyScoped ? "in-scope" : ""} ${menuOpen ? "menu-open" : ""}`} style={{ paddingLeft: 6 + depth * indentStep }}>
         <button
           className="library-tree-disclosure"
           type="button"
@@ -317,6 +324,24 @@ function TreeFolder({
           {compact ? `${folder.material_count}` : `${folder.material_count} 份`}
           {!compact && pending > 0 && <em className="library-tree-pending"> · {pending} 份未提取</em>}
         </span>
+        {onToggleFolderScope && indexedDocIds.length > 0 && (
+          <div className={`library-tree-quick-actions${(folderFullyScoped || folderPartiallyScoped) ? " has-active" : ""}`}>
+            <button
+              type="button"
+              className={`library-tree-quick-btn${folderFullyScoped ? " is-selected" : ""}`}
+              aria-pressed={folderFullyScoped}
+              aria-label={folderFullyScoped ? `取消聚焦目录 ${folder.name}` : `本轮聚焦目录 ${folder.name}`}
+              title={folderFullyScoped ? "已聚焦此目录，点击取消" : `本轮聚焦此目录（${indexedDocIds.length} 份已索引资料）`}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (!open) onToggle(folder.path);
+                onToggleFolderScope(folder);
+              }}
+            >
+              <Crosshair size={13} />
+            </button>
+          </div>
+        )}
         {onDeleteFolder && (
           <div className="library-tree-actions">
             <DesktopMenu
@@ -370,6 +395,7 @@ function TreeFolder({
                   onDeleteFolder={onDeleteFolder}
                   selectedDocumentIds={selectedDocumentIds}
                   onToggleDocumentScope={onToggleDocumentScope}
+                  onToggleFolderScope={onToggleFolderScope}
                   onReferenceDocument={onReferenceDocument}
                 />
               ))}

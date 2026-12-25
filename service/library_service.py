@@ -478,6 +478,14 @@ class LibraryService:
         self._save(registry)
         return True
 
+    def sync_status(self, library_id: str) -> dict[str, Any]:
+        from service.kb_service import KBService
+
+        record = self.resolve(library_id)
+        if record is None:
+            raise ValueError("Library not found")
+        return KBService(record["path"]).sync_status()
+
     def sync(self, library_id: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
         from service.kb_service import KBService
 

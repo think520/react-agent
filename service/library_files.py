@@ -144,6 +144,138 @@ class LibraryFilesMixin:
         tree["name"] = os.path.basename(os.path.normpath(self.workspace)) or "资料库"
         return _ok(tree=tree)
 
+    #: 轻量变动探测上限：大目录时有界扫描，避免拖慢窗口切回。
+    SYNC_STATUS_MAX_ENTRIES = 10_000
+    SYNC_STATUS_HASH_MAX_BYTES = 20 * 1024 * 1024
+
+    def sync_status(self) -> dict[str, Any]:
+        """只读、轻量外部文件变动探测（< 50ms，零写库，不解析内容）。
+
+        对比磁盘上白名单资料文件与 ``knowledge.db`` 已索引记录：
+        - 跳过内部目录、点目录、非资料扩展名与仓库元文件（与 ``tree()`` / ``sync()`` 口径一致）；
+        - 仅当文件 mtime 接近或晚于索引更新时间时才计算 sha256，既避免误报也杜绝全盘重读；
+        - 绝不下发绝对路径。
+        """
+        import sqlite3
+        from datetime import datetime, timezone
+
+        from obsidian.scan_policy import is_repo_metadata
+        from obsidian.sync import _LIBRARY_INTERNAL_DIRS
+        from rag.parsers import SUPPORTED_EXTENSIONS
+
+        indexed: dict[str, tuple[str, float]] = {}
+        db_path = knowledge_path(self.workspace, "knowledge.db")
+        if os.path.isfile(db_path):
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            try:
+                rows = conn.execute(
+                    "SELECT path, content_hash, updated_at FROM documents WHERE path IS NOT NULL"
+                ).fetchall()
+                for row in rows:
+                    stored = str(row["path"] or "")
+                    if not stored:
+                        continue
+                    candidate = stored if os.path.isabs(stored) else os.path.join(self.workspace, stored)
+                    candidate = os.path.abspath(candidate)
+                    if not self._is_within_workspace(candidate, self.workspace):
+                        continue
+                    relative = os.path.relpath(candidate, self.workspace).replace(os.sep, "/")
+                    if relative.startswith("wiki/") or relative == "wiki":
+                        continue
+                    updated_ts = 0.0
+                    raw_updated = str(row["updated_at"] or "").strip()
+                    if raw_updated:
+                        try:
+                            parsed = datetime.fromisoformat(raw_updated.replace("Z", "+00:00"))
+                            if parsed.tzinfo is None:
+                                parsed = parsed.replace(tzinfo=timezone.utc)
+                            updated_ts = parsed.timestamp()
+                        except ValueError:
+                            updated_ts = 0.0
+                    indexed[relative] = (str(row["content_hash"] or ""), updated_ts)
+            except sqlite3.Error:
+                indexed = {}
+            finally:
+                conn.close()
+
+        hidden_names = set(_LIBRARY_INTERNAL_DIRS) | {"BOBODAN_LIBRARY.yaml", "WIKI_SCHEMA.md"}
+        disk_files: dict[str, tuple[str, float, int]] = {}
+        scanned = 0
+        truncated = False
+
+        def walk_dir(absolute: str, relative: str) -> None:
+            nonlocal scanned, truncated
+            if truncated:
+                return
+            try:
+                entries = list(os.scandir(absolute))
+            except OSError:
+                return
+            for entry in entries:
+                if truncated:
+                    return
+                name = entry.name
+                if name.startswith(".") or name in hidden_names:
+                    continue
+                scanned += 1
+                if scanned > self.SYNC_STATUS_MAX_ENTRIES:
+                    truncated = True
+                    return
+                child_rel = f"{relative}/{name}" if relative else name
+                if entry.is_dir(follow_symlinks=False):
+                    walk_dir(entry.path, child_rel)
+                    continue
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in SUPPORTED_EXTENSIONS or is_repo_metadata(name):
+                    continue
+                try:
+                    stat = entry.stat()
+                except OSError:
+                    continue
+                disk_files[child_rel] = (entry.path, stat.st_mtime, stat.st_size)
+
+        walk_dir(self.workspace, "")
+
+        added: list[str] = []
+        modified: list[str] = []
+        removed: list[str] = []
+
+        for rel_path, (abs_path, mtime, size) in sorted(disk_files.items(), key=lambda item: item[0].casefold()):
+            existing = indexed.get(rel_path)
+            if existing is None:
+                added.append(rel_path)
+                continue
+            stored_hash, updated_ts = existing
+            if updated_ts <= 0.0 or mtime >= updated_ts - 2.0:
+                if stored_hash and size <= self.SYNC_STATUS_HASH_MAX_BYTES:
+                    try:
+                        with open(abs_path, "rb") as handle:
+                            current_hash = hashlib.sha256(handle.read()).hexdigest()
+                        if current_hash != stored_hash:
+                            modified.append(rel_path)
+                    except OSError:
+                        continue
+                elif mtime > updated_ts + 2.0:
+                    modified.append(rel_path)
+
+        if not truncated:
+            for rel_path in sorted(indexed.keys(), key=str.casefold):
+                if rel_path not in disk_files:
+                    removed.append(rel_path)
+
+        total_changes = len(added) + len(modified) + len(removed)
+        sample_changes = (added + modified + removed)[:8]
+        return _ok(
+            dirty=total_changes > 0,
+            added_count=len(added),
+            modified_count=len(modified),
+            removed_count=len(removed),
+            total_changes=total_changes,
+            sample_changes=sample_changes,
+            truncated=truncated,
+        )
+
     def _scan_prefix_for(self, absolute: str) -> str:
         """给一个绝对路径算出它在扫描口径下的 source（与 obsidian/sync.py 完全一致）。"""
         from obsidian.sync import _course_prefix

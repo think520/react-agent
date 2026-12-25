@@ -32,6 +32,18 @@ export interface KnowledgeSyncSummary {
   incomplete_reasons: string[];
 }
 
+/** 轻量只读外部变动探测（GET /api/libraries/{id}/sync-status）。 */
+export interface LibrarySyncStatus {
+  ok: boolean;
+  dirty: boolean;
+  added_count: number;
+  modified_count: number;
+  removed_count: number;
+  total_changes: number;
+  sample_changes: string[];
+  truncated: boolean;
+}
+
 /** 只读文件夹树（E17 ②）。计数是**含子目录**的合计；ignored_here 只列本层。 */
 export interface KnowledgeTreeFile {
   type: "file";

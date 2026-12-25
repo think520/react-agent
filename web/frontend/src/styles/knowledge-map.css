@@ -26,6 +26,8 @@
    Toolbar
    ------------------------------------------------------------------ */
 .km-toolbar {
+  grid-row: 1;
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -33,7 +35,6 @@
   border-bottom: 1px solid var(--border, #ddd);
   background: var(--paper-soft, #faf8f4);
   flex-wrap: wrap;
-  grid-column: 1 / -1;
 }
 .km-map-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .km-edit-action { min-height: 29px; border: 1px solid var(--border, #ddd); border-radius: 6px; padding: 0 9px; background: transparent; color: var(--blue, #1b365d); font-size: 13px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
@@ -147,7 +148,7 @@
 /* ------------------------------------------------------------------
    Map canvas
    ------------------------------------------------------------------ */
-.km-content { position: relative; overflow: hidden; }
+.km-content { grid-row: 2; grid-column: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .km-map-wrapper { position: absolute; inset: 0; }
 .graph-canvas { width: 100%; height: 100%; cursor: grab; }
 .graph-canvas.node-hovered { cursor: pointer; }
@@ -258,9 +259,10 @@ font-size: 12px;
    ConceptSidebar
    ------------------------------------------------------------------ */
 .concept-sidebar {
-  grid-row: 1 / 3;
+  grid-row: 2;
   grid-column: 2;
   display: flex;
+  min-height: 0;
   flex-direction: column;
   background: var(--paper-soft, #faf8f4);
   border-left: 1px solid var(--border, #ddd);
