@@ -51,6 +51,9 @@ export interface ChatAttachment {
 }
 
 export interface ChatMessage {
+  id?: string;
+  /** Stable optimistic send identity (Alma PM-364 SendKey) so row keys survive persistence swaps. */
+  client_id?: string;
   role: "user" | "assistant";
   content: string;
   attribution?: Attribution;

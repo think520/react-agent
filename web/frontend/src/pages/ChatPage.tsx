@@ -1,6 +1,6 @@
 import { readerLocation } from "../lib/documentLinks";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
-import { ArrowUp, Command, ExternalLink, FileText, Globe2, ImagePlus, Library, MessageCircle, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
+import { ArrowUp, BookmarkPlus, Command, ExternalLink, FileText, Globe2, ImagePlus, Library, MessageCircle, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 
 import { createChatActions } from "./chat/chatActions";
@@ -100,6 +100,9 @@ export function ChatPage() {
   const {
     messages,
     setMessages,
+    reconcileSnapshot,
+    lastWireAt,
+    markWireActivity,
     status,
     setStatus,
     brandState,
@@ -161,6 +164,26 @@ export function ChatPage() {
   const [composerDragging, setComposerDragging] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [previewCitation, setPreviewCitation] = useState<SourceRef | null>(null);
+  const [previewWidth, setPreviewWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("bobodan:chat-split-width"));
+      return Number.isFinite(saved) && saved >= 320 && saved <= 680 ? saved : 440;
+    } catch {
+      return 440;
+    }
+  });
+  const [stopping, setStopping] = useState(false);
+  const [streamSlow, setStreamSlow] = useState(false);
+  const sendGuardUntilRef = useRef(0);
+  const [stashedDrafts, setStashedDrafts] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`bobodan:draft-stash:${sessionId || "new"}`);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
@@ -198,11 +221,12 @@ export function ChatPage() {
       setLoading(false);
       return;
     }
+    const requestedAt = Date.now();
     setLoading(true);
     void api.session(sessionId)
       .then((session) => {
         if (cancelled) return;
-        setMessages(session.messages);
+        reconcileSnapshot(session.messages, requestedAt, false);
         setReferences([]);
         setSelectedProvider(resolveModelRef(sessionRef(session) || defaultProvider));
         const latestKnowledgeContext = session.messages
@@ -220,7 +244,7 @@ export function ChatPage() {
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [sessionId, setMessages, resolveModelRef]);
+  }, [sessionId, setMessages, reconcileSnapshot, resolveModelRef]);
 
   useEffect(() => {
     const resolved = resolveModelRef(selectedProvider || settings?.default_provider || "");
@@ -238,6 +262,101 @@ export function ChatPage() {
   useEffect(() => {
     localStorage.setItem(`bobodan:draft:${sessionId || "new"}`, draft);
   }, [draft, sessionId]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`bobodan:draft-stash:${sessionId || "new"}`);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      setStashedDrafts(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      setStashedDrafts([]);
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    try {
+      const key = `bobodan:draft-stash:${sessionId || "new"}`;
+      if (stashedDrafts.length) localStorage.setItem(key, JSON.stringify(stashedDrafts));
+      else localStorage.removeItem(key);
+    } catch {
+      // ignore storage errors
+    }
+  }, [stashedDrafts, sessionId]);
+
+  // Alma uxCheckStreamLiveness: surface a gentle notice if no wire event arrives for 25s while streaming.
+  useEffect(() => {
+    if (!sending) {
+      setStreamSlow(false);
+      setStopping(false);
+      return;
+    }
+    setStreamSlow(false);
+    const timer = window.setTimeout(() => setStreamSlow(true), 25_000);
+    return () => window.clearTimeout(timer);
+  }, [sending, lastWireAt]);
+
+  function stashOrPopDraft() {
+    const trimmed = draft.trim();
+    if (trimmed) {
+      setStashedDrafts((current) => [trimmed, ...current.filter((item) => item !== trimmed)].slice(0, 8));
+      setDraft("");
+      notifyInfo("已暂存草稿（Ctrl+Shift+S 可随时取回）");
+      return;
+    }
+    if (stashedDrafts.length > 0) {
+      const [head, ...rest] = stashedDrafts;
+      setDraft(head);
+      setStashedDrafts(rest);
+      inputRef.current?.focus();
+    }
+  }
+
+  const stopGeneration = useCallback(() => {
+    if (!sending || stopping) return;
+    setStopping(true);
+    // Alma ux1StopGuard: 500ms mouse-click cooldown on the morphing Stop -> Send button.
+    sendGuardUntilRef.current = Date.now() + 500;
+    const id = streamIdRef.current;
+    abortRef.current?.abort();
+    if (id) {
+      void api.cancelRun(id).catch(() => {
+        window.setTimeout(() => {
+          void api.cancelRun(id).catch(() => {
+            notifyError("未能确认后端停止状态，如刷新后仍在运行请重试。");
+          });
+        }, 300);
+      });
+    }
+  }, [sending, stopping]);
+
+  const markNaturalFinishCooldown = useCallback(() => {
+    // Alma ux1NaturalGuard: 350ms mouse cooldown after natural completion so accidental Stop click won't fire Send.
+    sendGuardUntilRef.current = Math.max(sendGuardUntilRef.current, Date.now() + 350);
+  }, []);
+
+  function startPreviewResize(event: React.MouseEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = previewWidth;
+    const onMove = (moveEvent: MouseEvent) => {
+      const next = Math.max(320, Math.min(680, startWidth + (startX - moveEvent.clientX)));
+      setPreviewWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("bobodan:chat-split-width", String(previewWidth));
+    } catch {
+      // ignore storage errors
+    }
+  }, [previewWidth]);
 
   useEffect(() => {
     setPreviewCitation(null);
@@ -278,6 +397,9 @@ export function ChatPage() {
   } = createChatActions({
     messages,
     setMessages,
+    reconcileSnapshot,
+    markWireActivity,
+    onNaturalFinish: markNaturalFinishCooldown,
     status,
     setStatus,
     brandState,
@@ -791,18 +913,50 @@ export function ChatPage() {
             {attachmentBusy && <span className="composer-att-loading">正在读取附件…</span>}
           </div>
         )}
+        {stashedDrafts.length > 0 && (
+          <div className="composer-stash-bar" aria-label="暂存草稿">
+            {stashedDrafts.map((item, idx) => (
+              <span className="composer-stash-chip" key={`${idx}:${item.slice(0, 16)}`}>
+                <button
+                  type="button"
+                  className="composer-stash-restore"
+                  title="点击取回到输入框"
+                  onClick={() => {
+                    setDraft(item);
+                    setStashedDrafts((current) => current.filter((_, i) => i !== idx));
+                    inputRef.current?.focus();
+                  }}
+                >
+                  {item.length > 28 ? `${item.slice(0, 28)}…` : item}
+                </button>
+                <button
+                  type="button"
+                  aria-label="删除暂存草稿"
+                  onClick={() => setStashedDrafts((current) => current.filter((_, i) => i !== idx))}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           ref={inputRef}
           rows={1}
           value={draft}
-          disabled={sending || !libraryReady}
-          placeholder="发消息，/ 调用指令，@ 引用资料，或粘贴图片 / 文件…"
+          disabled={!libraryReady}
+          placeholder={sending ? "正在生成回答… 可继续起草下一条追问（Ctrl+Shift+S 暂存）" : "发消息，/ 调用指令，@ 引用资料，或粘贴图片 / 文件…"}
           aria-label="消息"
           {...ime.compositionProps}
           onPaste={handlePaste}
           onChange={(event) => { setDraft(event.target.value); setPaletteDismissed(false); setMentionDismissed(false); setPaletteIndex(0); setMentionIndex(0); }}
           onKeyDown={(event) => {
           if (ime.isComposing(event) || isImeKeyEvent(event)) return;
+            if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "s") {
+              event.preventDefault();
+              stashOrPopDraft();
+              return;
+            }
             if (paletteOpen && event.key === "ArrowDown") {
               event.preventDefault();
               setPaletteIndex((current) => (current + 1) % filteredSlashItems.length);
@@ -848,9 +1002,14 @@ export function ChatPage() {
               setMentionDismissed(true);
               return;
             }
+            if (event.key === "Escape" && sending && !previewCitation) {
+              event.preventDefault();
+              stopGeneration();
+              return;
+            }
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !ime.isComposing(event)) {
               event.preventDefault();
-              void send();
+              if (!sending) void send();
             }
           }}
         />
@@ -889,12 +1048,43 @@ export function ChatPage() {
             )}
           </div>
           <IconButton label={webOnce ? "取消本轮联网搜索" : "本轮搜索网页候选"} className={webOnce ? "web-on" : ""} type="button" disabled={sending} onClick={() => setWebOnce((value) => !value)}><Globe2 /></IconButton>
+          {draft.trim() && (
+            <IconButton label="暂存草稿（Ctrl+Shift+S）" title="暂存当前草稿（Ctrl+Shift+S）" type="button" onClick={stashOrPopDraft}>
+              <BookmarkPlus size={15} />
+            </IconButton>
+          )}
           {selectedDocuments.length > 0 && <span className="composer-scope"><Library size={13} />{selectedDocuments.length} 份优先资料<button className="scope-mode-toggle" type="button" title={strictDocumentScope ? "当前只检索选中资料，点击恢复全库检索" : "当前检索全库并优先这些资料，点击限制为仅选中"} onClick={toggleStrictDocumentScope}>{strictDocumentScope ? "仅这些" : "全库优先"}</button><button type="button" aria-label="清空优先资料" title="清空优先资料" onClick={clearDocumentScope}><X size={12} /></button></span>}
           {webOnce && <span className="composer-web-scope"><Globe2 size={13} />本轮联网</span>}
           <div className="composer-right">
             <label className={`composer-select model ${activeProvider?.configured ? "connected" : "offline"}`} title="本会话使用的模型"><i /><ModelSelect providers={settings?.providers || []} label="当前模型" value={selectedProvider} onChange={(value) => void changeProvider(value)} /></label>
             <label className="composer-select depth" title="回答深度"><DropdownSelect ariaLabel="回答深度" value={settings?.preferences.assistant.answer_depth || "standard"} disabled={sending || !settings} onChange={(value) => void changeAnswerDepth(value as "concise" | "standard" | "deep")} options={[{ value: "concise", label: "简洁" }, { value: "standard", label: "标准" }, { value: "deep", label: "深入" }]} /></label>
-            {sending ? <button className="send-button stop" type="button" aria-label="停止生成" onClick={() => { const id = streamIdRef.current; abortRef.current?.abort(); if (id) void api.cancelRun(id).catch(() => undefined); }}><Square size={14} /></button> : <button className="send-button" type="submit" disabled={(!draft.trim() && attachments.length === 0) || !libraryReady || attachmentBusy} aria-label="发送"><ArrowUp size={17} /></button>}
+            {sending ? (
+              <button
+                className={`send-button stop${stopping ? " is-stopping" : ""}`}
+                type="button"
+                disabled={stopping}
+                aria-label={stopping ? "正在停止" : "停止生成"}
+                title={stopping ? "正在停止…" : "停止生成（Esc）"}
+                onClick={stopGeneration}
+              >
+                <Square size={14} />
+              </button>
+            ) : (
+              <button
+                className="send-button"
+                type="submit"
+                disabled={(!draft.trim() && attachments.length === 0) || !libraryReady || attachmentBusy}
+                aria-label="发送"
+                onClick={(event) => {
+                  // Alma ux1StopGuard: ignore stray mouse click immediately after Stop -> Send morph (Enter still works).
+                  if (event.detail > 0 && Date.now() < sendGuardUntilRef.current) {
+                    event.preventDefault();
+                  }
+                }}
+              >
+                <ArrowUp size={17} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -960,6 +1150,15 @@ export function ChatPage() {
               brandState={brandState}
               assistantName={settings?.preferences.assistant.display_name || "Bobodan"}
               sending={sending}
+              streamSlow={streamSlow}
+              onCheckStreamStatus={() => {
+                if (!sessionIdRef.current) return;
+                const reqAt = Date.now();
+                void api.session(sessionIdRef.current)
+                  .then((detail) => reconcileSnapshot(detail.messages, reqAt, sending))
+                  .catch(() => undefined);
+              }}
+              onStopStream={stopGeneration}
               error={error || ""}
               truncated={truncated}
               onContinue={() => { clearTruncated(); void send(undefined, "请从中断处继续写，不要重复已经写过的内容。"); }}
@@ -1029,7 +1228,14 @@ export function ChatPage() {
         {messages.length > 0 && composer}
       </div>
       {previewCitation && previewCitation.document_id && previewDocumentSummary && (
-        <aside className="chat-split-preview" aria-label="引用原文分栏预览">
+        <aside className="chat-split-preview" style={{ width: `${previewWidth}px` }} aria-label="引用原文分栏预览">
+          <div
+            className="chat-split-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整引文预览宽度"
+            onMouseDown={startPreviewResize}
+          />
           <header className="chat-split-preview-header">
             <div>
               <span>引用原文对照</span>

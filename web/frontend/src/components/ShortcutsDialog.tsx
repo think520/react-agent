@@ -6,13 +6,18 @@ import { IconButton } from "./common";
 const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
   {
     title: "全局",
-    items: [["Ctrl / ⌘ N", "开始新对话"]],
+    items: [
+      ["Ctrl / ⌘ K", "快速切换对话、资料、笔记与学习动作"],
+      ["Ctrl / ⌘ N", "开始新对话"],
+    ],
   },
   {
     title: "对话",
     items: [
       ["Enter", "发送"],
       ["Shift + Enter", "换行"],
+      ["Ctrl / ⌘ Shift S", "暂存或取回草稿"],
+      ["Esc", "关闭浮层或停止当前生成"],
       ["/", "打开命令菜单（命令与 Skills）"],
       ["@", "引用资料或会话"],
     ],

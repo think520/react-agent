@@ -293,6 +293,60 @@ class OpenAICompatibleProvider:
             request_id=str(data.get("id") or ""),
         )
 
+    def _fold_sse_body(self, raw_text: str) -> LLMResponse:
+        """Fold an unexpected `text/event-stream` response to a non-streaming request (Alma PM-239)."""
+        content_parts: list[str] = []
+        tool_accum: dict[int, dict[str, str]] = {}
+        usage = None
+        finish_reason = ""
+        request_id = ""
+        for raw_line in raw_text.splitlines():
+            line = raw_line.strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                parsed = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            chunk = self._parse_stream_chunk(parsed)
+            if chunk.content_delta:
+                content_parts.append(chunk.content_delta)
+            for tc_delta in chunk.tool_call_deltas:
+                slot = tool_accum.setdefault(tc_delta.index, {"id": "", "name": "", "arguments": ""})
+                if tc_delta.id:
+                    slot["id"] = tc_delta.id
+                if tc_delta.name:
+                    slot["name"] += tc_delta.name
+                if tc_delta.arguments:
+                    slot["arguments"] += tc_delta.arguments
+            if chunk.usage is not None:
+                usage = chunk.usage
+            if chunk.finish_reason:
+                finish_reason = chunk.finish_reason
+            if chunk.request_id:
+                request_id = chunk.request_id
+        tool_calls = [
+            ToolCall(
+                id=slot["id"] or f"call_{idx}",
+                name=slot["name"],
+                arguments=slot["arguments"],
+            )
+            for idx, slot in sorted(tool_accum.items())
+            if slot["name"]
+        ]
+        return LLMResponse(
+            content="".join(content_parts),
+            tool_calls=tool_calls,
+            usage=usage,
+            model=self.model,
+            provider=self.name,
+            request_id=request_id,
+            finish_reason=finish_reason,
+        )
+
     def complete(
         self,
         messages: List[dict],
@@ -315,6 +369,10 @@ class OpenAICompatibleProvider:
                     response = client.post("/chat/completions", headers=headers, json=payload)
 
                     if response.status_code == 200:
+                        content_type = str(response.headers.get("content-type") or "").lower()
+                        raw_text = response.text
+                        if "text/event-stream" in content_type or raw_text.lstrip().startswith("data:"):
+                            return self._fold_sse_body(raw_text)
                         return self._parse_response(response.json())
 
                     if is_retryable_status(response.status_code):
@@ -360,6 +418,7 @@ class OpenAICompatibleProvider:
                 with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
                     with client.stream("POST", "/chat/completions", headers=headers, json=payload) as response:
                         if response.status_code == 200:
+                            emitted_useful = False
                             for line in response.iter_lines():
                                 # A4 batch 3: leaving the loop lets the `with`
                                 # blocks close the response and the connection,
@@ -369,16 +428,30 @@ class OpenAICompatibleProvider:
                                 if isinstance(line, bytes):
                                     line = line.decode("utf-8", errors="replace")
                                 line = line.strip()
-                                if not line.startswith("data: "):
+                                if not line.startswith("data:"):
                                     continue
-                                data = line[6:].strip()
+                                data = line[5:].strip()
                                 if data == "[DONE]":
-                                    return
+                                    break
                                 if not data:
                                     continue
-                                started = True
-                                yield self._parse_stream_chunk(json.loads(data))
-                            return
+                                chunk = self._parse_stream_chunk(json.loads(data))
+                                if chunk.content_delta or chunk.tool_call_deltas:
+                                    emitted_useful = True
+                                    started = True
+                                yield chunk
+                            if cancel_token is not None and cancel_token.is_cancelled():
+                                return
+                            if emitted_useful:
+                                return
+                            # Alma PM-004: HTTP 200 returning [DONE] with zero content/tool_calls
+                            # must surface an error rather than finishing silently blank.
+                            last_error = f"{self.name} 模型返回了空流响应，请重试或检查供应商状态。"
+                            if not started and attempt + 1 < self.max_retries:
+                                logger.warning(f"[{self.name}] empty stream - retry {attempt + 1}/{self.max_retries}")
+                                _retry_pause(attempt, cancel_token)
+                                continue
+                            raise ProviderError(last_error, retryable=True)
 
                         if is_retryable_status(response.status_code):
                             response.read()

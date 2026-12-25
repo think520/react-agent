@@ -194,24 +194,42 @@ class LibraryService:
         total_bytes = 0
         wiki_pages = 0
         legacy_directories = []
+        skip_dirs = {
+            ".bobodan", ".knowledge", ".git", "__pycache__",
+            "node_modules", ".venv", "venv", "dist", "build",
+            ".session", "backups", ".tox", ".mypy_cache", ".pytest_cache",
+        }
+        max_scan_entries = 20_000
+        scanned_entries = 0
+        scan_truncated = False
+
         for child in path.iterdir():
-            if child.is_dir() and child.name not in INTERNAL_DIRECTORIES and not child.name.startswith("."):
+            if child.is_dir() and child.name not in INTERNAL_DIRECTORIES and child.name not in skip_dirs and not child.name.startswith("."):
                 legacy_directories.append(child.name)
-        for file_path in path.rglob("*"):
-            if not file_path.is_file():
-                continue
-            relative_parts = file_path.relative_to(path).parts
-            if any(part in {".bobodan", ".git", "__pycache__"} for part in relative_parts):
-                continue
-            try:
-                total_bytes += file_path.stat().st_size
-            except OSError:
-                pass
-            if file_path.suffix.lower() in MATERIAL_EXTENSIONS:
-                material_count += 1
-            if relative_parts and relative_parts[0] == "wiki" and file_path.suffix.lower() == ".md":
-                if file_path.name not in {"index.md", "log.md"} and "templates" not in relative_parts:
-                    wiki_pages += 1
+
+        # Alma PM-288: prune dependency/build dirs in-place and bound walk entries
+        # so selecting a large code repository never stalls preview_migration.
+        for walk_root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            rel_root = Path(walk_root).relative_to(path)
+            for filename in files:
+                scanned_entries += 1
+                if scanned_entries > max_scan_entries:
+                    scan_truncated = True
+                    break
+                file_path = Path(walk_root) / filename
+                relative_parts = (*rel_root.parts, filename) if rel_root.parts else (filename,)
+                try:
+                    total_bytes += file_path.stat().st_size
+                except OSError:
+                    pass
+                if file_path.suffix.lower() in MATERIAL_EXTENSIONS:
+                    material_count += 1
+                if relative_parts and relative_parts[0] == "wiki" and file_path.suffix.lower() == ".md":
+                    if filename not in {"index.md", "log.md"} and "templates" not in relative_parts:
+                        wiki_pages += 1
+            if scan_truncated:
+                break
         return {
             "folder_name": path.name,
             "already_initialized": already_initialized,
@@ -219,6 +237,7 @@ class LibraryService:
             "size_bytes": total_bytes,
             "wiki_pages": wiki_pages,
             "legacy_source_count": len(legacy_directories),
+            "scan_truncated": scan_truncated,
         }
 
     def default_library_path(self) -> str:

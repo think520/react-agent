@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { StreamBuffer } from "../lib/streamBuffer";
 import { prefersReducedMotion } from "../lib/motion";
@@ -14,6 +14,7 @@ import {
   type ChatStreamState,
   type ProcessBrandState,
 } from "../lib/chatFold";
+import { reconcileSessionSnapshot } from "../lib/chatStateLedger";
 import type { ChatMessage, KnowledgeContext } from "../types";
 
 export type { ProcessBrandState } from "../lib/chatFold";
@@ -38,32 +39,26 @@ export interface StreamEventHandlers {
 export const IGNORED_STREAM_EVENTS: Partial<Record<ChatStreamEventKind, string>> = {};
 
 /**
- * 流式聊天界面状态的**适配层**（W3 F1）。
- *
- * 归约逻辑本身已经搬进 `lib/chatFold.ts` 的纯函数；这里只做三件事：
- * 1) 把事件喂给 reducer（**唯一入口** `applyEvent`，也就是 `handleStreamEvent`）；
- * 2) 在**入打字机缓冲之前**丢掉重放帧（用同一份 `isStaleSeq` —— 否则重放会被缓冲后
- *    作为已刷新内容追加，正文照样写两遍）；
- * 3) 执行纯函数无法执行的副作用（会话 id、知识上下文回调、缓冲器）。
+ * 流式聊天界面状态的**适配层**（W3 F1 + Alma Batch 1 账本与静默流心跳）。
  */
 export function useChatStream() {
   const [state, rawDispatch] = useReducer(foldChatStream, initialChatStreamState);
+  const [lastWireAt, setLastWireAt] = useState(0);
   const bufferRef = useRef<StreamBuffer | null>(null);
-  //: reducer 是纯函数，所以这里能同步镜像出「下一次的状态」——
-  //: setMessages 的 updater 形式需要立刻读到最新消息，不能等一次渲染。
   const stateRef = useRef<ChatStreamState>(state);
-  //: 已应用的帧序号（与 reducer 里的那份同步推进），用于在入缓冲前判重放。
   const appliedSeqRef = useRef<Record<string, number>>({});
+  const lastLiveWriteAtRef = useRef(0);
 
   const dispatch = useCallback((input: ChatFoldInput) => {
+    if (input.kind === "stream" || input.kind === "delta-flush") {
+      lastLiveWriteAtRef.current = Date.now();
+    }
     stateRef.current = foldChatStream(stateRef.current, input);
     rawDispatch(input);
   }, []);
 
   const ensureBuffer = useCallback(() => {
     if (!bufferRef.current) {
-      // Live provider: honoring the in-app reduced-motion toggle mid-session
-      // requires re-evaluating on every flush, not once at mount.
       bufferRef.current = new StreamBuffer(
         (chunk) => dispatch({ kind: "delta-flush", content: chunk }),
         { reducedMotion: prefersReducedMotion },
@@ -82,9 +77,9 @@ export function useChatStream() {
   useEffect(() => () => resetBuffer(), [resetBuffer]);
 
   const applyEvent = useCallback((streamEvent: ChatStreamEvent, handlers: StreamEventHandlers = {}) => {
-    // 重放（断线重连会重发）在任何副作用之前丢掉。
     if (isStaleSeq(appliedSeqRef.current, streamEvent)) return;
     appliedSeqRef.current = rememberSeq(appliedSeqRef.current, streamEvent);
+    setLastWireAt(Date.now());
 
     const effects = streamEffects(streamEvent);
     if (effects.sessionId) handlers.onRunStarted?.(effects.sessionId);
@@ -97,16 +92,13 @@ export function useChatStream() {
       throw new Error(streamEvent.data.error.message);
     }
     if (streamEvent.event === "message_delta" && streamEvent.data.call_role !== "narration") {
-      // 正文走打字机缓冲；过程说明（narration）直接进过程列表。
       ensureBuffer().push(streamEvent.data.content);
     }
     dispatch({ kind: "stream", event: streamEvent, sessionId: handlers.getSessionId?.() });
   }, [dispatch, drainBuffer, ensureBuffer, resetBuffer]);
 
-  /** 原来的名字，保留给已有调用方；语义就是 applyEvent。 */
   const handleStreamEvent = applyEvent;
 
-  /** Marks the trailing pending assistant message as settled (optionally failed or user-stopped). */
   const settleLastMessage = useCallback((failed = false, stopped = false) => {
     drainBuffer();
     dispatch({ kind: "settle", failed, stopped });
@@ -114,8 +106,26 @@ export function useChatStream() {
 
   const setMessages = useCallback((next: ChatMessage[] | ((current: ChatMessage[]) => ChatMessage[])) => {
     const messages = typeof next === "function" ? next(stateRef.current.messages) : next;
+    lastLiveWriteAtRef.current = Date.now();
     dispatch({ kind: "replace-messages", messages });
   }, [dispatch]);
+
+  const reconcileSnapshot = useCallback((snapshot: ChatMessage[], requestedAt: number, sending = false) => {
+    const merged = reconcileSessionSnapshot(stateRef.current.messages, snapshot, {
+      requestedAt,
+      lastLiveWriteAt: lastLiveWriteAtRef.current,
+      sending,
+    });
+    if (merged !== stateRef.current.messages) {
+      dispatch({ kind: "replace-messages", messages: merged });
+    }
+  }, [dispatch]);
+
+  const markWireActivity = useCallback(() => {
+    const now = Date.now();
+    lastLiveWriteAtRef.current = now;
+    setLastWireAt(now);
+  }, []);
 
   const setStatus = useCallback((status: string) => dispatch({ kind: "set-status", status }), [dispatch]);
   const setBrandState = useCallback(
@@ -127,6 +137,9 @@ export function useChatStream() {
   return {
     messages: state.messages,
     setMessages,
+    reconcileSnapshot,
+    lastWireAt,
+    markWireActivity,
     status: state.status,
     setStatus,
     brandState: state.brandState,

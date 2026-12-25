@@ -8,6 +8,7 @@ import { BobodanProcess } from "../../pages/chat/chatPrimitives";
 import { notifyInfo } from "../../stores/noticeStore";
 import type { Attribution, ChatArtifact, ChatMessage, SourceRef } from "../../types";
 import { SelectionActionBar, type SelectionToolbarAction } from "../SelectionActionBar";
+import { rowKeyOf } from "../../lib/chatStateLedger";
 import { AssistantMessage, UserMessage } from "./ChatMessage";
 
 type Reference = NonNullable<ChatMessage["references"]>[number];
@@ -32,6 +33,9 @@ export function ChatTranscript({
   brandState,
   assistantName,
   sending,
+  streamSlow,
+  onCheckStreamStatus,
+  onStopStream,
   error,
   truncated,
   onContinue,
@@ -53,6 +57,9 @@ export function ChatTranscript({
   brandState: ProcessBrandState;
   assistantName: string;
   sending: boolean;
+  streamSlow?: boolean;
+  onCheckStreamStatus?: () => void;
+  onStopStream?: () => void;
   error: string;
   truncated: { continuing: boolean } | null;
   onContinue: () => void;
@@ -161,10 +168,11 @@ export function ChatTranscript({
     <div className="conversation" ref={containerRef} onMouseUp={captureNow}>
       {messages.map((message, index) => {
         const isLast = index === lastIndex;
+        const rowKey = rowKeyOf(message, index);
         return message.role === "user"
-          ? <MemoUserMessage key={index} message={message} onOpenReference={openReference} />
+          ? <MemoUserMessage key={rowKey} message={message} onOpenReference={openReference} />
           : <MemoAssistantMessage
-              key={index}
+              key={rowKey}
               message={message}
               index={index}
               isLatest={isLast}
@@ -183,6 +191,19 @@ export function ChatTranscript({
               onOpenCitation={stableOpenCitationProp}
             />;
       })}
+      {sending && streamSlow && (
+        <div className="stream-slow-banner" role="status">
+          <span>模型已超过 25 秒未返回新内容，仍在等待响应…</span>
+          <div className="stream-slow-actions">
+            {onCheckStreamStatus && (
+              <button type="button" className="quiet-button" onClick={onCheckStreamStatus}>同步状态</button>
+            )}
+            {onStopStream && (
+              <button type="button" className="quiet-button" onClick={onStopStream}>停止生成</button>
+            )}
+          </div>
+        </div>
+      )}
       {truncated && !truncated.continuing && (
         <div className="answer-truncated" role="status">
           <span>这次回答被输出长度上限截断了，没有写完。</span>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, Keyboard, Menu, PanelLeft, PanelRight, Plus, Settings } from "lucide-react";
+import { ChevronLeft, Keyboard, Menu, PanelLeft, PanelRight, Plus, Search, Settings } from "lucide-react";
 import { NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api, setActiveLibraryId } from "../lib/api";
@@ -13,6 +13,7 @@ import { notifyError } from "../stores/noticeStore";
 import { useUiStore } from "../stores/uiStore";
 import type { ActivePracticeSummary, Attribution, ChatSessionSummary, DataLoadStatus, DocumentSummary, KnowledgeContext, LibraryMigrationPreview, LibrarySummary, ReviewQueue, SettingsSummary } from "../types";
 import { IconBox, IconButton } from "./common";
+import { CommandPalette, recordRecentSession } from "./CommandPalette";
 import { OnboardingDialog } from "./OnboardingDialog";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { LibrarySetupDialog } from "./LibrarySetupDialog";
@@ -41,6 +42,7 @@ export function AppShell() {
   const [activePractices, setActivePractices] = useState<ActivePracticeSummary[]>([]);
   const [activePracticeStatus, setActivePracticeStatus] = useState<DataLoadStatus>("loading");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const previewTimer = useRef<number | null>(null);
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [libraries, setLibraries] = useState<LibrarySummary[]>([]);
@@ -227,13 +229,21 @@ export function AppShell() {
   }, [refreshSettings, settings]);
 
 
-  // Ctrl/Cmd+N — the shortcut the 新对话 button advertises.
+  // Ctrl/Cmd+N (new chat) and Ctrl/Cmd+K (quick switcher palette).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "n") {
-        event.preventDefault();
-        setShortcutsOpen(false);
-        navigate("/chat");
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === "n") {
+          event.preventDefault();
+          setShortcutsOpen(false);
+          setCommandPaletteOpen(false);
+          navigate("/chat");
+        } else if (key === "k") {
+          event.preventDefault();
+          setShortcutsOpen(false);
+          setCommandPaletteOpen((open) => !open);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -347,6 +357,7 @@ export function AppShell() {
   useEffect(() => {
     if (section === "chat" && params.sessionId) {
       setLastChatSession(params.sessionId, activeSession?.name || "");
+      recordRecentSession(params.sessionId);
     }
   }, [activeSession?.name, params.sessionId, section, setLastChatSession]);
 
@@ -547,6 +558,7 @@ export function AppShell() {
           <IconButton label="打开导航" className="menu-button" onClick={() => setSidebarOpen(true)}><Menu size={18} /></IconButton>
           <IconButton label={leftOpen ? "收起左栏" : "展开左栏"} className="panel-toggle desktop-panel-toggle" onClick={() => togglePanel("left")}><PanelLeft size={18} /></IconButton>
           <div className="topbar-title"><span>{meta[0]}</span><h1>{title}</h1></div>
+          <IconButton label="快速切换（Ctrl+K）" title="快速切换对话、资料与动作（Ctrl+K）" onClick={() => setCommandPaletteOpen(true)}><Search size={17} /></IconButton>
           <IconButton label="键盘快捷键" onClick={() => setShortcutsOpen(true)}><Keyboard size={18} /></IconButton>
           <IconButton label={rightOpen ? "收起右栏" : "展开右栏"} className="panel-toggle desktop-panel-toggle" onClick={() => togglePanel("right")}><PanelRight size={18} /></IconButton>
           <IconButton label="学习上下文" className="context-button" onClick={() => setContextOpen(true)}><PanelRight size={18} /></IconButton>
@@ -620,6 +632,15 @@ export function AppShell() {
         reconnecting={backendState === "reconnecting"}
         onRetry={() => void reconnectBackend()}
         onClose={closeSettings}
+      />}
+      {commandPaletteOpen && <CommandPalette
+        sessions={sessions}
+        documents={documents}
+        activeSessionId={params.sessionId}
+        onNavigate={(path) => navigate(path)}
+        onNewChat={() => { setLastChatSession(null); navigate("/chat"); }}
+        onOpenSettings={() => openSettings()}
+        onClose={() => setCommandPaletteOpen(false)}
       />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       <NoticeCenter />

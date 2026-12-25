@@ -1589,10 +1589,22 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                     pending_artifacts.append(kc_artifact)
                     yield emitter.emit("chat_artifact", {"run_id": run_id, "artifact": kc_artifact})
 
+            # Alma PM-121: authoritative cancellation state must never be overwritten
+            # as completed on disk when a run was stopped near the end of generation.
+            if handle.token.is_cancelled():
+                termination_reason = "cancelled"
+                for msg in reversed(session.messages):
+                    if msg.get("role") == "assistant" and not msg.get("tool_calls"):
+                        msg["stopped"] = True
+                        break
+
             run_summary = {
                 "artifact_id": f"run-summary-{uuid.uuid4().hex[:12]}",
                 "type": "run_summary",
-                "status": "completed" if termination_reason == "final_answer" else "failed",
+                "status": (
+                    "completed" if termination_reason == "final_answer"
+                    else ("stopped" if termination_reason == "cancelled" else "failed")
+                ),
                 "total_elapsed": round(time.monotonic() - run_started_at, 3),
                 "operations": run_operations,
             }

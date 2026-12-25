@@ -57,3 +57,32 @@ export function userMessageFor(reason: unknown, fallback: string): string {
   if (hint) return hint;
   return reason instanceof Error && reason.message ? reason.message : fallback;
 }
+
+export interface SplitErrorDisplay {
+  summary: string;
+  detail: string | null;
+}
+
+/**
+ * Split verbose / multiline / JSON-embedded errors into a clean 1-line summary
+ * plus optional expandable raw detail (adapted from Alma uxSplitError).
+ */
+export function splitErrorDisplay(raw: string): SplitErrorDisplay {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return { summary: "", detail: null };
+  const hasNewline = cleaned.includes("\n");
+  const jsonIdx = cleaned.search(/\{\s*"[^"]+"\s*:/);
+  if (!hasNewline && cleaned.length <= 120 && jsonIdx < 0) {
+    return { summary: cleaned, detail: null };
+  }
+  let head = cleaned.split("\n")[0]?.trim() || cleaned;
+  if (jsonIdx > 0 && jsonIdx < head.length) {
+    head = head.slice(0, jsonIdx).replace(/[-:：\s]+$/, "").trim();
+  }
+  if (!head || head.length < 4) {
+    head = "请求执行失败，展开查看原始错误详情。";
+  } else if (head.length > 116) {
+    head = `${head.slice(0, 115)}…`;
+  }
+  return { summary: head, detail: cleaned };
+}

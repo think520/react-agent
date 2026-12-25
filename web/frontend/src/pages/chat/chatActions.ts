@@ -7,6 +7,7 @@
 import type { FormEvent } from "react";
 
 import { api, streamChat } from "../../lib/api";
+import { makeClientId } from "../../lib/chatStateLedger";
 import { routeSlashCommand } from "../../lib/commandRouter";
 import { toErrorMessage } from "../../lib/errors";
 import { readerLocation } from "../../lib/documentLinks";
@@ -28,6 +29,9 @@ import type { AppOutletContext } from "../../components/shell/types";
 export interface ChatActionContext {
   messages: ChatMessage[];
   setMessages: (next: ChatMessage[] | ((current: ChatMessage[]) => ChatMessage[])) => void;
+  reconcileSnapshot: (snapshot: ChatMessage[], requestedAt: number, sending?: boolean) => void;
+  markWireActivity: () => void;
+  onNaturalFinish?: () => void;
   status: string;
   setStatus: (status: string) => void;
   brandState: ProcessBrandState;
@@ -76,6 +80,9 @@ export function createChatActions(ctx: ChatActionContext) {
   const {
     messages,
     setMessages,
+    reconcileSnapshot,
+    markWireActivity,
+    onNaturalFinish,
     setStatus,
     setBrandState,
     handleStreamEvent,
@@ -184,15 +191,17 @@ export function createChatActions(ctx: ChatActionContext) {
         ? "请看这张图片并帮我分析。"
         : "请帮我阅读并总结这份文件的内容。"
     );
+    markWireActivity();
     setMessages((current) => [
       ...current,
       ...(echoUser ? [{
+        client_id: makeClientId("user"),
         role: "user" as const,
         content: displayMessage,
         references: outgoingReferences,
         attachments: outgoingAttachments,
       }] : []),
-      { role: "assistant" as const, content: "", pending: true },
+      { client_id: makeClientId("asst"), role: "assistant" as const, content: "", pending: true },
     ]);
     // F05（2026-09-28 审查）：上一轮失败时，服务端其实**已经分配了会话**（run_started 里回过
     // chat_session_id），只是路由还没跳过去。重试必须沿用它 —— 否则又开一个新会话，
@@ -224,6 +233,7 @@ export function createChatActions(ctx: ChatActionContext) {
         onKnowledgeContext: receiveKnowledgeContext,
       }), controller.signal);
       settleLastMessage();
+      onNaturalFinish?.();
       setStatus("");
       await refreshSessions();
       if (nextSessionId) {
@@ -251,8 +261,14 @@ export function createChatActions(ctx: ChatActionContext) {
   }
 
   async function refreshChatSession(id: string, optimistic: ChatMessage[] = []) {
+    const requestedAt = Date.now();
     const detail = await api.session(id);
-    setMessages([...detail.messages, ...optimistic]);
+    if (sessionIdRef.current && sessionIdRef.current !== id) return;
+    if (optimistic.length > 0) {
+      setMessages([...detail.messages, ...optimistic]);
+    } else {
+      reconcileSnapshot(detail.messages, requestedAt, false);
+    }
     setSelectedProvider(resolveModelRef(sessionRef(detail) || settings?.default_provider || ""));
     await refreshSessions();
   }
@@ -467,6 +483,7 @@ export function createChatActions(ctx: ChatActionContext) {
         getSessionId: () => activeSessionId,
       }), controller.signal);
       settleLastMessage();
+      onNaturalFinish?.();
       setStatus("");
       await refreshChatSession(activeSessionId);
     } catch (reason) {
