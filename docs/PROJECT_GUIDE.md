@@ -3,7 +3,7 @@
 这份文档是 Bobodan 后续给人和 AI 看的产品与架构主入口。想知道产品是什么、当前到哪一步、哪些功能该隐藏、代码边界怎么守，先读这里；具体排期只看 [`ROADMAP.md`](ROADMAP.md)，视觉和交互硬约束只看 [`DESIGN.md`](DESIGN.md)。
 
 > 事实基准：§1–§3、§5–§9 是当前产品边界与架构说明；§4 保留当前生效的桌面发布验收要求（原 2026-08 之前的 P5C–P5G 历史阶段记录已移入 [`archive/PROJECT_GUIDE_PHASES_P5.md`](archive/PROJECT_GUIDE_PHASES_P5.md)）；常用命令、目录树与关键运行时契约已独立拆到 [`ARCHITECTURE_AND_CONTRACTS.md`](ARCHITECTURE_AND_CONTRACTS.md) 以便快速检索。
-> 当前批次、门禁和下一步只看 [`ROADMAP.md`](ROADMAP.md)（v2.2，2026-11-20）；文档地图只看 [`docs/README.md`](README.md)（校验：2026-11-20）。
+> 当前批次、门禁和下一步只看 [`ROADMAP.md`](ROADMAP.md)（v2.8，2026-12-25）；文档地图只看 [`docs/README.md`](README.md)（校验：2026-12-25）。
 > 本文中的“已完成”表示阶段验收已通过，不代表后续体验轮不再发现问题。
 
 ## 1. 产品定位
@@ -12,7 +12,7 @@ Bobodan 是一个 **ChatGPT / Gemini 形态的个人学习 AI**。
 
 用户从一个对话主页开始提问、上传资料、询问课程、生成练习和安排复习；系统在背后调用本地知识库、RAG、题库、掌握度、记忆和 Obsidian 能力，把每次对话沉淀成可追踪的学习进度。
 
-它不是知识库后台，也不是通用 Agent 平台。知识地图、Wiki 维护和 Workbench 都是辅助能力，不能反过来成为普通用户的前置流程。
+它不是知识库后台，也不是通用 Agent 平台。知识地图和资料整理都是辅助能力，不能反过来成为普通用户的前置流程（旧 CLI REPL 与 Wiki 生成/维护已于 2026-12-25 正式退役，见 `ROADMAP.md` §5）。
 
 更准确地说：
 

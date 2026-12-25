@@ -2,7 +2,7 @@
 
 > **现在按哪份走？** 排期看 [`ROADMAP.md`](ROADMAP.md)，能不能做看 [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md)，界面硬约束看 [`DESIGN.md`](DESIGN.md)，前端实施顺序看 [`FRONTEND_UPGRADE_PLAN.md`](FRONTEND_UPGRADE_PLAN.md)，RAG 事实看 [`rag_design.md`](rag_design.md) + [`RAG_EVAL.md`](RAG_EVAL.md)。其余文档都是这几层的专题展开，冲突按第 1 节顺序裁决。
 >
-> 本页是文档的**唯一入口**；不要靠记忆或旧链接找文档。版本：2026-11-20（同步 `AGENTS.md` 根指令源、`W4-RESTORE-01` 备份恢复与文档对齐）。
+> 本页是文档的**唯一入口**；不要靠记忆或旧链接找文档。版本：2026-12-25（同步 Wave A 体验修复、CLI REPL / Wiki 退役瘦身、Wave B & B+ 手写笔记双引擎校对与原图备份契约）。
 
 ## 0. 按任务查文档（30 秒定位）
 

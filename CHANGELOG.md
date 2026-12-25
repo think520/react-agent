@@ -8,6 +8,24 @@
 
 > 本节记录尚未发布的变更与历史条目；历史条目中的分支、提交和推送状态是撰写时快照。
 
+- **Wave B+ 手写笔记双引擎防脑补识别、原图留存与单篇导出（2026-12-25，提交 `2603a47`）**：
+  - **双引擎智能分流与看图复核**：新增 `service/note_import_service.py` 与 `/api/memory/notes/import-capabilities`、`/api/memory/notes/transcribe`；1–6 张手写特写照片优先走已配置的视觉模型（内置防脑补提示词，无法确认字迹直接标出 `[模糊]`，忽略涂改划掉的草稿），无视觉模型或扫描 PDF 时透明切换 DeepSeek OCR（绝不静默降级）；升级 `POST /api/memory/notes/polish-formula` 为「看图复核公式」（当存在手写原图与视觉模型时将原图 + 草稿一并送审，无视觉模型时清晰退回纯文本排版并保留 `[模糊]`）。
+  - **存储放宽、原图持久化随备份走与单篇 `.md` 导出**：`memory/personal_store.py` 单篇笔记正文上限放宽至 `20,000` 字，新增 `assets` 字段迁移与隔离私有目录 `note_assets/`（经 `/api/memory/note-assets/{id}/raw` 按资料库隔离访问，删笔记级联清理，并接入 `service/backup_service.py` 整库备份/恢复与 `core/persistence_registry.py` 登记）；新增 `GET /api/memory/knowledge/{id}/export` 下载干净纯 Markdown。
+  - **拍摄引导与客观识别度工作台**：`NotesPage.tsx` 与 `NoteMarkdownPreview.tsx` 补齐 3 条拍摄贴士、前端原图分辨率预检（`< 800px` 温和提醒）、多图队列上下重排与继续加图、基于 `[模糊]` 计数/分辨率/告警的三档客观识别度横幅（不造假百分比）、「跳到下一处 `[模糊]`」定位、暖陶色 `[模糊]` 高亮徽标与阅读视图持久化原图放大对照。
+  - **验证**：新增 `tests/test_note_import.py`（7 条，含整库备份恢复原图回归）与 `NotesPage.test.tsx` 多图/高亮/导出回归；隔离真机 0 报错验证通过。
+
+- **Wave B 解析器升级、笔记分栏校对、对话引文分栏与体验打磨（2026-12-25，提交 `2d0a6a5`）**：
+  - **多格式解析器含图检测与结构补齐**：`pptx_parser.py` 补齐表格与 `GROUP` 组合图形递归提取及真实 `slide_count`；`pdf_parser.py` & `report.py` 按真实页/幻灯片计数并检测低文本高图占比页面（标记 `needs_ocr` / `low_text_image_heavy` 并降级 `partial` 引导阅读器 OCR）；`docx_parser.py` 提取 Word 文本框段落；`markdown_parser.py` 跳过代码块内 `#` 并保留首个标题前导语。
+  - **笔记阅读与分栏编辑、对话记笔记与页内引文分栏**：`NotesPage.tsx` 补齐 `.md`/`.txt` 单篇/批量导入、三态分栏 KaTeX 编辑器与渲染阅读视图（一键「基于这篇笔记出题」）；`ChatPage.tsx` / `ChatActions.tsx` / `ChatMessage.tsx` 新增回答一键「记到笔记」、划词「记到笔记 + 复制」及点击本地引用徽标右侧打开页内原文分栏预览（`.chat-split-preview`）。
+  - **练习/题库/复习与设置收口**：练习页新增 `2/5/10 题` 与单篇资料范围；题库卡片支持 KaTeX 选项渲染、按练习集开练（`set_id`）及确认删题（`DELETE /api/quiz/bank/{id}`）；复习页新增「一键开始今日复习」；设置中心移除空 `ExperimentsSection`、为个人/助手表单补未保存防丢、搜索 `深色` 直达 `外观主题`、用量展示 `KV 缓存命中率`、去重自定义供应商并修复阅读器 `Escape` 按键冲突。
+
+- **打包前减法瘦身：退役旧 CLI REPL 与 Wiki 生成/维护链路（2026-12-25，提交 `f53d7c2`）**：
+  - 将概念提取器从 `wiki/extractor.py` 迁至 `graph/extractor.py`，并将 `service/kb_service.py` 原依赖的原子写切至 `core/atomic_io.py`。
+  - 彻底移除退役的 `cli/repl.py`、`cli/markdown_render.py`、`cli/tool_display.py`、`wiki/`、`service/wiki_maintenance.py`、`tools/wiki_tools.py`、`/wiki/*` 路由、7 个前端 Wiki 组件/样式及 `prompt_toolkit` / `rich` 依赖（79 文件变更，净删 **14,196 行**）；用户磁盘上若遗留旧 `wiki/` 文件仍只读保留且排除在资料索引外。同步更新 `AGENTS.md` 与 `CLAUDE.md`。
+
+- **Wave A 全量 P0 体验硬伤修复（2026-12-25，提交 `4bd98cc`）**：
+  - 集中修复重度体验审查暴露的全部 12 项 P0 缺陷，覆盖练习出题/判题稳定性、多模态视觉回退提示、阅读器交互与标签、资料 AI 整理预览与撤销、整库备份校验、深色模式高对比度、KaTeX 公式边界与通知遮挡问题，并完成深色模式与 `1080×800` 窄屏真机全页验收。
+
 - **Bobodan 三花猫 IP 场景资产扩充 & 定制 Duotone 书卷风图标体系升级（2026-12-22）**：
   - **6 套全新三花猫场景资产**：严格参照 [BOBODAN_MASCOT.md](file:///f:/claude%20projects/openclaw-main/project_class/docs/assets/brand/BOBODAN_MASCOT.md) 主母版生成并做边缘连通去白边抠图，产出 `docs/assets/brand/` 无损母版与 `web/frontend/public/assets/brand/` 透明 WebP（每张 33–39 KB）：`celebrating`（复习清零 / 练习全对庆祝）、`encouraging`（含错题小结 / 题库空态温和陪伴）、`scanning`（扫描 PDF / OCR 空态）、`exploring`（知识地图空态与加载）、`journaling`（个人笔记索引卡空态）与 `hero-night`（无缝 `#1C1B19` 深色台灯夜读横图，接入设置「界面与阅读」双主题可视化预览卡）。
   - **定制 Duotone 书卷风 SVG 图标体系**：新增 [BobodanIcons.tsx](file:///f:/claude%20projects/openclaw-main/project_class/web/frontend/src/components/icons/BobodanIcons.tsx)（零第三方图标包增重），替换左侧 6 枚一级导航图标为带双色激活态的定制图标（`对话 / 练习 / 复习 / 知识地图 / 笔记 / 资料库`），为资料库文件树接入 7 类分类型微图标（PDF / 扫描件 / PPTX / DOCX / Markdown / 图片），新增纯矢量藏书票徽章 `BobodanEmblem`，并修复 `ShortcutsDialog` 误用 `<Keyboard>` 当关闭键与 `ReaderPage` 重复 `←` 箭头。

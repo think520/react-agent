@@ -56,7 +56,7 @@ class CancelToken:
 | `providers/openai_compat.complete_stream` | 每个 chunk 之前 | break 出读循环，`with` 退出，响应与连接关闭，请求真的停 |
 | `providers/openai_compat.complete` | 不可中断 | 取消后不重试；取消导致的异常不归类为 `ProviderError` |
 | `agents/runner.run_specialist` | 子 token | 父取消则子在下一次 LLM 调用或工具边界停；超时结果照旧返回给父级 |
-| `cli/repl.py` | SIGINT 设 token | 线程内的 `run_stream` 在下一边界退出（不再只跳出消费循环） |
+| `cli/repl.py`（已退役） | 原 SIGINT 设 token | 交互式 CLI REPL 已于 2026-12-25 退役，当前取消入口统一由 Web SSE 宽限期与停止按钮驱动 |
 
 ## 5. 每工具超时：转成结构化错误
 

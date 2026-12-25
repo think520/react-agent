@@ -1,6 +1,6 @@
 # Bobodan AgentLoop KV 缓存优化与能力感知 OCR 规划（方案 A）
 
-> 版本：v1.2（2026-12-22：M1 + M2 / A1–A4 与 M3 能力感知 DeepSeek OCR 均已落地验证，后端 2066 passed、Vitest 446 passed）
+> 版本：v1.3（2026-12-25：M1–M3 全部落地，并经 Wave B1 含图低文本检测与 Wave B+ 手写笔记 VLM+DeepSeek OCR 双引擎防脑补校对闭环扩展验证；后端 1,857 passed、Vitest 468 passed）
 > 权威位置：专题设计与实施规划文档，受 [`ROADMAP.md`](ROADMAP.md) 与 [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md) 约束；排期与发布门禁以 `ROADMAP.md` 为准，不突破 `ROADMAP.md` §6 的「明确不做」红线。
 > 核心拍板：**保留自研轻量 Python `core/agent_loop.py`（方案 A）**，不替换为 TypeScript/Node.js 运行时（DeepSeek Harness / Pi）或重型 Python 编排框架；集中吸收业界高命中 KV 缓存与上下文工程经验，并按三层能力感知模型接入 DeepSeek `/v1/tools/ocr` 解决扫描版 PDF / 图片识别缺口。
 

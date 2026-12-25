@@ -1,56 +1,36 @@
 # Bobodan 架构、命令与关键契约
 
-> 本页是从 `PROJECT_GUIDE.md` 抽出的轻量工程速查（2026-11-20），供人与各类 Agent 快速查架构目录、常用命令、依赖边界与运行时契约；产品定位与发布门槛见 [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md)，排期与门禁见 [`ROADMAP.md`](ROADMAP.md)。
+> 本页是从 `PROJECT_GUIDE.md` 抽出的轻量工程速查（2026-12-25），供人与各类 Agent 快速查架构目录、常用命令、依赖边界与运行时契约；产品定位与发布门槛见 [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md)，排期与门禁见 [`ROADMAP.md`](ROADMAP.md)。
 
 ---
 
 ## 1. 常用命令与运行
 
 ```powershell
-# CLI / 单进程 Web
-python agent.py
-python agent.py --session-id <id>
+# 单进程本地 Web（交互式 CLI REPL 已退役）
 python agent.py web
+python agent.py web --host 127.0.0.1 --port 8000 --no-browser
+
+# 独立资料库命令行管理
+python agent.py library init <path> [--name "我的资料库"]
+python agent.py library init --default
+python agent.py library sync <path>
+python agent.py library list
 
 # 全量本地质量门禁（Ruff + 架构/替身门禁 + pytest + 前端 lint/tsc/vitest/build）
 .\scripts\quality.ps1
 
 # 单独跑后端 / 前端
-.venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe -m pytest -n auto -q -k "not live"
 
 cd web/frontend
 npm run lint
+npx tsc --noEmit
+npx vitest run
 npm run build
-npm test -- --run
 ```
 
-主要 CLI 命令：
-
-```text
-/kb sync <vault> [course_dir] [--full]
-/kb status
-/kb search <query> [--course name] [--top-k n]
-/kb graph <concept> [--limit n]
-/kb reset --yes
-
-/quiz generate <topic> [--count n] [--course name]
-/quiz start [count] [--course name]
-/quiz wrong | weak | stats
-
-/learning plan <goal>
-/learning progress [concept]
-/learning review | today | plans
-/learning mark <concept> mastered|learning|needs_review
-
-/memory list | show | search | forget | stats | review
-/memory legacy
-
-/wiki init <vault>
-/wiki lint [vault]
-/wiki status [vault]
-```
-
-聊天侧命令另有 `/wiki plan`、`/wiki update`（Web 对话内发起 Wiki 计划与增量更新，不是 CLI 命令；见 `web/frontend/src/lib/commandRouter.ts`）。
+> 注：旧交互式 CLI REPL（`cli/repl.py`）与 Wiki 生成/维护命令（`/wiki init/lint/status/plan/update`）已正式退役，不再重新接回。
 
 ---
 
@@ -67,20 +47,21 @@ core/
 
 service/
   agent_service.py        Provider、会话和 Agent 运行入口
-  kb_service.py           资料同步、导入、文档列表、检索（KBService 入口）
+  kb_service.py           资料同步、导入、文档列表、检索与 DeepSeek OCR 入口
   library_files.py        文件树、移动 / 重命名、AI 整理与撤销台账、文件夹、归档（mixin）
-  wiki_maintenance.py     高级 Wiki 维护：健康检查、修复、页面、计划与运行（mixin）
-  turn_policy.py          每轮预检索 + 运行时证据门禁，Web 与 CLI 共用
+  turn_policy.py          每轮预检索 + 运行时证据门禁
   concept_service.py      概念提取、候选审查和知识地图
-  memory_service.py       个人知识、候选、事件和旧记忆迁移
-  quiz_service.py         出题、练习、批改、错题变式
+  memory_service.py       个人知识、手写原图附件生命周期、单篇 .md 导出与旧记忆迁移
+  note_import_service.py  手写笔记双引擎分流（VLM 防脑补 [模糊] / DeepSeek OCR）、看图复核与三档客观识别度
+  quiz_service.py         出题、练习、题库管理、批改、错题变式
   learning_service.py     学习计划、SM-2 复习和掌握度
-  backup_service.py       整库在线备份（WAL 一致）、SHA-256 校验、干净目录恢复与失败回滚
+  backup_service.py       整库在线备份（WAL 一致，含 note_assets）、SHA-256 校验、干净目录恢复与失败回滚
 
 rag/
   sqlite_store.py         documents/chunks/FTS5 真相源；中文 CJK 2-gram
   evidence_quality.py     fts_only 弱命中词项覆盖评估与对话前缀剥离
   ocr_deepseek.py         DeepSeek `/v1/tools/ocr` 能力感知云端 OCR 适配器（显式确认后调用，零密钥泄露）
+  parsers/                Markdown / PDF / DOCX / PPTX 解析器（含表格、组合图形、文本框与含图低文本检测）
   qdrant_store.py         可降级的向量索引
   hybrid.py               vector + FTS5 → RRF
   directory.py            文档级路由
@@ -89,27 +70,21 @@ rag/
 
 graph/
   concept_store.py        已审查概念、关系、证据、候选和布局位置
+  extractor.py            概念提取器：LLM 从资料提取概念候选与关系（原 wiki/extractor.py 迁入）
 
 memory/
-  personal_store.py       全局 / 资料库个人知识、学习事件和候选队列
+  personal_store.py       全局 / 资料库个人知识（单篇上限 20,000 字）、note_assets 原图附件、单篇导出与学习事件
   legacy.py               旧 Markdown 记忆只读解析
 
-wiki/
-  extractor.py            概念提取器：LLM 从资料提取概念候选与关系
-  workflow.py             维护计划和用户确认工作流
-  orchestration.py        大型任务、预算、恢复和检查点
-  lint.py                 只读健康检查
-  utils.py                共享文件名和 LLM JSON 工具
-
 web/backend/              FastAPI 路由、稳定 SSE、错误信封与 /api/backup/*
-web/frontend/             React 19 桌面 UI；Zustand 跨页状态；路由按需加载
+web/frontend/             React 19 桌面 UI；KaTeX 离线公式渲染；Zustand 跨页状态；路由按需加载
 ```
 
 ---
 
 ## 3. 依赖方向（由 `scripts/check_architecture.py` 强制检查）
 
-- 允许：`React UI → FastAPI → Runtime Composition / service → domain modules (rag/graph/quiz/learning/memory/knowledge/wiki/research)`。
+- 允许：`React UI → FastAPI → Runtime Composition / service → domain modules (rag/graph/quiz/learning/memory/knowledge/research)`。
 - 禁止：
   - `FastAPI router` 直接 `import sqlite3` 或绕过 service 查库；
   - `providers → tools`；`rag → quiz / learning`；`domain modules → cli / web`。
@@ -144,12 +119,13 @@ web/frontend/             React 19 桌面 UI；Zustand 跨页状态；路由按�
 - 薄 Memory、可能重复和被旧 Markdown 流程覆盖的项目必须在预览里说明；模糊重复只提示，不自动跳过。
 - 迁移成功并校验后才归档旧 JSON，同时记录 SHA-256、迁移时间和数量；中途失败必须回滚写入并保留原文件。
 
-### 个人知识
+### 个人知识与手写笔记
 
-- `personal_knowledge` 是长期知识真相源；请求级 `personalization_context` 有长度上限。
+- `personal_knowledge` 是长期知识与个人笔记真相源（单篇正文上限 `20,000` 字，支持单篇一键导出干净 `.md`）；请求级 `personalization_context` 有长度上限，个人笔记绝不冒充 `[Sxxxxxx]` 教材原文证据，也不进入概念图谱。
+- 手写笔记照片导入须经显式用户确认（`confirmed=True`），最多合并 6 张特写照片按序拼成一篇笔记；优先使用已配置视觉模型防脑补转录（看不清处标 `[模糊]`），无视觉模型或扫描 PDF 时透明使用 DeepSeek OCR；原图私有留存于 `.knowledge/note_assets/`（或全局 `~/.bobodan/note_assets/`），支持看图复核公式、阅读回看与随整库备份迁移，删除笔记时级联清理磁盘孤儿图片。
 - 旧 `.bobodan/memory/*.md` 和 `.bobodan/daily/*.md` 不再写入、不再注入 system prompt。
 - 明确用户要求通过确认卡或管理页面写入；自动整理只能生成候选。
-- 资料库请求必须带正确 library 上下文，不能跨库读取资料、错题或学习事件。
+- 资料库请求必须带正确 library 上下文，不能跨库读取资料、错题、原图附件或学习事件。
 
 ### 练习和复习
 

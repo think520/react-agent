@@ -325,6 +325,12 @@ export function NotesPage() {
   }, [draftLibraryId]);
 
   useEffect(() => {
+    if (draft?.assets.length && !importCaps) {
+      void api.noteImportCapabilities().then(setImportCaps).catch(() => {});
+    }
+  }, [draft?.assets.length, importCaps]);
+
+  useEffect(() => {
     latestDraftRef.current = draft;
     if (!draft) return;
     const timer = window.setTimeout(() => persistDraft(draft), 250);

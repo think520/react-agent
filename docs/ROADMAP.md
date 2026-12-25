@@ -1,6 +1,6 @@
 # Bobodan 路线图
 
-> **v2.7（2026-12-22，方案 A M1–M3 + 核心 Skills 全面升级 + 聊天/导入 OCR 前端闭环）** · 分支：`main` · 验证：后端 2071、Vitest 451。剩余发布阻塞见 §4。
+> **v2.8（2026-12-25，Wave A P0 清零 + CLI/Wiki 精简瘦身 + Wave B 解析/引文分栏 + Wave B+ 手写笔记双引擎校对）** · 分支：`main` · 验证：后端 1,857、Vitest 468。剩余发布阻塞见 §4。
 >
 > **这是唯一的"现在做什么"文档，控制在两屏。** 只写四件事：当前基线、当前批次、下一批候选、发布阻塞项。交付经过写进 [`../CHANGELOG.md`](../CHANGELOG.md)；v1.5 及以前的完整路线（W1–W5 交付长表、A0–A4、E1–E18、G1–G5 的复测记录）原样归档在 [`archive/delivery/ROADMAP_HISTORY_2026-09_11.md`](archive/delivery/ROADMAP_HISTORY_2026-09_11.md)，只用于追溯。
 
@@ -34,14 +34,17 @@
 | W4-RESTORE-01 | W4 | 整体备份 / 恢复与迁移失败演练 | `已验证` | `core/db.py::backup_sqlite`、`service/backup_service.py`、`/api/backup/*`、`BackupRestorePanel.tsx`；`tests/test_backup_service.py` 9 条 + `tests/test_live_core_loop.py` 干净目录异地恢复（不含密钥、原文/错题/引用/笔记/会话/全局偏好可核对）+ 恢复/迁移失败回滚演练 |
 | W1-GRAPH-01 | W1 | 知识地图学习闭环增强：概念直达出题、图谱按掌握度着色、Chat 无感命中已审查图谱（不含候选、不替原文引用）、导入后与空状态批量概念提取 | `已验证` | `service/concept_service.py`、`service/turn_policy.py`、`core/prompt_blocks.py`、`web/backend/routers/graph.py`、`BatchExtractModal.tsx`、`GraphCanvas.tsx`、`ConceptSidebar.tsx`；`tests/test_turn_policy_concept_map.py`、`tests/test_web_backend.py`、`BatchExtractModal.test.tsx`、`ConceptSidebar.test.tsx`、`graphPalette.test.ts` |
 | W1-GRAPH-02 | W1 | 复习页前置知识溯源与点击先补前置、学习计划接入前置依赖拓扑排序与环检测 | `已验证` | `graph/prerequisites.py`、`learning/path.py`、`service/learning_service.py`、`ReviewPage.tsx`；`tests/test_graph_prerequisites.py`、`tests/test_learning_service.py`、`ReviewPage.test.tsx` |
-| W5-RC-01 | W5 | 锁定发布依赖；安装 / 升级 / 退出 / 卸载验收 | `未开始` | **发布硬门禁**；W4-RESTORE-01 已满足 |
+| WAVE-A | 横贯 | 12 项 P0 体验硬伤全量修复（出题/判题、视觉模型回退、阅读器、资料整理撤销、整库备份、深色模式、KaTeX 公式） | `已验证` | 提交 `4bd98cc`；后端/前端全量门禁 + 隔离真机浏览器动态验收（含深色模式与 1080×800 窄屏 0 溢出） |
+| PRUNE-01 | 瘦身 | 退役交互式 CLI REPL 与 Wiki 生成/维护链路（迁移 `graph/extractor.py` 与 `atomic_io`），净删 14,196 行冗余代码 | `已验证` | 提交 `f53d7c2`；旧 `wiki/` 文件只读保留不进索引；移除 `prompt_toolkit` / `rich` 依赖 |
+| WAVE-B / B+ | W1 / W3 | 解析器含图检测、对话一键记笔记与页内引文分栏、练习/题库/复习/设置打磨、手写笔记 VLM+OCR 双引擎防脑补 `[模糊]` 校对、多图拼页、原图持久化随备份走与单篇 `.md` 导出 | `已验证` | 提交 `2d0a6a5` + `2603a47`；`service/note_import_service.py`、`NotesPage.tsx`、`NoteMarkdownPreview.tsx`、`tests/test_note_import.py`、`NotesPage.test.tsx`；真机 0 错误通过 |
+| W5-RC-01 | W5 | 锁定发布依赖；Windows Electron + PyInstaller 桌面打包与安装 / 升级 / 退出 / 卸载验收 | `未开始` | **唯一剩余发布硬门禁**；W4-RESTORE-01 与瘦身前置已全部满足 |
 
 ## 2. 当前批次
 
 同一时间只有**一个主交付批次 + 一个不互相阻塞的验证批次**。
 
-- **主批次：已完成方案 A 全部代码批次 M1–M3（M1+M2 KV 缓存优化 A1–A4；M3 能力感知 DeepSeek `/v1/tools/ocr` 扫描件/图片解析与显式确认流，详见 [`AGENT_CACHE_AND_OCR_PLAN.md`](AGENT_CACHE_AND_OCR_PLAN.md)）**；下一步待选：进入 **`W5-RC-01`**（Windows 桌面打包与安装 / 升级 / 退出 / 卸载验收，当前唯一剩余发布硬阻塞），或按需手动执行 M4 小样本真机缓存/OCR 对照与 `W1-QUALITY-01` 人工签字。
-- **验证批次：已完成 `W2-EVID-01` 真实模型与真机集中体验抽查**。
+- **主批次：已完成 Wave A P0 清零、CLI/Wiki 瘦身减重（-14,196 行）、Wave B 核心体验与 Wave B+ 手写笔记双引擎校对闭环**；下一主交付批次：**`W5-RC-01`**（Windows Electron + PyInstaller `onedir` + NSIS 桌面端打包与安装 / 升级 / 退出 / 卸载验收，当前唯一剩余发布硬阻塞）。
+- **验证批次：已完成 Wave A/B/B+ 隔离沙箱真机浏览器全页验收（深色模式 + 1080×800 窄屏 0 溢出 + 0 报错）与 `W2-EVID-01` 真实模型抽查**。
 
 ## 3. 下一批候选（按依赖排序）
 
@@ -71,7 +74,7 @@
 | 桌面版推迟 | P5G.2 门禁化；sidecar / server-info / 契约测试三结论必须吸收 | PRE_DESKTOP |
 | 教学闭环 | 模型管教学、引擎管算术；推进由已掌握内容计算，不用 stage counter | DeepTutor 对照 |
 | 掌握度 | 事实（`mastery_attempts`）→ 估计（`learning.contract`）→ 调度（SM-2 只写 `next_review`）；保留 SM-2 是刻意的 | E6.2（2026-11-05） |
-| D-WIKI Wiki 边界 | ① 旧 Wiki 数据只读保留（文件树隐藏、不进检索）② 允许新生成，但只作为高级维护入口（对话 `/wiki plan` · `/wiki update` · `/wiki generate` 与设置页），不进一级导航 ③ Wiki 编排底座继续服务 AI 资料整理 ④ Wiki 页**不能**作为回答或出题证据——证据只认 `rag_search` 原文（`collection="material"`，预检索同口径） | 路线评审 §4.2 四问；2026-11-11 负责人确认 |
+| D-WIKI Wiki & CLI 退役 | ① 交互式 CLI REPL 与 Wiki 生成/维护链路（`/wiki/*`、`/wiki plan` 等）已于 `f53d7c2` 正式退役，仅保留 `agent.py web` 与 `agent.py library` 管理子命令 ② 概念提取迁至 `graph/extractor.py` 继续服务知识地图 ③ 用户磁盘上若遗留旧 `wiki/` 文件只读保留（文件树隐藏、不进检索），绝不作为回答或出题证据 | 2026-12-25 负责人拍板打包前减法瘦身 |
 | 引用 | 确定性标签 `[Sxxxxxx]` + 运行时门禁只核对「引用真实」；「引用支持结论」单列 EVID-02，结果只作风险信号 | EVID-01（2026-11-11） |
 | 动效 | 三档 token + 两条缓动 + 三档 spring；Motion 受限使用（复杂弹窗 / 抽屉 / 消息出现 / 布局变化 / 拖拽），`LazyMotion` + `m` 按需加载 | `DESIGN.md` §11 |
 | 测试政策 | 风险驱动分层；LLM 单缝 `ScriptedProvider`；真实后端闭环门禁只替换模型；浏览器只留冒烟与稳定流程 | `tests/README.md` |

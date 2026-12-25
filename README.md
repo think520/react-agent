@@ -113,9 +113,9 @@ flowchart LR
 | 有证据边界的对话 | 调用资料检索、知识地图、个人知识、练习和学习工具 | 区分本地资料、网页来源、AI 补充和待核实内容 |
 | 本地 RAG | SQLite FTS5 中文检索，可选 Qdrant 向量索引和 RRF 混合检索 | 没有可用 embedding 时自动降级为 FTS-only，并把状态交给界面 |
 | 练习与复习 | 单选、判断、简答、自动批改、错题变式、掌握度和间隔复习 | 题目来源确定性保存，模型不能自行伪造来源 |
-| 知识地图与个人知识 | 管理已确认概念、关系、证据；「笔记」一级入口记录个人思考，可关联资料并双向回溯 | 候选概念和记忆写入都经过明确的用户边界；个人笔记永不进入概念图谱 |
-| 整库备份与恢复 | 在设置页一键创建整库 ZIP 备份（SQLite 在线快照 + SHA-256 校验），支持异地干净目录恢复与失败自动回滚 | 默认不导出 `provider.json`（API 密钥）与本地 `.env`，不覆盖非空目标目录 |
-| 扩展能力 | 支持 Skills、MCP、Wiki 整理、离线体验课和多个 LLM Provider | MCP 默认关闭，联网研究需要用户授权 |
+| 知识地图与个人笔记 | 管理已确认概念、关系、证据；「笔记」一级入口支持分栏 KaTeX 编辑、单篇导出 `.md`，以及多张手写照片 VLM + DeepSeek OCR 双引擎防脑补（`[模糊]` 标红跳转）校对与原图留存 | 候选概念和记忆写入都经过明确的用户边界；个人笔记单篇上限 20,000 字，永不进入概念图谱或冒充教材原文 |
+| 整库备份与恢复 | 在设置页一键创建整库 ZIP 备份（SQLite 在线快照 + 手写原图附件 + SHA-256 校验），支持异地干净目录恢复与失败自动回滚 | 默认不导出 `provider.json`（API 密钥）与本地 `.env`，不覆盖非空目标目录 |
+| 扩展能力 | 支持 5 套内置桌面学习 Skills（含按需只读加载）、MCP、离线体验课和多个 LLM Provider | MCP 默认关闭，联网研究与云端 OCR/视觉识字均须用户显式确认 |
 
 <details>
 <summary><strong>查看实现细节</strong></summary>
@@ -135,16 +135,15 @@ flowchart LR
 - 知识地图使用 SQLite 保存已确认概念、关系、证据、候选和节点位置。
 - 候选概念必须经过用户确认、拒绝或标记后，才会进入正式图谱。
 - 个人知识使用结构化 SQLite，支持全局知识和资料库知识、候选确认、编辑、删除、导出和旧记忆迁移。
-- 个人笔记（`/notes`）是一级入口；笔记可关联资料（`references`），阅读原文时能看到相关笔记，笔记永不进入概念图谱。
+- 个人笔记（`/notes`）是一级入口，单篇支持高达 20,000 字；支持编辑/分栏/预览三态 KaTeX 渲染、一键导出 `.md`、从笔记生成练习，以及导入 `.md`/`.txt`/手写照片（最多 6 张合并）/扫描 PDF（优先走视觉模型防脑补转录并标出 `[模糊]`，或走 DeepSeek OCR，原图私有留存供看图复核公式与随时回看）；笔记可关联资料，永不进入概念图谱。
 
 ### 对话与扩展
 
-- Chat 使用 ReAct Agent 调用资料检索、知识地图、个人知识、练习和学习工具。
+- Chat 使用 ReAct Agent 调用资料检索、知识地图、个人知识、练习和学习工具；回答支持全站离线 KaTeX 公式渲染、一键「记到笔记」及点击引用徽标右侧页内分栏预览原文。
 - 流式回答通过 SSE 传递状态、引用和结构化 artifact；界面只展示整理后的过程摘要。
 - 本地资料不足时，联网研究需要经过用户授权；候选来源可以选择后保存为网页证据快照。
-- Wiki 整理先生成 focus 和计划，用户确认后才写入，不是默认 RAG 的中间层。
-- Skills 从 `skills/*/SKILL.md` 加载；当前 Web runtime 暴露 `course-learning`、`exam-prep`、`study-loop`、`socratic-persona`（校验：2026-10-28，web/backend/capabilities.py:3-9）。
-- Provider 统一为 `LLMProvider` 契约，内置 DeepSeek、MiniMax、OpenAI 和多个 OpenAI-compatible 配置。
+- Skills 从 `skills/*/SKILL.md` 按需只读加载（`load_skill`）；当前内置 `course-learning`、`deep-reading`、`exam-prep`、`study-loop`、`socratic-persona`。
+- Provider 统一为 `LLMProvider` 契约，内置 DeepSeek、MiniMax、OpenAI 和多个 OpenAI-compatible 配置，并具备自动多模态视觉能力检测。
 
 </details>
 
@@ -164,7 +163,7 @@ flowchart TB
     SERVICES -.-> VECTOR
 ```
 
-CLI 和 Web 使用同一套服务层。Web 只负责页面状态、流式事件和交互，核心业务逻辑不复制到前端。
+Web 前端只负责页面状态、流式事件和交互，核心业务逻辑统一收口在 Python 服务层，不复制到前端。
 
 <a id="quick-start"></a>
 
@@ -262,9 +261,9 @@ python agent.py library list
 | --- | --- | --- |
 | 原始资料与 RAG | 资料库文件 + `knowledge.db`，可选 Qdrant | 原始资料是回答和练习的事实来源 |
 | 知识地图 | `concept_graph.db` | 只包含已审查概念、关系和证据 |
-| 个人知识 | 全局 personal-knowledge SQLite + 资料库 SQLite | 按全局/资料库隔离，写入需要确认边界 |
+| 个人知识与手写笔记 | 全局 personal-knowledge SQLite + 资料库 SQLite + `note_assets/` | 按全局/资料库隔离，写入需要确认边界，原图随整库备份迁移且删笔记时同步清理 |
 | 练习与掌握度 | quiz / learning SQLite | 错题、掌握度和复习不依赖自然语言 memory |
-| Wiki | 资料库 `wiki/` 和 `.bobodan/` 检查点 | 高级维护能力，不作为默认回答证据 |
+| 历史 Wiki 文件 | 资料库磁盘上的旧 `wiki/`（若有） | Wiki 生成与维护已退役；磁盘旧文件只读保留且绝不参与回答或出题证据 |
 | 应用数据 | `~/.bobodan`（`BOBODAN_HOME` 可覆盖） | 个人知识库、资料库注册表、用量账本；日志在 `%LOCALAPPDATA%\Bobodan\logs` |
 
 - `.env`、数据库、会话和资料文件属于本地运行数据，不应提交到 Git。
@@ -273,34 +272,20 @@ python agent.py library list
 
 <a id="cli"></a>
 
-## CLI
+## 命令行管理子命令
 
-直接启动交互式终端：
+交互式终端 REPL 已随桌面化路线退役；`agent.py` 当前保留本地 Web 启动与独立资料库管理子命令：
 
 ```powershell
-python agent.py
-python agent.py --session-id my-session
-python agent.py -v
+# 启动单进程本地 Web
+python agent.py web [--host 127.0.0.1] [--port 8000] [--no-browser]
+
+# 管理独立资料库
+python agent.py library init <path> [--name "我的学习库"]
+python agent.py library init --default
+python agent.py library sync <path>
+python agent.py library list
 ```
-
-<details>
-<summary><strong>查看常用命令</strong></summary>
-
-| 命令 | 用途 |
-| --- | --- |
-| `/kb sync/status/search/graph/reset` | 同步、检索和维护 RAG 知识库 |
-| `/quiz generate/start/wrong/weak/stats` | 生成练习、答题、错题和统计 |
-| `/learning plan/progress/review/mark/plans/today` | 学习计划、掌握度和今日复习 |
-| `/memory list/show/search/forget/legacy/review/stats` | 管理个人知识和旧记忆迁移 |
-| `/wiki init/lint/status` | Wiki 初始化与只读健康检查 |
-| `/model/list/use` | 查看或切换 Provider |
-| `/session list/save/resume/load` | 会话管理 |
-| `/mcp status/restart/tools/reload` | MCP 管理 |
-| `/specialists status/tools` | specialist 状态和工具集 |
-
-以上是 CLI 命令。聊天侧另有 `/wiki plan`、`/wiki update`（在 Web 对话里发起 Wiki 计划与增量更新，不是 CLI 命令）；CLI 的 `/wiki init/lint/status` 只做本地目录初始化与只读健康检查（校验：2026-10-28，cli/repl.py:100-102、web/frontend/src/lib/commandRouter.ts:21-26）。
-
-</details>
 
 <a id="project-structure"></a>
 
@@ -310,27 +295,26 @@ python agent.py -v
 <summary><strong>展开目录说明</strong></summary>
 
 ```text
-agent.py             CLI 入口
+agent.py             启动入口（web / library 子命令）
 agents/              specialist Agent 配置、prompt 与运行
-cli/                 交互式 REPL、诊断和本地 Web 启动
-core/                AgentLoop、Session、SQLite、Skills 和运行时工具
-providers/           LLM Provider 与统一错误契约
-rag/                 多格式解析、切分、SQLite/Qdrant 检索与引用
-graph/               已审查概念图谱 SQLite
+cli/                 本地 Web 启动与独立资料库管理命令
+core/                AgentLoop、Session、SQLite、Skills、KV 缓存与压缩
+providers/           LLM Provider、多模态能力检测与统一错误契约
+rag/                 多格式解析（含图检测）、切分、DeepSeek OCR、SQLite/Qdrant 检索与引用
+graph/               已审查概念图谱 SQLite 与概念提取器（extractor.py）
 knowledge/           资料库路径、清单、文档与导入报告
-memory/              个人知识存储和旧记忆只读适配
+memory/              个人知识存储、note_assets 手写原图附件与旧记忆只读适配
 note/                开发与测试用 Obsidian vault 样例（不是用户资料）
-quiz/ learning/      出题、批改、掌握度与间隔复习
-service/             CLI 与 Web 共用的业务服务
+quiz/ learning/      出题、题库、批改、掌握度与间隔复习
+service/             统一业务服务层（含 note_import_service、backup_service 等）
 web/backend/         FastAPI 路由、SSE 和错误信封
-web/frontend/        React + TypeScript + Vite 界面
-wiki/                Wiki 提取、计划、恢复和健康检查
+web/frontend/        React 19 + TypeScript + Vite 界面（含离线 KaTeX）
 research/            联网搜索、来源读取和快照
 mcp_client/          MCP 连接、工具目录和事件循环
 obsidian/            Obsidian 资料解析与同步适配
-skills/              可加载的学习 Skill
-tools/               Agent 工具（检索、出题、题库、ask_user 等）
-scripts/             开发脚本（dev.py、图标、许可证检查）
+skills/              按需只读加载的学习 Skill
+tools/               Agent 工具（检索、出题、题库、load_skill、ask_user 等）
+scripts/             开发与门禁脚本（quality.ps1、check_architecture.py 等）
 tests/               Python 测试
 docs/                产品指南、设计规范和专项设计
 ```

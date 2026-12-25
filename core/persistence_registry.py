@@ -209,3 +209,14 @@ STORES: dict[str, dict[str, Any]] = {
         "purpose": "LEGACY concept graph; read for migration preview, archived after import",
     },
 }
+
+# Persistent non-DB directories included in full-library / global backups.
+ASSET_DIRECTORIES: dict[str, dict[str, Any]] = {
+    "note_assets": {
+        "owner": "memory/personal_store.py",
+        "scope": "library_and_global",
+        "format": "directory",
+        "rebuildable": False,
+        "purpose": "Original handwritten note photos persisted alongside personal notes (backed up via BackupService)",
+    },
+}

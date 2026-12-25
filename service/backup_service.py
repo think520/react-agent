@@ -69,6 +69,7 @@ LIBRARY_META_DIRS = (
     "archive",
     "checkpoints",
     "sources",
+    "note_assets",
 )
 
 GLOBAL_SQLITE_STORES = (
@@ -78,6 +79,10 @@ GLOBAL_SQLITE_STORES = (
 
 GLOBAL_JSON_STORES = (
     "preferences.json",
+)
+
+GLOBAL_META_DIRS = (
+    "note_assets",
 )
 
 EXCLUDED_DISCLOSURE: list[dict[str, str]] = [
@@ -410,6 +415,9 @@ class BackupService:
             for name in (*GLOBAL_SQLITE_STORES, *GLOBAL_JSON_STORES):
                 if (self.home / name).is_file():
                     global_items.append(name)
+            for dirname in GLOBAL_META_DIRS:
+                if (self.home / dirname).is_dir():
+                    global_items.append(f"{dirname}/")
 
         counts = {
             "materials": _count_sqlite_rows(store_dir / "knowledge.db", "documents"),
@@ -516,6 +524,11 @@ class BackupService:
                     if src_json.is_file():
                         shutil.copy2(src_json, global_stage / json_name)
                         global_items.append(json_name)
+                for dirname in GLOBAL_META_DIRS:
+                    src_dir = self.home / dirname
+                    if src_dir.is_dir():
+                        _copy_tree_filtered(src_dir, global_stage / dirname)
+                        global_items.append(f"{dirname}/")
 
             # 6. Compute SHA-256 checksums for every file to archive
             file_entries: list[dict[str, Any]] = []
@@ -787,6 +800,7 @@ class BackupService:
 
         global_files = (*GLOBAL_SQLITE_STORES, *GLOBAL_JSON_STORES)
         global_snapshots: dict[str, Path | None] = {}
+        global_dir_snapshots: dict[str, Path | None] = {}
         apply_global = bool(restore_global and verified.get("includes_global"))
         if apply_global:
             for name in global_files:
@@ -800,6 +814,14 @@ class BackupService:
                     global_snapshots[name] = snap
                 else:
                     global_snapshots[name] = None
+            for dirname in GLOBAL_META_DIRS:
+                src_dir = self.home / dirname
+                if src_dir.is_dir():
+                    snap_dir = rollback_dir / f"global-dir-{dirname}"
+                    _copy_tree_filtered(src_dir, snap_dir)
+                    global_dir_snapshots[dirname] = snap_dir
+                else:
+                    global_dir_snapshots[dirname] = None
 
         target_existed_empty = target.exists()
         moved_to_target = False
@@ -870,6 +892,14 @@ class BackupService:
                                 is_sqlite=(name in GLOBAL_SQLITE_STORES),
                             )
                             restored_global.append(name)
+                    for dirname in GLOBAL_META_DIRS:
+                        staged_dir = staged_global / dirname
+                        if staged_dir.is_dir():
+                            dst_dir = self.home / dirname
+                            if dst_dir.exists():
+                                shutil.rmtree(dst_dir, ignore_errors=True)
+                            _copy_tree_filtered(staged_dir, dst_dir)
+                            restored_global.append(f"{dirname}/")
 
             if _fault_hook is not None:
                 _fault_hook("after_global_write")
@@ -939,6 +969,12 @@ class BackupService:
                             dst.unlink()
                         except OSError:
                             pass
+                for dirname, snap_dir in global_dir_snapshots.items():
+                    dst_dir = self.home / dirname
+                    if dst_dir.exists():
+                        shutil.rmtree(dst_dir, ignore_errors=True)
+                    if snap_dir is not None and snap_dir.is_dir():
+                        _copy_tree_filtered(snap_dir, dst_dir)
 
             if registry_existed and registry_snapshot.is_file():
                 _atomic_copy_file(registry_snapshot, registry_path)

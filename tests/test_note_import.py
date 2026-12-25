@@ -375,3 +375,43 @@ def test_memory_router_note_transcribe_assets_long_note_and_export_roundtrip(not
     assert del_resp.status_code == 200
     after_del = note_api_client.get(f"/api/memory/note-assets/{asset['asset_id']}/raw?scope=library")
     assert after_del.status_code == 404
+
+
+def test_backup_and_restore_preserves_handwritten_note_assets(tmp_path):
+    from service.backup_service import BackupService
+    from service.library_service import LibraryService
+
+    home = tmp_path / "home"
+    src_lib = tmp_path / "src-library"
+    dst_lib = tmp_path / "dst-library"
+    home.mkdir()
+    src_lib.mkdir()
+    LibraryService(home=str(home)).initialize(str(src_lib), name="原图备份库")
+
+    store = PersonalKnowledgeStore(str(src_lib), home=str(home))
+    try:
+        png = _make_png(1100, 850)
+        asset = store.save_note_asset(scope="library", filename="hw.png", content=png, mime_type="image/png")
+        store.create_item(
+            scope="library",
+            kind="course_insight",
+            title="备份手写笔记",
+            content="含原图附件。",
+            assets=[asset],
+        )
+    finally:
+        store.close()
+
+    backup_svc = BackupService(home=str(home))
+    created = backup_svc.create_backup(str(src_lib), include_global=False)
+    assert created["ok"] is True
+
+    restored = backup_svc.restore_backup(created["archive_path"], str(dst_lib), restore_global=False)
+    assert restored["ok"] is True
+
+    restored_store = PersonalKnowledgeStore(str(dst_lib), home=str(home))
+    try:
+        loaded = restored_store.read_note_asset(asset["asset_id"], scope="library")
+        assert loaded == (png, "image/png")
+    finally:
+        restored_store.close()
