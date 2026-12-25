@@ -9,6 +9,7 @@ import type { AppOutletContext } from "../components/AppShell";
 import { IconButton, LoadingState } from "../components/common";
 import { ModelSelect } from "../components/ModelSelect";
 import { DropdownSelect } from "../components/DropdownSelect";
+import { ProjectSwitcher } from "../components/ProjectSwitcher";
 import { AskUserCard } from "../components/artifacts/AskUserCard";
 import {} from "../components/RetrievalDegradedNotice";
 import { KnowledgeContextCard } from "../components/artifacts/KnowledgeContextCard";
@@ -31,8 +32,8 @@ import {} from "../lib/settingsIntent";
 import { useHandoffStore } from "../stores/handoffStore";
 import { isOcrCapableFile, MAX_CHAT_ATTACHMENTS, prepareChatAttachment } from "../lib/chatAttachments";
 import {
-  setAttachments, setMentionDismissed, setMentionIndex, setMentionTab, setPaletteDismissed, setPaletteIndex,
-  setReferences, setWebOnce, setInlineError, useChatUiStore,
+  setAttachments, setHasUnsentDraft, setMentionDismissed, setMentionIndex, setMentionTab, setPaletteDismissed, setPaletteIndex,
+  setReferences, setStopActiveRun, setWebOnce, setInlineError, useChatUiStore,
 } from "../stores/chatStore";
 import { notifyError, notifyInfo } from "../stores/noticeStore";
 import { useUiStore } from "../stores/uiStore";
@@ -74,7 +75,9 @@ export function ChatPage() {
     clearKnowledgeContext,
     showSourceContext,
     clearDocumentScope,
+    libraries,
     activeLibrary,
+    switchLibrary,
     openLibrarySetup,
     startDocumentImport,
     documentImporting,
@@ -268,7 +271,13 @@ export function ChatPage() {
 
   useEffect(() => {
     localStorage.setItem(`bobodan:draft:${sessionId || "new"}`, draft);
+    setHasUnsentDraft(draft.trim().length > 0);
   }, [draft, sessionId]);
+
+  useEffect(() => () => {
+    setHasUnsentDraft(false);
+    setStopActiveRun(null);
+  }, []);
 
   useEffect(() => {
     try {
@@ -340,6 +349,10 @@ export function ChatPage() {
     // Alma ux1NaturalGuard: 350ms mouse cooldown after natural completion so accidental Stop click won't fire Send.
     sendGuardUntilRef.current = Math.max(sendGuardUntilRef.current, Date.now() + 350);
   }, []);
+
+  useEffect(() => {
+    setStopActiveRun(stopGeneration);
+  }, [stopGeneration]);
 
   function startPreviewResize(event: React.MouseEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -1141,6 +1154,14 @@ export function ChatPage() {
               </div>
             )}
           </div>
+          <ProjectSwitcher
+            variant="composer"
+            libraries={libraries}
+            activeLibrary={activeLibrary}
+            onSwitch={switchLibrary}
+            onOpenSetup={openLibrarySetup}
+            disabled={!libraryReady}
+          />
           <button
             type="button"
             className={`composer-toggle-btn${webOnce ? " web-on" : ""}`}

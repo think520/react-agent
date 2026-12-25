@@ -10,11 +10,14 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { useAppearanceSync } from "../hooks/useAppearanceSync";
 import { toErrorMessage } from "../lib/errors";
 import { notifyError } from "../stores/noticeStore";
+import { resetChatUiState, useChatUiStore } from "../stores/chatStore";
 import { useUiStore } from "../stores/uiStore";
+import { useConfirm } from "../ui/Modal";
 import type { ActivePracticeSummary, Attribution, ChatSessionSummary, DataLoadStatus, DocumentSummary, KnowledgeContext, LibraryMigrationPreview, LibrarySummary, ReviewQueue, SettingsSummary } from "../types";
 import { IconBox, IconButton } from "./common";
 import { CommandPalette, recordRecentSession } from "./CommandPalette";
 import { OnboardingDialog } from "./OnboardingDialog";
+import { ProjectSwitcher } from "./ProjectSwitcher";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { LibrarySetupDialog } from "./LibrarySetupDialog";
 import { SettingsDialog, SettingsUnavailableDialog } from "./SettingsDialog";
@@ -47,6 +50,7 @@ export function AppShell() {
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [libraries, setLibraries] = useState<LibrarySummary[]>([]);
   const [activeLibrary, setActiveLibrary] = useState<LibrarySummary | null>(null);
+  const { confirm, confirmElement } = useConfirm();
   // E8：留下这次"需要处理"的文件对象，才能提供真正的重试（而不是假按钮）。
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -277,6 +281,13 @@ export function AppShell() {
 
   async function createLibrary(name: string, parentPath: string) {
     const library = await api.createLibrary(name, parentPath);
+    resetForLibrarySwitch();
+    resetChatUiState();
+    setConceptDetailId(null);
+    setKnowledgeContext(null);
+    setSourceContext(null);
+    setLastChatSession(null);
+    clearDocumentScope();
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
     const registry = await api.libraries();
@@ -287,6 +298,13 @@ export function AppShell() {
 
   async function openExistingLibrary(path: string) {
     const library = await api.openLibrary(path);
+    resetForLibrarySwitch();
+    resetChatUiState();
+    setConceptDetailId(null);
+    setKnowledgeContext(null);
+    setSourceContext(null);
+    setLastChatSession(null);
+    clearDocumentScope();
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
     const registry = await api.libraries();
@@ -300,6 +318,12 @@ export function AppShell() {
 
   async function migrateLibrary(name: string, path: string) {
     const result = await api.migrateLibrary(path, name);
+    resetForLibrarySwitch();
+    resetChatUiState();
+    setConceptDetailId(null);
+    setKnowledgeContext(null);
+    setSourceContext(null);
+    setLastChatSession(null);
     setActiveLibraryId(result.library.library_id);
     setActiveLibrary(result.library);
     clearDocumentScope();
@@ -311,18 +335,50 @@ export function AppShell() {
 
   async function switchLibrary(libraryId: string) {
     if (libraryId === activeLibrary?.library_id) return;
+    const target = libraries.find((item) => item.library_id === libraryId);
+    if (section === "chat") {
+      const chatState = useChatUiStore.getState();
+      if (chatState.sending || chatState.hasUnsentDraft || chatState.attachments.length > 0) {
+        const confirmed = await confirm({
+          title: `切换到「${target?.name || "目标学习项目"}」？`,
+          detail: chatState.sending
+            ? "当前仍在生成回答，切换项目会停止当前生成并开启目标项目的新对话。"
+            : "当前输入框还有未发送的内容或附件，切换项目会放弃本条草稿并开启目标项目的新对话。",
+          confirmLabel: "切换并开启新对话",
+          cancelLabel: "留在当前项目",
+        });
+        if (!confirmed) return;
+        if (chatState.sending) chatState.stopActiveRun?.();
+        localStorage.removeItem("bobodan:draft:new");
+        if (params.sessionId) localStorage.removeItem(`bobodan:draft:${params.sessionId}`);
+      }
+    }
     // W1 E1：导入报告、通知与"可重试文件"都属于**上一个**资料库 —— 不清就会串库
     // （上一库的失败清单还挂着，点「重试这 N 份」会导进新库）。
     resetForLibrarySwitch();
+    resetChatUiState();
     setConceptDetailId(null);
     setKnowledgeContext(null);
     setSourceContext(null);
     setLastChatSession(null);
+    setSessions([]);
+    setDocuments([]);
+    setLoadingSessions(true);
     const library = await api.activateLibrary(libraryId);
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
+    setLibraries((current) => current.map((item) => ({
+      ...item,
+      active: item.library_id === library.library_id,
+    })));
     clearDocumentScope();
-    navigate("/chat");
+    if (section === "chat") {
+      navigate("/chat");
+    } else if (location.pathname.startsWith("/library/read/")) {
+      navigate("/library");
+    } else if (section === "practice" && location.pathname !== "/practice" && location.pathname !== "/practice/bank") {
+      navigate("/practice");
+    }
     await loadScopedData();
   }
 
@@ -549,8 +605,14 @@ export function AppShell() {
           refreshSessions={refreshSessions}
         />
         <div className="profile-row">
-          <span className="profile-avatar">库</span>
-          <span><strong>{activeLibrary?.name || "尚未选择资料库"}</strong><small>{settings?.default_provider || "等待连接 AI"}</small></span>
+          <ProjectSwitcher
+            variant="sidebar"
+            libraries={libraries}
+            activeLibrary={activeLibrary}
+            subtitle={settings?.default_provider || "等待连接 AI"}
+            onSwitch={switchLibrary}
+            onOpenSetup={openLibrarySetup}
+          />
           <IconButton label="键盘快捷键" title="键盘快捷键（?）" onClick={() => setShortcutsOpen(true)}><Keyboard size={17} /></IconButton>
           <button ref={settingsButtonRef} className="icon-button" aria-label="打开设置" title="打开设置" onClick={() => openSettings()}><Settings size={17} /></button>
         </div>
@@ -584,7 +646,7 @@ export function AppShell() {
           </button>
           <IconButton label="学习上下文" className="context-button" onClick={() => setContextOpen(true)}><PanelRight size={18} /></IconButton>
         </header>
-        <Outlet context={outletContext} />
+        <Outlet key={activeLibrary?.library_id || "none"} context={outletContext} />
       </main>
       <ContextPanel view={contextPanelView} />
       {!leftOpen && <div className="panel-hover-edge left" onMouseEnter={() => schedulePreview("left", true)} onMouseLeave={() => schedulePreview("left", false)} />}
@@ -664,6 +726,7 @@ export function AppShell() {
         onClose={() => setCommandPaletteOpen(false)}
       />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {confirmElement}
       <NoticeCenter />
     </div>
   );

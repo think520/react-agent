@@ -14,6 +14,8 @@ const emptySelections: Record<string, string[]> = {};
 
 export interface ChatUiState {
   sending: boolean;
+  hasUnsentDraft: boolean;
+  stopActiveRun: (() => void) | null;
   practiceStarting: string;
   inlineError: string;
   paletteIndex: number;
@@ -29,6 +31,8 @@ export interface ChatUiState {
 
 const initialState: ChatUiState = {
   sending: false,
+  hasUnsentDraft: false,
+  stopActiveRun: null,
   practiceStarting: "",
   inlineError: "",
   paletteIndex: 0,
@@ -56,6 +60,8 @@ function apply<T>(value: Updater<T>, current: T): T {
 }
 
 export const setSending = (value: Updater<boolean>) => useChatUiStore.setState((state) => ({ sending: apply(value, state.sending) }));
+export const setHasUnsentDraft = (value: Updater<boolean>) => useChatUiStore.setState((state) => ({ hasUnsentDraft: apply(value, state.hasUnsentDraft) }));
+export const setStopActiveRun = (fn: (() => void) | null) => useChatUiStore.setState({ stopActiveRun: fn });
 export const setPracticeStarting = (value: Updater<string>) => useChatUiStore.setState((state) => ({ practiceStarting: apply(value, state.practiceStarting) }));
 export const setInlineError = (value: Updater<string>) => useChatUiStore.setState((state) => ({ inlineError: apply(value, state.inlineError) }));
 export const setPaletteIndex = (value: Updater<number>) => useChatUiStore.setState((state) => ({ paletteIndex: apply(value, state.paletteIndex) }));
