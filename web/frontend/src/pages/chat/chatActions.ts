@@ -555,6 +555,8 @@ export function createChatActions(ctx: ChatActionContext) {
 
   function openReference(reference: ChatReference) {
     if (reference.type === "session") navigate(`/chat/${reference.id}`);
+    else if (reference.type === "note") navigate("/notes");
+    else if (reference.type === "mistake") navigate("/practice/bank");
     else navigate(readerLocation({ document_id: reference.id, collection: reference.collection }) || "/library");
   }
 

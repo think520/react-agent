@@ -1,6 +1,6 @@
 import { readerLocation } from "../lib/documentLinks";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
-import { ArrowUp, BookmarkPlus, Command, ExternalLink, FileText, Globe2, ImagePlus, Library, MessageCircle, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
+import { ArrowUp, BookmarkPlus, CircleAlert, Command, ExternalLink, FileText, Globe2, ImagePlus, Library, MessageCircle, NotebookPen, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 
 import { createChatActions } from "./chat/chatActions";
@@ -26,7 +26,7 @@ import { api } from "../lib/api";
 import { errorCodeOf, errorHint, userMessageFor } from "../lib/errorHints";
 import {} from "../lib/commandRouter";
 import {} from "../lib/errors";
-import { parseMentionDraft } from "../lib/mention";
+import { MENTION_TABS, parseMentionDraft, type MentionTab } from "../lib/mention";
 import {} from "../lib/settingsIntent";
 import { useHandoffStore } from "../stores/handoffStore";
 import { isOcrCapableFile, MAX_CHAT_ATTACHMENTS, prepareChatAttachment } from "../lib/chatAttachments";
@@ -36,7 +36,7 @@ import {
 } from "../stores/chatStore";
 import { notifyError, notifyInfo } from "../stores/noticeStore";
 import { useUiStore } from "../stores/uiStore";
-import type { ChatArtifact, ChatAttachment, KnowledgeContextArtifact, OcrCapabilityStatus, SourceRef } from "../types";
+import type { ChatArtifact, ChatAttachment, KnowledgeContextArtifact, OcrCapabilityStatus, PersonalKnowledgeItem, QuestionBankItem, SourceRef } from "../types";
 
 const LazyDocumentReader = lazy(() =>
   import("../components/DocumentReader").then((module) => ({ default: module.DocumentReader })),
@@ -191,6 +191,9 @@ export function ChatPage() {
   const toggleStrictDocumentScope = useUiStore((state) => state.toggleStrictDocumentScope);
   const webSelections = useChatUiStore((state) => state.webSelections);
   const [referenceDocuments, setReferenceDocuments] = useState(documents);
+  const [referenceNotes, setReferenceNotes] = useState<PersonalKnowledgeItem[]>([]);
+  const [referenceMistakes, setReferenceMistakes] = useState<QuestionBankItem[]>([]);
+  const mentionObjectsLoadedRef = useRef<string | null>(null);
   const mentionTab = useChatUiStore((state) => state.mentionTab);
   const mentionIndex = useChatUiStore((state) => state.mentionIndex);
   const mentionDismissed = useChatUiStore((state) => state.mentionDismissed);
@@ -254,8 +257,12 @@ export function ChatPage() {
   useEffect(() => {
     if (!activeLibrary) {
       setReferenceDocuments([]);
+      setReferenceNotes([]);
+      setReferenceMistakes([]);
+      mentionObjectsLoadedRef.current = null;
       return;
     }
+    mentionObjectsLoadedRef.current = null;
     void api.documents("all").then(setReferenceDocuments).catch(() => setReferenceDocuments(documents));
   }, [activeLibrary, documents]);
 
@@ -487,28 +494,79 @@ export function ChatPage() {
   const paletteOpen = !paletteDismissed && filteredSlashItems.length > 0;
 
   const mention = parseMentionDraft(draft);
+  const mentionActive = Boolean(mention);
   const rawMentionQuery = mention?.raw || "";
   const mentionQuery = mention?.query || "";
-  const effectiveMentionTab = mention?.forcedTab || mentionTab;
-  const mentionItems = effectiveMentionTab === "document"
+  const effectiveMentionTab: MentionTab = mention?.forcedTab || mentionTab;
+
+  // Lazy-load personal notes & wrong questions when the @ mention palette opens in the active library.
+  useEffect(() => {
+    if (!mentionActive || !activeLibrary) return;
+    if (mentionObjectsLoadedRef.current === activeLibrary.library_id) return;
+    mentionObjectsLoadedRef.current = activeLibrary.library_id;
+    let cancelled = false;
+    void api.memoryKnowledge("all", "")
+      .then((res) => { if (!cancelled) setReferenceNotes(res.items || []); })
+      .catch(() => { if (!cancelled) setReferenceNotes([]); });
+    void api.questionBank({ state: "incorrect", limit: 30 })
+      .then((res) => { if (!cancelled) setReferenceMistakes(res.items || []); })
+      .catch(() => { if (!cancelled) setReferenceMistakes([]); });
+    return () => { cancelled = true; };
+  }, [mentionActive, activeLibrary]);
+
+  type MentionCandidate = {
+    type: MentionTab;
+    id: string;
+    title: string;
+    subtitle: string;
+    collection?: "material" | "wiki";
+  };
+
+  const mentionItems: MentionCandidate[] = effectiveMentionTab === "document"
     ? referenceDocuments.filter((document) => !mentionQuery || `${document.title} ${document.source}`.toLocaleLowerCase().includes(mentionQuery)).slice(0, 12).map((document) => ({
-        type: "document" as const,
+        type: "document",
         id: document.document_id,
         title: document.title || document.source,
         collection: document.collection,
         subtitle: document.collection === "wiki" ? "AI 整理 Wiki" : document.course || document.kind || "本地资料",
       }))
-    : sessions.filter((session) => session.chat_session_id !== sessionId && (!mentionQuery || session.name.toLocaleLowerCase().includes(mentionQuery))).slice(0, 12).map((session) => ({
-        type: "session" as const,
-        id: session.chat_session_id,
-        title: session.name || "未命名会话",
-        subtitle: new Date(session.last_active).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }),
-      }));
-  const mentionOpen = Boolean(mention) && !mentionDismissed && mentionItems.length > 0;
+    : effectiveMentionTab === "note"
+      ? referenceNotes.filter((note) => !mentionQuery || `${note.title} ${note.content}`.toLocaleLowerCase().includes(mentionQuery)).slice(0, 12).map((note) => ({
+          type: "note",
+          id: note.id,
+          title: note.title || "未命名笔记",
+          subtitle: note.scope === "global" ? "全局笔记" : "当前资料库笔记",
+        }))
+      : effectiveMentionTab === "mistake"
+        ? referenceMistakes.filter((item) => !mentionQuery || `${item.question} ${(item.concepts || []).join(" ")}`.toLocaleLowerCase().includes(mentionQuery)).slice(0, 12).map((item) => {
+            const cleanTitle = item.question.replace(/\s+/g, " ").trim();
+            return {
+              type: "mistake",
+              id: String(item.id),
+              title: cleanTitle.length > 48 ? `${cleanTitle.slice(0, 48)}…` : cleanTitle,
+              subtitle: item.concepts?.length ? item.concepts.slice(0, 2).join(" · ") : (item.type_label || "错题"),
+            };
+          })
+        : sessions.filter((session) => session.chat_session_id !== sessionId && (!mentionQuery || session.name.toLocaleLowerCase().includes(mentionQuery))).slice(0, 12).map((session) => ({
+            type: "session",
+            id: session.chat_session_id,
+            title: session.name || "未命名会话",
+            subtitle: new Date(session.last_active).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+          }));
+  const hasAnyMentionSource = referenceDocuments.length > 0 || referenceNotes.length > 0 || referenceMistakes.length > 0 || sessions.some((session) => session.chat_session_id !== sessionId);
+  const mentionOpen = mentionActive && !mentionDismissed && (mentionItems.length > 0 || Boolean(mention?.forcedTab) || (effectiveMentionTab !== "document" && hasAnyMentionSource));
 
-  function chooseMention(item: (typeof mentionItems)[number]) {
+  function chooseMention(item: MentionCandidate) {
     if (item.type === "session" && references.filter((reference) => reference.type === "session").length >= 3) {
       setError("每条消息最多引用 3 个历史会话。" );
+      return;
+    }
+    if (item.type === "note" && references.filter((reference) => reference.type === "note").length >= 4) {
+      setError("每条消息最多引用 4 条笔记。" );
+      return;
+    }
+    if (item.type === "mistake" && references.filter((reference) => reference.type === "mistake").length >= 4) {
+      setError("每条消息最多引用 4 道错题。" );
       return;
     }
     if (item.type === "document" && references.filter((reference) => reference.type === "document").length >= 8) {
@@ -517,18 +575,18 @@ export function ChatPage() {
     }
     setReferences((current) => current.some((reference) => reference.type === item.type && reference.id === item.id)
       ? current
-      : [...current, { type: item.type, id: item.id, title: item.title, ...(item.type === "document" ? { collection: item.collection } : {}) }].slice(0, 8));
+      : [...current, { type: item.type, id: item.id, title: item.title, ...(item.type === "document" ? { collection: item.collection } : {}) }].slice(0, 12));
     setDraft((current) => current.replace(/@[^\s@]*$/, "").replace(/\s+$/, ""));
     setMentionDismissed(true);
     setMentionIndex(0);
     requestAnimationFrame(() => inputRef.current?.focus());
   }
 
-  function switchMentionTab(tab: "document" | "session") {
+  function switchMentionTab(tab: MentionTab) {
     setMentionTab(tab);
     setMentionIndex(0);
-    if (rawMentionQuery === "资料" || rawMentionQuery === "会话") {
-      setDraft((current) => current.replace(/@(?:资料|会话)$/, "@"));
+    if (rawMentionQuery === "资料" || rawMentionQuery === "笔记" || rawMentionQuery === "错题" || rawMentionQuery === "会话") {
+      setDraft((current) => current.replace(/@(?:资料|笔记|错题|会话)$/, "@"));
     }
   }
 
@@ -757,24 +815,50 @@ export function ChatPage() {
           </button>
         ))}</div>
       </div>}
-      {mentionOpen && <div className="mention-palette" role="listbox" aria-label="引用资料或会话">
-        <div className="mention-tabs" role="tablist"><button type="button" role="tab" aria-selected={effectiveMentionTab === "document"} className={effectiveMentionTab === "document" ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => switchMentionTab("document")}><FileText size={14} />资料</button><button type="button" role="tab" aria-selected={effectiveMentionTab === "session"} className={effectiveMentionTab === "session" ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => switchMentionTab("session")}><MessageCircle size={14} />会话</button><small>Tab 切换 · Enter 引用</small></div>
-        <div className="mention-list">{mentionItems.map((item, index) => {
-          const alreadySelected = references.some((reference) => reference.type === item.type && reference.id === item.id);
-          return <button
-            type="button"
-            role="option"
-            aria-selected={index === mentionIndex}
-            key={`${item.type}:${item.id}`}
-            className={[index === mentionIndex ? "active" : "", alreadySelected ? "selected" : ""].filter(Boolean).join(" ") || undefined}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => chooseMention(item)}
-          >
-            <span>{item.type === "document" ? <FileText size={15} /> : <MessageCircle size={15} />}</span>
-            <div><strong>{item.title}</strong><small>{item.subtitle}</small></div>
-            {alreadySelected && <i className="mention-selected">已引用</i>}
-          </button>;
-        })}</div>
+      {mentionOpen && <div className="mention-palette" role="listbox" aria-label="引用资料、笔记、错题或会话">
+        <div className="mention-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={effectiveMentionTab === "document"} className={effectiveMentionTab === "document" ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => switchMentionTab("document")}><FileText size={14} />资料</button>
+          <button type="button" role="tab" aria-selected={effectiveMentionTab === "note"} className={effectiveMentionTab === "note" ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => switchMentionTab("note")}><NotebookPen size={14} />笔记</button>
+          <button type="button" role="tab" aria-selected={effectiveMentionTab === "mistake"} className={effectiveMentionTab === "mistake" ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => switchMentionTab("mistake")}><CircleAlert size={14} />错题</button>
+          <button type="button" role="tab" aria-selected={effectiveMentionTab === "session"} className={effectiveMentionTab === "session" ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => switchMentionTab("session")}><MessageCircle size={14} />会话</button>
+          <small>Tab 切换 · Enter 引用</small>
+        </div>
+        <div className="mention-list">
+          {mentionItems.length > 0 ? mentionItems.map((item, index) => {
+            const alreadySelected = references.some((reference) => reference.type === item.type && reference.id === item.id);
+            return <button
+              type="button"
+              role="option"
+              aria-selected={index === mentionIndex}
+              key={`${item.type}:${item.id}`}
+              className={[index === mentionIndex ? "active" : "", alreadySelected ? "selected" : ""].filter(Boolean).join(" ") || undefined}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => chooseMention(item)}
+            >
+              <span>
+                {item.type === "document"
+                  ? <FileText size={15} />
+                  : item.type === "note"
+                    ? <NotebookPen size={15} />
+                    : item.type === "mistake"
+                      ? <CircleAlert size={15} />
+                      : <MessageCircle size={15} />}
+              </span>
+              <div><strong>{item.title}</strong><small>{item.subtitle}</small></div>
+              {alreadySelected && <i className="mention-selected">已引用</i>}
+            </button>;
+          }) : (
+            <p className="mention-empty">
+              {effectiveMentionTab === "note"
+                ? "当前暂无可引用的笔记"
+                : effectiveMentionTab === "mistake"
+                  ? "当前暂无可引用的错题"
+                  : effectiveMentionTab === "session"
+                    ? "暂无其他可引用的历史会话"
+                    : "没有匹配的资料"}
+            </p>
+          )}
+        </div>
       </div>}
       {pendingOcrTarget && (
         <section
@@ -904,7 +988,13 @@ export function ChatPage() {
             {references.map((reference) => (
               <span className="composer-att-file is-ref" key={`${reference.type}:${reference.id}`}>
                 <button type="button" className="composer-att-open" onClick={() => openReference(reference)}>
-                  {reference.type === "document" ? <FileText size={12} /> : <MessageCircle size={12} />}
+                  {reference.type === "document"
+                    ? <FileText size={12} />
+                    : reference.type === "note"
+                      ? <NotebookPen size={12} />
+                      : reference.type === "mistake"
+                        ? <CircleAlert size={12} />
+                        : <MessageCircle size={12} />}
                   <span>{reference.title}</span>
                 </button>
                 <button type="button" aria-label={`移除引用 ${reference.title}`} onClick={() => removeReference(reference)}><X size={12} /></button>
@@ -945,7 +1035,7 @@ export function ChatPage() {
           rows={1}
           value={draft}
           disabled={!libraryReady}
-          placeholder={sending ? "正在生成回答… 可继续起草下一条追问（Ctrl+Shift+S 暂存）" : "发消息，/ 调用指令，@ 引用资料，或粘贴图片 / 文件…"}
+          placeholder={sending ? "正在生成回答… 可继续起草下一条追问（Ctrl+Shift+S 暂存）" : "发消息，/ 调用指令，@ 引用资料 / 笔记 / 错题，或粘贴图片 / 文件…"}
           aria-label="消息"
           {...ime.compositionProps}
           onPaste={handlePaste}
@@ -977,22 +1067,23 @@ export function ChatPage() {
               setPaletteDismissed(true);
               return;
             }
-            if (mentionOpen && event.key === "ArrowDown") {
+            if (mentionOpen && event.key === "ArrowDown" && mentionItems.length > 0) {
               event.preventDefault();
               setMentionIndex((current) => (current + 1) % mentionItems.length);
               return;
             }
-            if (mentionOpen && event.key === "ArrowUp") {
+            if (mentionOpen && event.key === "ArrowUp" && mentionItems.length > 0) {
               event.preventDefault();
               setMentionIndex((current) => (current - 1 + mentionItems.length) % mentionItems.length);
               return;
             }
             if (mentionOpen && event.key === "Tab") {
               event.preventDefault();
-              switchMentionTab(effectiveMentionTab === "document" ? "session" : "document");
+              const nextIdx = (MENTION_TABS.indexOf(effectiveMentionTab) + 1) % MENTION_TABS.length;
+              switchMentionTab(MENTION_TABS[nextIdx]);
               return;
             }
-            if (mentionOpen && event.key === "Enter" && !event.shiftKey) {
+            if (mentionOpen && event.key === "Enter" && !event.shiftKey && mentionItems.length > 0) {
               event.preventDefault();
               chooseMention(mentionItems[Math.min(mentionIndex, mentionItems.length - 1)]);
               return;

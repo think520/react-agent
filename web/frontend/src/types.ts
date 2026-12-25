@@ -78,7 +78,7 @@ export interface PersonalizationRef {
 }
 
 export interface ChatReference {
-  type: "document" | "session";
+  type: "document" | "session" | "note" | "mistake";
   id: string;
   title: string;
   collection?: "material" | "wiki";

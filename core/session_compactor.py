@@ -312,6 +312,30 @@ def _align_cut_boundary(messages: Sequence[dict], cut_index: int) -> int:
     return idx
 
 
+def _trim_giant_tool_payloads(messages: list[dict], budget: int) -> list[dict]:
+    """Alma PM-248: projection-only trim for oversized tool results when a turn still overflows."""
+    max_giant_tool_chars = max(2000, min(8000, budget * 2))
+    trimmed: list[dict] = []
+    changed = False
+    for msg in messages:
+        if (
+            msg.get("role") == "tool"
+            and isinstance(msg.get("content"), str)
+            and len(msg["content"]) > max_giant_tool_chars
+        ):
+            raw = msg["content"]
+            half = max_giant_tool_chars // 2 - 80
+            clipped = (
+                f"{raw[:half]}\n\n… [单轮超长工具输出在上下文投影中已裁剪 "
+                f"{len(raw) - half * 2} 字符，原记录未删] …\n\n{raw[-half:]}"
+            )
+            trimmed.append({**msg, "content": clipped})
+            changed = True
+        else:
+            trimmed.append(msg)
+    return trimmed if changed else messages
+
+
 def compute_sticky_compaction(
     messages: Sequence[dict],
     *,
@@ -361,7 +385,9 @@ def compute_sticky_compaction(
     active_rest = rest[safe_cut:]
     group_starts = _atomic_group_starts(active_rest)
     if len(group_starts) <= 1:
-        return projected, safe_cut, active_cp
+        # Alma PM-248: a single giant turn can still overflow the context window even when
+        # no older groups exist. Trim oversized tool payloads in projection only (disk untouched).
+        return _trim_giant_tool_payloads(projected, budget), safe_cut, active_cp
 
     # Walk backward across atomic groups, always keeping at least the newest group.
     kept_tokens = 0
@@ -397,4 +423,7 @@ def compute_sticky_compaction(
     else:
         new_cp = active_cp
 
-    return _assemble(new_cut, new_cp), new_cut, new_cp
+    final_projected = _assemble(new_cut, new_cp)
+    if should_compact(final_projected, context_window, output_reserve=output_reserve):
+        final_projected = _trim_giant_tool_payloads(final_projected, budget)
+    return final_projected, new_cut, new_cp

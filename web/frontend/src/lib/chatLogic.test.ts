@@ -28,9 +28,11 @@ describe("chat command routing", () => {
 });
 
 describe("chat mention parsing", () => {
-  it("recognizes document and session shortcuts", () => {
+  it("recognizes document, note, mistake, and session shortcuts", () => {
     expect(parseMentionDraft("@")).toEqual({ raw: "", query: "", forcedTab: null });
     expect(parseMentionDraft("引用 @资料")).toEqual({ raw: "资料", query: "", forcedTab: "document" });
+    expect(parseMentionDraft("核对 @笔记")).toEqual({ raw: "笔记", query: "", forcedTab: "note" });
+    expect(parseMentionDraft("复盘 @错题")).toEqual({ raw: "错题", query: "", forcedTab: "mistake" });
     expect(parseMentionDraft("继续 @会话")).toEqual({ raw: "会话", query: "", forcedTab: "session" });
   });
 

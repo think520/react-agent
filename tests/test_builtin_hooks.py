@@ -69,8 +69,15 @@ def test_registering_twice_does_not_duplicate_hooks():
     clear_hooks()
     try:
         register_builtin_hooks()
+        after_first = list(registered(AFTER_TOOL))
+        before_first = list(registered(BEFORE_TOOL))
         register_builtin_hooks()
-        assert len(registered(AFTER_TOOL)) == 1
+        assert list(registered(AFTER_TOOL)) == after_first
+        assert list(registered(BEFORE_TOOL)) == before_first
+        assert {fn.__name__ for fn in registered(AFTER_TOOL)} == {
+            "redact_tool_result",
+            "cap_tool_result",
+        }
         assert len(registered(BEFORE_TOOL)) == 1
     finally:
         clear_hooks()

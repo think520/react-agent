@@ -18,7 +18,7 @@ class ErrorResponse(BaseModel):
 
 
 class ChatReference(BaseModel):
-    type: Literal["document", "session"]
+    type: Literal["document", "session", "note", "mistake"]
     id: str = Field(..., min_length=1, max_length=160)
     title: str = Field(..., min_length=1, max_length=200)
     collection: Literal["material", "wiki"] | None = None

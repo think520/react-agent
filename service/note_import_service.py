@@ -243,8 +243,11 @@ def _select_vision_model(
 
 
 def _encode_data_url(content: bytes, mime_type: str) -> str:
-    encoded = base64.b64encode(content).decode("ascii")
-    return f"data:{mime_type};base64,{encoded}"
+    from core.image_budget import prepare_image_for_vision
+
+    prepared_bytes, resolved_mime = prepare_image_for_vision(content, mime_type)
+    encoded = base64.b64encode(prepared_bytes).decode("ascii")
+    return f"data:{resolved_mime};base64,{encoded}"
 
 
 def _stem_title(filename: str) -> str:

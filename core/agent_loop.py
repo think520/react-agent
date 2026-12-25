@@ -34,7 +34,8 @@ from core.session_compactor import (
     compute_sticky_compaction,
     repair_tool_pairing,
 )
-from tools import get_tools_schema, execute_tool
+from core.tool_call_repair import normalize_tool_name, parse_and_repair_tool_args
+from tools import TOOL_REGISTRY, get_tools_schema, execute_tool
 from tools.base import ToolResult
 from providers.stop_reason import was_truncated
 from providers.types import LLMResponse, ToolCall
@@ -48,6 +49,9 @@ READ_ONLY_TOOLS = frozenset({
     "concept_map_query",
     "concept_map_status",
     "knowledge_status",
+    "read_overflow_slice",
+    "search_conversations",
+    "read_conversation_page",
 })
 
 # Bounded thread pool for concurrent read-only tool execution (AG-2.3).
@@ -565,16 +569,20 @@ class AgentLoop:
         concurrently on a small thread pool; write tools stay serial. Returns
         True when a before_tool hook requested turn termination.
         """
+        schema_by_name = {
+            str((item.get("function") or {}).get("name") or ""): item
+            for item in (self.tools_schema or [])
+            if isinstance(item, dict)
+        }
         parsed: list[tuple[ToolCall, dict, str | None]] = []
         for tc in tool_calls:
-            args_parse_error = None
-            try:
-                args = json.loads(tc.arguments) if isinstance(tc.arguments, str) else tc.arguments
-                if not isinstance(args, dict):
-                    args = {}
-            except json.JSONDecodeError as exc:
-                args = {}
-                args_parse_error = str(exc)
+            normalized_name = normalize_tool_name(tc.name, TOOL_REGISTRY.keys())
+            if normalized_name != tc.name:
+                tc = ToolCall(id=tc.id, name=normalized_name, arguments=tc.arguments)
+            args, args_parse_error = parse_and_repair_tool_args(
+                tc.arguments,
+                schema=schema_by_name.get(tc.name),
+            )
             parsed.append((tc, args, args_parse_error))
             logger.info(f"[AgentLoop] calling tool — id={tc.id!r} name={tc.name!r}")
             tool_start_event = {
@@ -839,7 +847,61 @@ class AgentLoop:
         # actually sees. A dangling tool_call (pause without resume, exception
         # mid-tool) or an orphan tool response is a hard 400 from a strict API,
         # and this way no future projection change can reintroduce it.
+        # Alma visionGate: fail-closed replay downgrade when a session switches to a
+        # text-only model so historical image blocks never trigger HTTP 400.
+        messages = self._downgrade_unsupported_vision_history(messages)
         return repair_tool_pairing(messages)
+
+    def _downgrade_unsupported_vision_history(self, messages: list[dict]) -> list[dict]:
+        from providers.catalog import classify_model_vision
+
+        model_id = str(getattr(self.llm, "model", "") or "")
+        provider_name = str(getattr(self.llm, "name", "") or "")
+        if not model_id or classify_model_vision(model_id, provider_name=provider_name) is not False:
+            return messages
+        out: list[dict] = []
+        for msg in messages:
+            if msg.get("role") != "user":
+                out.append(msg)
+                continue
+            content = msg.get("content")
+            attachments = msg.get("attachments")
+            changed = False
+            notice_added = False
+            next_msg = msg
+            if isinstance(content, list) and any(
+                isinstance(p, dict) and p.get("type") == "image_url" for p in content
+            ):
+                text_parts: list[str] = []
+                omitted = 0
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "image_url":
+                        omitted += 1
+                    elif isinstance(part, dict) and part.get("type") == "text":
+                        text_parts.append(str(part.get("text") or ""))
+                notice = f"[历史附图 {omitted} 张已省略：当前模型（{model_id}）不支持视觉输入]"
+                text_parts.append(notice)
+                next_msg = {**next_msg, "content": "\n\n".join(p for p in text_parts if p)}
+                changed = True
+                notice_added = True
+            if isinstance(attachments, list) and any(
+                isinstance(a, dict) and a.get("type") == "image" for a in attachments
+            ):
+                kept = [a for a in attachments if not (isinstance(a, dict) and a.get("type") == "image")]
+                removed_count = len(attachments) - len(kept)
+                if not notice_added:
+                    base_text = str(next_msg.get("content") or "")
+                    note = f"[历史附图 {removed_count} 张已省略：当前模型（{model_id}）不支持视觉输入]"
+                    next_msg = {
+                        **next_msg,
+                        "content": f"{base_text}\n\n{note}".strip(),
+                        "attachments": kept,
+                    }
+                else:
+                    next_msg = {**next_msg, "attachments": kept}
+                changed = True
+            out.append(next_msg if changed else msg)
+        return out
 
     def _provider_cancel_kwargs(self) -> dict:
         """Pass the cancel token only to providers that accept it.

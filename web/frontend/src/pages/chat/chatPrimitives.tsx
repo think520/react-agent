@@ -83,6 +83,9 @@ const TOOL_LABELS: Record<string, string> = {
   request_memory_confirmation: "记忆确认",
   request_web_search: "联网确认",
   web_research: "网页检索",
+  read_overflow_slice: "读取归档片段",
+  search_conversations: "回查历史对话",
+  read_conversation_page: "阅读历史对话",
 };
 
 export function RunSummary({ artifact }: { artifact?: RunSummaryArtifact }) {

@@ -1,4 +1,4 @@
-import { AlertTriangle, FileText, MessageCircle } from "lucide-react";
+import { AlertTriangle, CircleAlert, FileText, MessageCircle, NotebookPen } from "lucide-react";
 import { memo, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { Link, useLocation } from "react-router-dom";
@@ -46,7 +46,27 @@ export function UserMessage({ message, onOpenReference }: {
             {item.char_count ? <small>{item.char_count >= 1000 ? `${(item.char_count / 1000).toFixed(1)}k 字` : `${item.char_count} 字`}</small> : null}
           </span>
         ))}
-        {message.references?.map((reference) => <button type="button" key={reference.type + ":" + reference.id} onClick={() => onOpenReference(reference)}>{reference.type === "document" ? <FileText size={12} /> : <MessageCircle size={12} />}<span>{reference.title}</span><small>{reference.type === "document" ? reference.collection === "wiki" ? "Wiki" : "资料" : "会话"}</small></button>)}
+        {message.references?.map((reference) => (
+          <button type="button" key={reference.type + ":" + reference.id} onClick={() => onOpenReference(reference)}>
+            {reference.type === "document"
+              ? <FileText size={12} />
+              : reference.type === "note"
+                ? <NotebookPen size={12} />
+                : reference.type === "mistake"
+                  ? <CircleAlert size={12} />
+                  : <MessageCircle size={12} />}
+            <span>{reference.title}</span>
+            <small>
+              {reference.type === "document"
+                ? (reference.collection === "wiki" ? "Wiki" : "资料")
+                : reference.type === "note"
+                  ? "笔记"
+                  : reference.type === "mistake"
+                    ? "错题"
+                    : "会话"}
+            </small>
+          </button>
+        ))}
       </div>
     )}
   </div>;

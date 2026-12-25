@@ -421,6 +421,7 @@ button.source-summary-pill:hover { border-color: color-mix(in srgb, var(--blue) 
 .mention-list strong, .mention-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mention-list strong { font-size: 12px; }
 .mention-list small { color: var(--faint); font-size: 12px; }
+.mention-empty { margin: 0; padding: 14px 12px; color: var(--faint); font-size: 13px; text-align: center; }
 
 .settings-change-card { max-width: 620px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 18px 0; padding: 16px 0; }
 .settings-change-card > header { display: grid; gap: 3px; }

@@ -7,6 +7,7 @@
  */
 import { create } from "zustand";
 
+import type { MentionTab } from "../lib/mention";
 import type { ChatAttachment, ChatReference } from "../types";
 
 const emptySelections: Record<string, string[]> = {};
@@ -21,7 +22,7 @@ export interface ChatUiState {
   attachments: ChatAttachment[];
   webOnce: boolean;
   webSelections: Record<string, string[]>;
-  mentionTab: "document" | "session";
+  mentionTab: MentionTab;
   mentionIndex: number;
   mentionDismissed: boolean;
 }
@@ -63,6 +64,6 @@ export const setReferences = (value: Updater<ChatReference[]>) => useChatUiStore
 export const setAttachments = (value: Updater<ChatAttachment[]>) => useChatUiStore.setState((state) => ({ attachments: apply(value, state.attachments) }));
 export const setWebOnce = (value: Updater<boolean>) => useChatUiStore.setState((state) => ({ webOnce: apply(value, state.webOnce) }));
 export const setWebSelections = (value: Updater<Record<string, string[]>>) => useChatUiStore.setState((state) => ({ webSelections: apply(value, state.webSelections) }));
-export const setMentionTab = (value: Updater<"document" | "session">) => useChatUiStore.setState((state) => ({ mentionTab: apply(value, state.mentionTab) }));
+export const setMentionTab = (value: Updater<MentionTab>) => useChatUiStore.setState((state) => ({ mentionTab: apply(value, state.mentionTab) }));
 export const setMentionIndex = (value: Updater<number>) => useChatUiStore.setState((state) => ({ mentionIndex: apply(value, state.mentionIndex) }));
 export const setMentionDismissed = (value: Updater<boolean>) => useChatUiStore.setState((state) => ({ mentionDismissed: apply(value, state.mentionDismissed) }));
