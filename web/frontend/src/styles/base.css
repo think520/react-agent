@@ -125,7 +125,13 @@ kbd { color: var(--faint); font-family: inherit; font-size: 12px; }
 .topbar-title span { color: var(--faint); font-size: 12px; }
 .topbar-title h1 { overflow: hidden; margin: 0; font-family: var(--font-reading); font-size: 17px; font-weight: 400; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .menu-button, .context-button { display: none; }
-.desktop-panel-toggle { display: inline-grid; }
+.desktop-panel-toggle { display: inline-flex; }
+.topbar-pill-button { display: inline-flex; height: 32px; flex: 0 0 auto; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 10px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--spring-press); }
+.topbar-pill-button:hover { border-color: color-mix(in srgb, var(--blue) 22%, transparent); background: var(--blue-wash); color: var(--blue); }
+.topbar-pill-button.active { border-color: color-mix(in srgb, var(--blue) 22%, transparent); background: var(--blue-wash); color: var(--blue); font-weight: 600; }
+.topbar-pill-button:active { transform: scale(0.97); }
+.topbar-command-pill { background: var(--surface-2); }
+.topbar-command-pill kbd { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 5px; background: var(--paper); color: var(--faint); font-family: var(--font-mono); font-size: 12px; line-height: 1.2; }
 
 .context-panel { display: flex; grid-column: 3; flex-direction: column; border-left: 1px solid var(--border); }
 .context-header { display: flex; min-height: 68px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); padding: 0 17px 0 22px; }
@@ -363,7 +369,9 @@ button.source-summary-pill:hover { border-color: color-mix(in srgb, var(--blue) 
 .composer textarea { display: block; width: 100%; max-height: 150px; min-height: 58px; resize: none; overflow-y: auto; border: 0; outline: 0; padding: 16px 16px 6px; background: transparent; font-size: 15px; line-height: 1.6; }
 .composer textarea::placeholder { color: var(--faint); }
 .composer-toolbar { display: flex; min-height: 45px; align-items: center; gap: 7px; padding: 3px 7px 7px; }
-.icon-button.web-on { border-color: rgba(184,111,75,.35); background: var(--clay-wash); color: var(--clay); }
+.composer-toggle-btn { display: inline-flex; height: 30px; flex: 0 0 auto; align-items: center; gap: 5px; border: 1px solid transparent; border-radius: var(--radius-md); padding: 0 9px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--spring-press); }
+.composer-toggle-btn:hover { border-color: color-mix(in srgb, var(--blue) 12%, transparent); background: var(--blue-wash); color: var(--blue); }
+.composer-toggle-btn.web-on { border-color: color-mix(in srgb, var(--clay) 35%, transparent); background: var(--clay-wash); color: var(--clay); font-weight: 600; }
 .composer-web-scope { display: inline-flex; min-height: 27px; align-items: center; gap: 5px; border: 1px solid rgba(184,111,75,.18); border-radius: 6px; padding: 3px 7px; background: var(--clay-wash); color: var(--clay); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .vision-guard-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); width: min(100%, var(--content-width)); margin: 0 auto var(--space-2); border: 1px solid var(--border-strong); border-left: 3px solid var(--clay); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); background: var(--clay-wash); color: var(--ink); }
 .vision-guard-copy { display: grid; gap: 2px; min-width: 0; flex: 1 1 240px; }
@@ -956,7 +964,7 @@ button.source-summary-pill:hover { border-color: color-mix(in srgb, var(--blue) 
   .app-shell.left-collapsed .sidebar { width: min(286px, 88vw); }
   .brand-row { justify-content: flex-start; }.brand-row > div, .new-chat-button span, .nav-item span, .session-section, .profile-row > span:nth-child(2), .profile-row .icon-button, .mobile-only { display: flex; }.brand-row > div, .profile-row > span:nth-child(2) { display: grid; }.brand-row .mobile-only { margin-left: auto; }
   .new-chat-button { justify-content: space-between; padding: 0 11px; }.new-chat-button::before { content: none; }.new-chat-button span + kbd { display: block; }.nav-item { justify-content: flex-start; padding: 0 11px; }.profile-row { justify-content: flex-start; }.profile-row .icon-button { display: inline-grid; }
-  .topbar { min-height: 58px; padding: 0 11px; }.menu-button, .context-button { display: inline-grid; }.desktop-panel-toggle, .panel-hover-edge { display: none; }.topbar-title span { display: none; }.topbar-title h1 { font-size: 16px; }
+  .topbar { min-height: 58px; padding: 0 11px; }.menu-button, .context-button { display: inline-grid; }.desktop-panel-toggle, .panel-hover-edge { display: none; }.topbar-command-pill span, .topbar-command-pill kbd { display: none; }.topbar-command-pill { width: 34px; justify-content: center; padding: 0; }.topbar-title span { display: none; }.topbar-title h1 { font-size: 16px; }
   .mobile-nav { position: fixed; z-index: 35; right: 0; bottom: 0; left: 0; display: grid; height: calc(61px + env(safe-area-inset-bottom)); grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); background: color-mix(in srgb, var(--paper-soft) 96%, transparent); backdrop-filter: blur(16px); }.mobile-nav a { display: grid; place-content: center; justify-items: center; gap: 2px; color: var(--faint); font-size: 12px; }.mobile-nav svg { width: 19px; }.mobile-nav a.active { color: var(--blue); }
   .conversation { padding: var(--space-5) var(--space-4) 156px; }.user-message { max-width: 88%; font-size: 16px; }.answer-prose { font-size: 16px; line-height: 1.8; }.assistant-heading img { width: 27px; height: 27px; }
   .welcome-view { align-content: start; padding: 64px 16px 90px; }.welcome-identity img { width: 78px; height: 78px; }.welcome-identity h2 { margin-top: 15px; font-size: 25px; }.welcome-context { font-size: 12px; }.welcome-view .composer-wrap { margin-top: 24px; }.starter-actions { max-width: 360px; }

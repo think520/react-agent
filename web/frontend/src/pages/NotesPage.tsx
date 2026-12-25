@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowDown, ArrowUp, BookOpen, Check, Columns2, Download, Eye,
+  AlertTriangle, ArrowDown, ArrowUp, BookOpen, Check, ClipboardList, Columns2, Download, Eye,
   FileUp, Image as ImageIcon, Maximize2, Minimize2, Pencil, Pin, Plus,
   RotateCcw, ScanText, Sparkles, Trash2, X,
 } from "lucide-react";
@@ -904,7 +904,7 @@ export function NotesPage() {
               <FileUp size={16} />导入笔记
             </button>
             <button className="quiet-button" type="button" onClick={() => setManagerOpen(true)}>管理全部</button>
-            <button className="primary-button" type="button" onClick={startNew}><Plus size={16} />写笔记</button>
+            <button className={draft ? "quiet-button" : "primary-button"} type="button" onClick={startNew}><Plus size={16} />写笔记</button>
           </div>
         </header>
 
@@ -1403,7 +1403,7 @@ export function NotesPage() {
                   <div>
                     <IconButton label={item.pinned ? "取消置顶" : "置顶"} className={item.pinned ? "active" : ""} onClick={() => void togglePin(item)}><Pin size={16} /></IconButton>
                     <IconButton label="导出 .md" onClick={() => void exportNoteMarkdown(item)}><Download size={16} /></IconButton>
-                    <IconButton label="基于此笔记出题" onClick={() => practiceFromNote(item.title, item.content)}><Sparkles size={16} /></IconButton>
+                    <IconButton label="基于此笔记出题" onClick={() => practiceFromNote(item.title, item.content)}><ClipboardList size={16} /></IconButton>
                     <IconButton label="编辑" onClick={() => startEdit(item)}><Pencil size={16} /></IconButton>
                     <IconButton label="删除" onClick={() => void removeNote(item)}><Trash2 size={16} /></IconButton>
                   </div>

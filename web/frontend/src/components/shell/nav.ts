@@ -18,7 +18,7 @@ export const navItems = [
 ];
 
 export const pageMeta: Record<string, [string, string]> = {
-  chat: ["学习对话", "今天想学什么？"],
+  chat: ["学习对话", "新对话"],
   practice: ["主动练习", "用题目检验理解"],
   review: ["今日复习", "把薄弱点慢慢练熟"],
   library: ["本地资料", "你的学习材料"],

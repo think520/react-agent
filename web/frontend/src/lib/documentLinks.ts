@@ -16,6 +16,24 @@ export interface DocumentLinkSource {
   chunk_id?: string | null;
 }
 
+export function documentKindLabel(kind?: string | null): string {
+  const normalized = (kind || "").trim().toUpperCase();
+  if (!normalized) return "本地资料";
+  const labels: Record<string, string> = {
+    COURSE_DOCUMENT: "课程资料",
+    DOCUMENT: "本地资料",
+    MARKDOWN: "Markdown 资料",
+    PDF: "PDF 资料",
+    PPTX: "演示课件",
+    SLIDES: "演示课件",
+    DOCX: "Word 文档",
+    TEXT: "文本文档",
+    TXT: "文本文档",
+    NOTE: "学习笔记",
+  };
+  return labels[normalized] || kind || "本地资料";
+}
+
 export function readerLocation(source: DocumentLinkSource | null | undefined): string | null {
   const documentId = source?.document_id;
   if (!documentId) return null;

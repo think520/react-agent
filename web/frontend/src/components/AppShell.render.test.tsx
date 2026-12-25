@@ -82,13 +82,13 @@ describe("AppShell does not re-render the page for unrelated shell updates", () 
   it("crossing a layout breakpoint still updates the shell", async () => {
     window.innerWidth = 1440;
     await mountShell();
-    expect(document.querySelector(".desktop-panel-toggle[aria-label='收起右栏'], .desktop-panel-toggle[aria-label='展开右栏']")).not.toBeNull();
+    expect(document.querySelector(".desktop-panel-toggle[aria-label='收起学习书桌'], .desktop-panel-toggle[aria-label='展开学习书桌']")).not.toBeNull();
     await act(async () => {
       window.innerWidth = 900;
       window.dispatchEvent(new Event("resize"));
     });
     // 跨过 972 / 1288 两个断点：左右栏都进入自动收起，按钮文案随之变成「展开」。
     expect(screen.getByRole("button", { name: "展开左栏" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "展开右栏" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "展开学习书桌" })).toBeTruthy();
   });
 });

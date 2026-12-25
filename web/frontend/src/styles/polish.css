@@ -62,7 +62,7 @@
    → 折叠态改成「轻分隔行」，展开态才显示完整容器。 */
 .bank-sets { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; margin: 0 0 10px; padding: 0; background: transparent; }
 .bank-sets[open] { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 14px; background: var(--paper-soft); }
-.bank-sets:not([open]) > summary { min-height: 38px; color: var(--muted); font-size: 13px; }
+.bank-sets:not([open]) > summary { min-height: 32px; color: var(--muted); font-size: 13px; }
 
 /* ── UI 审计修复 · 第 3 批（2026-10-17）──
    runtime-grid 是 2 列，奇数条状态（RAG 3 条 / 状态与关于 7 条）会留半格空白 ✗

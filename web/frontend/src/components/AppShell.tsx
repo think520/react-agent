@@ -551,7 +551,8 @@ export function AppShell() {
         <div className="profile-row">
           <span className="profile-avatar">库</span>
           <span><strong>{activeLibrary?.name || "尚未选择资料库"}</strong><small>{settings?.default_provider || "等待连接 AI"}</small></span>
-          <button ref={settingsButtonRef} className="icon-button" aria-label="打开设置" title="打开设置" onClick={() => openSettings()}><Settings size={18} /></button>
+          <IconButton label="键盘快捷键" title="键盘快捷键（?）" onClick={() => setShortcutsOpen(true)}><Keyboard size={17} /></IconButton>
+          <button ref={settingsButtonRef} className="icon-button" aria-label="打开设置" title="打开设置" onClick={() => openSettings()}><Settings size={17} /></button>
         </div>
       </aside>
 
@@ -560,9 +561,27 @@ export function AppShell() {
           <IconButton label="打开导航" className="menu-button" onClick={() => setSidebarOpen(true)}><Menu size={18} /></IconButton>
           <IconButton label={leftOpen ? "收起左栏" : "展开左栏"} className="panel-toggle desktop-panel-toggle" onClick={() => togglePanel("left")}><PanelLeft size={18} /></IconButton>
           <div className="topbar-title"><span>{meta[0]}</span><h1>{title}</h1></div>
-          <IconButton label="快速切换（Ctrl+K）" title="快速切换对话、资料与动作（Ctrl+K）" onClick={() => setCommandPaletteOpen(true)}><Search size={17} /></IconButton>
-          <IconButton label="键盘快捷键" onClick={() => setShortcutsOpen(true)}><Keyboard size={18} /></IconButton>
-          <IconButton label={rightOpen ? "收起右栏" : "展开右栏"} className="panel-toggle desktop-panel-toggle" onClick={() => togglePanel("right")}><PanelRight size={18} /></IconButton>
+          <button
+            type="button"
+            className="topbar-pill-button topbar-command-pill"
+            aria-label="快速切换（Ctrl+K）"
+            title="快速切换对话、资料与动作（Ctrl+K）"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <Search size={14} />
+            <span>快速切换</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            type="button"
+            className={`topbar-pill-button panel-toggle desktop-panel-toggle${(rightOpen || rightPreview) ? " active" : ""}`}
+            aria-label={(rightOpen || rightPreview) ? "收起学习书桌" : "展开学习书桌"}
+            title={(rightOpen || rightPreview) ? "收起学习书桌（当前资料范围与学习上下文）" : "打开学习书桌（当前资料范围与学习上下文）"}
+            onClick={() => togglePanel("right")}
+          >
+            <PanelRight size={15} />
+            <span>学习书桌</span>
+          </button>
           <IconButton label="学习上下文" className="context-button" onClick={() => setContextOpen(true)}><PanelRight size={18} /></IconButton>
         </header>
         <Outlet context={outletContext} />

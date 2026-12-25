@@ -37,7 +37,7 @@ describe("masteryLabel", () => {
   it("warns that a stored score has no attempt history", () => {
     const label = masteryLabel({ mastery: 0.7, evidence: 0, mastery_source: "stored" });
     expect(label).toContain("0.7");
-    expect(label).toContain("存量");
+    expect(label).toContain("暂无练习记录");
   });
 
   it("stays empty when the payload has no mastery at all", () => {

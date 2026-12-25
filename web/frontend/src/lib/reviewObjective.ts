@@ -44,5 +44,5 @@ export function masteryLabel(item: MasteryFields): string {
     const evidence = item.evidence || 0;
     return `掌握度 ${item.mastery}（${evidence} 次作答记录）`;
   }
-  return `掌握度 ${item.mastery}（存量分数，没有逐次记录）`;
+  return `掌握度 ${item.mastery}（早期估分，暂无练习记录）`;
 }

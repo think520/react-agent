@@ -452,6 +452,7 @@ export function DesktopMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={ariaLabel || triggerLabel}
+        title={ariaLabel || triggerLabel}
         onClick={toggleMenu}
       >
         {triggerIcon}

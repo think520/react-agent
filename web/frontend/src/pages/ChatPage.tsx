@@ -1,4 +1,4 @@
-import { readerLocation } from "../lib/documentLinks";
+import { documentKindLabel, readerLocation } from "../lib/documentLinks";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { ArrowUp, BookmarkPlus, CircleAlert, Command, ExternalLink, FileText, Globe2, ImagePlus, Library, MessageCircle, NotebookPen, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
@@ -531,7 +531,7 @@ export function ChatPage() {
         id: document.document_id,
         title: document.title || document.source,
         collection: document.collection,
-        subtitle: document.collection === "wiki" ? "AI 整理 Wiki" : document.course || document.kind || "本地资料",
+        subtitle: document.collection === "wiki" ? "AI 整理 Wiki" : document.course || documentKindLabel(document.kind),
       }))
     : effectiveMentionTab === "note"
       ? referenceNotes.filter((note) => !mentionQuery || `${note.title} ${note.content}`.toLocaleLowerCase().includes(mentionQuery)).slice(0, 12).map((note) => ({
@@ -1141,7 +1141,18 @@ export function ChatPage() {
               </div>
             )}
           </div>
-          <IconButton label={webOnce ? "取消本轮联网搜索" : "本轮搜索网页候选"} className={webOnce ? "web-on" : ""} type="button" disabled={sending} onClick={() => setWebOnce((value) => !value)}><Globe2 /></IconButton>
+          <button
+            type="button"
+            className={`composer-toggle-btn${webOnce ? " web-on" : ""}`}
+            aria-pressed={webOnce}
+            aria-label={webOnce ? "取消本轮联网搜索" : "本轮联网搜索"}
+            title={webOnce ? "已开启本轮联网检索，点击取消" : "本轮允许检索公开网页候选"}
+            disabled={sending}
+            onClick={() => setWebOnce((value) => !value)}
+          >
+            <Globe2 size={15} />
+            <span>联网</span>
+          </button>
           {draft.trim() && (
             <IconButton label="暂存草稿（Ctrl+Shift+S）" title="暂存当前草稿（Ctrl+Shift+S）" type="button" onClick={stashOrPopDraft}>
               <BookmarkPlus size={15} />
@@ -1169,6 +1180,7 @@ export function ChatPage() {
                 type="submit"
                 disabled={(!draft.trim() && attachments.length === 0) || !libraryReady || attachmentBusy}
                 aria-label="发送"
+                title="发送（Enter）"
                 onClick={(event) => {
                   // Alma ux1StopGuard: ignore stray mouse click immediately after Stop -> Send morph (Enter still works).
                   if (event.detail > 0 && Date.now() < sendGuardUntilRef.current) {

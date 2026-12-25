@@ -6,7 +6,7 @@ import { useState } from "react";
 import { NavLink } from "react-router-dom";
 import { BookOpen, FileText, Library, Map, PenLine } from "lucide-react";
 
-import { readerLocation } from "../../lib/documentLinks";
+import { documentKindLabel, readerLocation } from "../../lib/documentLinks";
 import { groupAttributionSources, textValue } from "../common";
 import type { Attribution, DataLoadStatus, DocumentSummary, KnowledgeContext, ReviewQueue } from "../../types";
 
@@ -46,7 +46,7 @@ export function LearningContext({
           {documents.length ? <div className="context-list">{documents.slice(0, 5).map((document) => (
             <button className={`context-document scope-document ${selectedDocumentIds.includes(document.document_id) ? "selected" : ""}`} key={document.document_id} onClick={() => toggleDocumentScope(document.document_id)}>
               <span className="document-icon"><FileText size={15} /></span>
-              <span><strong>{document.title || document.source}</strong><small>{document.course || document.kind || "本地资料"}</small></span>
+              <span><strong>{document.title || document.source}</strong><small>{document.course || documentKindLabel(document.kind)}</small></span>
               <i aria-hidden="true" />
             </button>
           ))}</div> : <div className="context-empty-action"><p className="context-empty">还没有导入资料。</p><NavLink to="/library" className="text-link">导入第一份资料</NavLink></div>}

@@ -215,6 +215,7 @@ function TreeFolder({
           className="library-tree-disclosure"
           type="button"
           aria-label={open ? `折叠 ${folder.name}` : `展开 ${folder.name}`}
+          title={open ? `折叠 ${folder.name}` : `展开 ${folder.name}`}
           onClick={() => onToggle(folder.path)}
         >
           {open ? <ChevronDown size={16} strokeWidth={1.65} /> : <ChevronRight size={16} strokeWidth={1.65} />}

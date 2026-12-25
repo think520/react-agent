@@ -2,21 +2,21 @@
    拆自 app.css（2026-11-11），层叠顺序由 app.css 里的 @import 顺序保证 —— 别调换。 */
 /* --- E18 question bank --- */
 /* Type scale follows DESIGN.md §5: 正文 16-18 / UI 标签 13-14 / 辅助说明 12-13. */
-.practice-view-tabs { margin-top: 0; }
+.practice-view-tabs { margin: 0 0 12px; }
 .practice-view-tabs button { font-size: 13px; }
-.review-container > .page-heading { margin-bottom: 20px; }
+.review-container > .page-heading { margin-bottom: 12px; }
 
 /* One wrapping filter row instead of three stacked ones. */
-.bank-toolbar { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 12px; }
-.bank-filters { min-height: 0; min-width: 0; flex: 1 1 420px; border-bottom: 1px solid var(--border); }
-.bank-toolbar .mention-tabs button { font-size: 13px; }
+.bank-toolbar { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 10px; }
+.bank-filters { min-height: 0; min-width: 0; flex: 1 1 380px; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+.bank-toolbar .mention-tabs button { flex: 0 0 auto; font-size: 13px; white-space: nowrap; }
 .bank-toolbar .mention-tabs small { font-size: 12px; opacity: 0.75; }
-.bank-search { min-width: 180px; flex: 1 1 220px; max-width: 100%; }
-.bank-toolbar .dropdown-trigger { min-height: 36px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; background: var(--paper-soft); font-size: 13px; }
+.bank-search { min-width: 170px; flex: 1 1 200px; max-width: 100%; }
+.bank-toolbar .dropdown-trigger { min-height: 32px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 10px; background: var(--paper-soft); font-size: 12.5px; }
 .bank-restore-input { display: none; }
 
-.bank-sets { border: 1px solid var(--border); border-radius: 8px; padding: 0 14px; margin: 0 0 12px; background: var(--paper-soft); }
-.bank-sets > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; color: var(--blue); font-family: var(--font-reading); font-size: 14px; font-weight: 500; list-style: none; }
+.bank-sets { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0 14px; margin: 0 0 10px; background: var(--paper-soft); }
+.bank-sets > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 34px; cursor: pointer; color: var(--blue); font-family: var(--font-reading); font-size: 14px; font-weight: 500; list-style: none; }
 .bank-sets > summary::-webkit-details-marker { display: none; }
 .bank-sets > summary small { color: var(--faint); font-family: var(--font-ui); font-size: 12.5px; font-weight: 400; }
 .bank-sets-open { padding-bottom: 12px; }
@@ -36,8 +36,8 @@
 .bank-set-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; border-left: 2px solid var(--blue-soft); padding: 10px 14px; background: var(--blue-wash); color: var(--muted); font-size: 12.5px; }
 .bank-set-banner .text-link { border: 0; padding: 0; background: transparent; font-size: 12.5px; }
 
-.bank-concepts { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 12px; }
-.bank-concept { display: inline-flex; min-width: 0; max-width: 100%; min-height: 30px; align-items: center; gap: 5px; overflow: hidden; border: 0; border-radius: var(--radius-sm); padding: 0 10px; background: rgba(46,43,39,0.05); color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--spring-press); }
+.bank-concepts { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.bank-concept { display: inline-flex; min-width: 0; max-width: 100%; min-height: 26px; align-items: center; gap: 5px; overflow: hidden; border: 0; border-radius: var(--radius-sm); padding: 0 9px; background: rgba(46,43,39,0.05); color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--spring-press); }
 .bank-concept:hover { background: var(--blue-wash); color: var(--blue); }
 .bank-concept:active { transform: scale(0.97); }
 .bank-concept small { color: var(--faint); font-size: 12px; }
@@ -159,6 +159,8 @@
 .bank-row-meta { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12.5px; }
 .bank-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bank-row-actions .quiet-button, .bank-row-actions .primary-button { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.bank-row-actions .bank-practice-cta { border-color: color-mix(in srgb, var(--blue) 28%, transparent); background: var(--blue-wash); color: var(--blue); font-weight: 600; }
+.bank-row-actions .bank-practice-cta:hover { border-color: var(--blue); background: var(--blue); color: var(--paper-soft); }
 .bank-row-actions .icon-button { width: 30px; height: 30px; }
 .bank-row .source-row { margin-top: 0; }
 .bank-row .source-chip { font-size: 12.5px; }

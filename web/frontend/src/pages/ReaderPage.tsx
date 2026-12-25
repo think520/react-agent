@@ -16,6 +16,7 @@ import { DocumentEditor } from "../components/DocumentEditor";
 import { DocumentReader } from "../components/DocumentReader";
 import { NavLibraryIcon } from "../components/icons/BobodanIcons";
 import { ApiError, api } from "../lib/api";
+import { documentKindLabel } from "../lib/documentLinks";
 import { shouldIgnoreShortcut } from "../lib/ime";
 import { useReaderTabsStore } from "../stores/readerTabsStore";
 import { useUiStore } from "../stores/uiStore";
@@ -202,7 +203,7 @@ export function ReaderPage() {
             <button className="icon-button" aria-label="下一份" title="下一份 · Shift+J" disabled={!documents.length} onClick={() => goTo(1)}><ArrowRight size={15} /></button>
           </div>
           <div className="reader-topbar-title">
-            <span>{selected ? selected.kind || "资料" : ""}{selected?.course ? " · " + selected.course : ""}</span>
+            <span>{selected ? documentKindLabel(selected.kind) : ""}{selected?.course ? " · " + selected.course : ""}</span>
             <h2>{selected?.title || selected?.source || "资料"}</h2>
           </div>
           <div className="reader-topbar-actions">

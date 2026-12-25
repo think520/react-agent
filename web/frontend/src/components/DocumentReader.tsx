@@ -936,7 +936,7 @@ export function DocumentReader({
           <div className="reader-citation-bar" role="status">
             <span>{citationBarText}</span>
             <button className="quiet-button" type="button" onClick={() => chooseView("original")}>
-              看原文
+              看完整原文
             </button>
           </div>
         )}

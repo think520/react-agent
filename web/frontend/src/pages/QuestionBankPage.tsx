@@ -560,8 +560,8 @@ export function QuestionBankPage() {
 
         {filtersActive && (bank?.total || 0) > 0 && (
           <div className="bank-bulk">
-            <button className="quiet-button" type="button" disabled={starting === "selection"} onClick={() => void practiceSelection()}>
-              <Play size={16} />{starting === "selection" ? "正在准备" : `练这 ${practiceCount} 道${BULK_NOUNS[state] || "题"}`}
+            <button className="primary-button" type="button" disabled={starting === "selection"} onClick={() => void practiceSelection()}>
+              <Play size={15} />{starting === "selection" ? "正在准备" : `练这 ${practiceCount} 道${BULK_NOUNS[state] || "题"}`}
             </button>
           </div>
         )}
@@ -649,7 +649,7 @@ export function QuestionBankPage() {
                     <button className="icon-button" type="button" aria-label={`删除第 ${item.id} 题`} title="删除此题" disabled={busyId === item.id} onClick={() => void deleteQuestion(item)}>
                       <Trash2 size={15} />
                     </button>
-                    <button className="primary-button" type="button" disabled={starting === `question-${item.id}`} onClick={() => void startPractice(item)}>
+                    <button className="quiet-button bank-practice-cta" type="button" disabled={starting === `question-${item.id}`} onClick={() => void startPractice(item)}>
                       {starting === `question-${item.id}` ? "正在准备" : "练这题"}<ArrowRight size={15} />
                     </button>
                   </div>
