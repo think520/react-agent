@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, Bot, BookOpenText, Brain, Check, ChevronLeft, CircleUserRound,
-  Cpu, RefreshCw, Search, ShieldCheck, Sparkles, Wrench, X,
+  Cpu, RefreshCw, Search, ShieldCheck, Wrench, X,
 } from "lucide-react";
 
 import { api } from "../lib/api";
@@ -26,26 +26,24 @@ import { MeSection } from "./settings/sections/MeSection";
 import { MemorySection } from "./settings/sections/MemorySection";
 import { ModelsSection } from "./settings/sections/ModelsSection";
 import { RagSection } from "./settings/sections/RagSection";
-import { ExperimentsSection } from "./settings/sections/ExperimentsSection";
 import { SecuritySection } from "./settings/sections/SecuritySection";
 import { SkillsSection } from "./settings/sections/SkillsSection";
 import { searchSettings } from "./settings/settingsSearchIndex";
 import { useCompositionGuard } from "../lib/ime";
 import { StatusSection } from "./settings/sections/StatusSection";
 
-type SectionId = "assistant" | "me" | "appearance" | "models" | "rag" | "memory" | "skills" | "security" | "status" | "experiments";
+type SectionId = "assistant" | "me" | "appearance" | "models" | "rag" | "memory" | "skills" | "security" | "status";
 
 const sections: Array<{ id: SectionId; label: string; icon: typeof Bot; aliases: string }> = [
   { id: "me", label: "我与学习", icon: CircleUserRound, aliases: "用户 称呼 简介 目标 学习" },
   { id: "assistant", label: "Bobodan", icon: Bot, aliases: "助手 人设 教学 回答 反馈 昵称" },
-  { id: "appearance", label: "界面与阅读", icon: BookOpenText, aliases: "外观 字体 字号 宽度 纸纹 动效 会话密度" },
+  { id: "appearance", label: "界面与阅读", icon: BookOpenText, aliases: "外观 主题 深色 暗色 浅色 字体 字号 宽度 纸纹 动效 会话密度" },
   { id: "models", label: "AI 与模型", icon: Cpu, aliases: "模型 provider 供应商 连接 deepseek minimax openai" },
   { id: "rag", label: "检索与 RAG", icon: Search, aliases: "检索 搜索 向量 嵌入 embedding hybrid fts 原文 降级" },
   { id: "memory", label: "记忆与数据", icon: Brain, aliases: "记忆 隐私 本地 数据 资料库" },
   { id: "skills", label: "Skills", icon: Wrench, aliases: "技能 命令 能力 skill" },
   { id: "security", label: "安全与隐私", icon: ShieldCheck, aliases: "安全 隐私 密钥 api key 日志 遥测" },
   { id: "status", label: "状态与关于", icon: Activity, aliases: "状态 后端 索引 版本 连接" },
-  { id: "experiments", label: "实验", icon: Sparkles, aliases: "实验 开关 预览" },
 ];
 
 /** 旧版 URL/入口的 section id 兼容（?settings=user / ?settings=ai 仍可用）。 */
@@ -199,6 +197,23 @@ export function SettingsDialog({
   const handleRagDirty = useCallback((dirty: boolean) => handleDirtyChange("向量模型配置", dirty), [handleDirtyChange]);
   const handleProviderDirty = useCallback((dirty: boolean) => handleDirtyChange("供应商编辑", dirty), [handleDirtyChange]);
 
+  const profileDirty = useMemo(
+    () => JSON.stringify(profile) !== JSON.stringify(preferences.user),
+    [profile, preferences.user],
+  );
+  const assistantDirty = useMemo(
+    () => JSON.stringify(assistant) !== JSON.stringify(preferences.assistant),
+    [assistant, preferences.assistant],
+  );
+
+  useEffect(() => {
+    handleDirtyChange("个人学习资料", active === "me" && profileDirty);
+  }, [active, profileDirty, handleDirtyChange]);
+
+  useEffect(() => {
+    handleDirtyChange("助手设置", active === "assistant" && assistantDirty);
+  }, [active, assistantDirty, handleDirtyChange]);
+
   const runWithDirtyCheck = useCallback((action: () => void) => {
     if (dirtySource) {
       setPendingAction(() => action);
@@ -312,7 +327,6 @@ export function SettingsDialog({
     if (active === "skills") return <SkillsSection skills={settings.skills} preferences={preferences} patch={(patch) => void patchPreferences(patch)} />;
     if (active === "rag") return <RagSection ragData={ragSettings} loadError={ragError} onReload={() => void refreshRagSettings()} onRagUpdated={(next) => { setRagSettings(next); setRuntimeStatus(null); }} onOpenModels={() => jumpTo("models")} onStatusInvalidated={() => setRuntimeStatus(null)} onDirtyChange={handleRagDirty} />;
     if (active === "security") return <SecuritySection />;
-    if (active === "experiments") return <ExperimentsSection />;
     return <StatusSection runtimeStatus={runtimeStatus} />;
   }
 

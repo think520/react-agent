@@ -215,4 +215,45 @@ describe("AssistantMessage citations", () => {
     );
     expect(screen.queryByRole("button", { name: "出 2 道小题考我" })).toBeNull();
   });
+
+  it("opens local citation in split preview callback and triggers save-to-note action", () => {
+    const onOpenCitation = vi.fn();
+    const onSaveNote = vi.fn();
+    const message: ChatMessage = {
+      role: "assistant",
+      content: "根据教材定义 [Sb12345]。",
+      attribution: {
+        kind: "local",
+        status: "found",
+        sources: [{ source_type: "local", source_id: "c9", title: "线性代数讲义", document_id: "doc-lin", chunk_id: "chunk-9", cite_label: "Sb12345" }],
+      },
+    };
+    render(
+      <MemoryRouter>
+        <AssistantMessage
+          message={message}
+          index={2}
+          isLatest
+          assistantName="Bobodan"
+          status={null}
+          brandState="ready"
+          sending={false}
+          error=""
+          onPreparePractice={vi.fn()}
+          onSaveNote={onSaveNote}
+          onRetry={vi.fn()}
+          renderArtifact={() => null}
+          onOpenSources={vi.fn()}
+          onOpenCitation={onOpenCitation}
+        />
+      </MemoryRouter>,
+    );
+
+    const citeBtn = screen.getByRole("button", { name: /来源 1：线性代数讲义/ });
+    fireEvent.click(citeBtn);
+    expect(onOpenCitation).toHaveBeenCalledWith(expect.objectContaining({ document_id: "doc-lin", chunk_id: "chunk-9" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+    expect(onSaveNote).toHaveBeenCalledWith(2);
+  });
 });

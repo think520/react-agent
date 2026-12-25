@@ -60,10 +60,10 @@ export function ProvidersPane({
     if (fallback) setSelected(fallback);
   }, [providers, selected]);
 
-  const configured = providers.filter((item) => item.configured);
-  const unconfigured = providers.filter((item) => !item.configured);
   const presetNames = new Set(presets.map((item) => item.name));
-  const custom = providers.filter((item) => !presetNames.has(item.name));
+  const configured = providers.filter((item) => item.configured && (presetNames.size === 0 || presetNames.has(item.name)));
+  const unconfigured = providers.filter((item) => !item.configured && (presetNames.size === 0 || presetNames.has(item.name)));
+  const custom = presetNames.size > 0 ? providers.filter((item) => !presetNames.has(item.name)) : [];
   const current = selected ? providers.find((item) => item.name === selected) || null : null;
   const editingPreset = presets.find((item) => item.name === editing?.name);
   const editingKeyless = Boolean(editingPreset?.keyless || editingPreset?.auth_type === "none" || editingPreset?.auth_type === "optional");

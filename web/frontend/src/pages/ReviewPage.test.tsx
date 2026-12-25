@@ -187,3 +187,32 @@ it("renders weak prerequisite pills and hands off clicked prerequisite to /pract
   expect(useHandoffStore.getState().practiceTopic).toBe("图基础");
   expect(screen.getByText("Practice Page")).toBeTruthy();
 });
+
+it("handles web_consent_required without starting an empty practice and supports batch review", async () => {
+  vi.mocked(api.reviewQueue).mockResolvedValue({
+    due_concepts: [
+      { concept: "稀缺知识点", status: "learning", question_ids: [], last_attempt_id: null },
+      { concept: "已有题概念", status: "learning", question_ids: [101, 102], last_attempt_id: null },
+    ],
+    wrong_answers: [],
+    weaknesses: [],
+    wrong_total: 0,
+    personalization: [],
+    next_review: null,
+  });
+  vi.mocked(api.generateQuestions).mockResolvedValue({
+    status: "web_consent_required",
+    reason: "当前本地资料不足以生成复习题。",
+  } as never);
+  vi.mocked(api.startPractice).mockResolvedValue({ practice_session_id: 77 } as never);
+
+  renderPage();
+  const buttons = await screen.findAllByRole("button", { name: /^开始复习/ });
+  fireEvent.click(buttons[0]); // 稀缺知识点 row button
+
+  expect(await screen.findByText("当前本地资料不足以生成复习题。")).toBeInTheDocument();
+  expect(api.startPractice).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "一键开始今日复习" }));
+  await waitFor(() => expect(api.startPractice).toHaveBeenCalledWith(undefined, [101, 102], "review"));
+});

@@ -116,7 +116,10 @@ export function ReaderPage() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { if (!shouldIgnoreShortcut(e)) navigate(returnTo || ("/library?collection=" + collection)); return; }
+      if (e.key === "Escape") {
+        if (!e.defaultPrevented && !shouldIgnoreShortcut(e)) navigate(returnTo || ("/library?collection=" + collection));
+        return;
+      }
       if (shouldIgnoreShortcut(e)) return;
       if (e.shiftKey && (e.key === "J" || e.key === "j")) goTo(1);
       if (e.shiftKey && (e.key === "K" || e.key === "k")) goTo(-1);

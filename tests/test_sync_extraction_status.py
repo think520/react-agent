@@ -140,7 +140,6 @@ def test_text_pdf_is_registered_as_complete(portable_library, monkeypatch):
     page[NameObject("/Resources")] = writer._add_object(
         DictionaryObject({NameObject("/Font"): font})
     )
-    writer.add_page(page)
     with open(portable_library / "raw" / "inbox" / "text.pdf", "wb") as handle:
         writer.write(handle)
 

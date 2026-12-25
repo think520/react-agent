@@ -38,6 +38,7 @@ export const practiceApi = {
     webResearchId?: string,
     webConfirmed = false,
     mode: "generate" | "search" = "generate",
+    count = 5,
   ) => request<{
     status: "ready" | "web_consent_required";
     question_ids?: number[];
@@ -54,7 +55,7 @@ export const practiceApi = {
     json({
       query,
       course: course || null,
-      count: 5,
+      count,
       document_ids: documentIds,
       web_research_id: webResearchId || null,
       web_confirmed: webConfirmed,
@@ -123,6 +124,7 @@ export const practiceApi = {
   ),
   startBankPractice: (filters: {
     questionIds?: number[];
+    setId?: number;
     state?: string;
     questionType?: string;
     difficulty?: string;
@@ -137,6 +139,7 @@ export const practiceApi = {
     "/api/quiz/bank/practice",
     json({
       question_ids: filters.questionIds || [],
+      set_id: filters.setId || null,
       state: filters.state || "all",
       question_type: filters.questionType || null,
       difficulty: filters.difficulty || null,
@@ -145,6 +148,10 @@ export const practiceApi = {
       query: filters.query || null,
       limit: filters.limit || 5,
     }),
+  ),
+  deleteBankQuestion: (questionId: number) => request<{ deleted: boolean; question_id: number }>(
+    `/api/quiz/bank/${questionId}`,
+    { method: "DELETE" },
   ),
   questionSets: () => request<{ sets: QuestionSetSummary[] }>("/api/quiz/sets"),
   createQuestionSet: (body: {

@@ -47,6 +47,10 @@
 .bank-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .bank-row { display: grid; min-width: 0; gap: 8px; overflow: hidden; border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: var(--radius-md); padding: 14px 18px; background: var(--paper-soft); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
 .bank-row:hover { border-color: var(--border-strong); box-shadow: var(--shadow-lift); }
+.bank-options { display: grid; gap: 6px; margin: 2px 0 4px; padding: 0; list-style: none; }
+.bank-options li { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 10px; background: var(--paper); color: var(--ink); font-size: 13px; line-height: 1.55; }
+.practice-count-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 4px; color: var(--muted); font-size: 12.5px; }
+.practice-count-seg { margin-bottom: 0; }
 
 /* E8：导入结果的**逐文件**清单（需要处理的排最前，带可行动原因与重试）。 */
 .import-report {

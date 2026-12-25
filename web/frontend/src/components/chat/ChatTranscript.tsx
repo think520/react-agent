@@ -1,11 +1,12 @@
-import { BookmarkPlus, BookOpen, MessageSquareText, Sparkles } from "lucide-react";
+import { BookmarkPlus, BookOpen, Copy, MessageSquareText, Sparkles } from "lucide-react";
 import { memo, useMemo, useRef } from "react";
 
 import type { ProcessBrandState } from "../../hooks/useChatStream";
 import { useStableCallback as useStable } from "../../hooks/useStableCallback";
 import { useTextSelection } from "../../hooks/useTextSelection";
 import { BobodanProcess } from "../../pages/chat/chatPrimitives";
-import type { Attribution, ChatArtifact, ChatMessage } from "../../types";
+import { notifyInfo } from "../../stores/noticeStore";
+import type { Attribution, ChatArtifact, ChatMessage, SourceRef } from "../../types";
 import { SelectionActionBar, type SelectionToolbarAction } from "../SelectionActionBar";
 import { AssistantMessage, UserMessage } from "./ChatMessage";
 
@@ -35,6 +36,7 @@ export function ChatTranscript({
   truncated,
   onContinue,
   onPreparePractice,
+  onSaveNote,
   onFollowUp,
   onSelectionExplain,
   onSelectionQuote,
@@ -44,6 +46,7 @@ export function ChatTranscript({
   renderArtifact,
   onOpenReference,
   onOpenSources,
+  onOpenCitation,
 }: {
   messages: ChatMessage[];
   status: string | null;
@@ -54,6 +57,7 @@ export function ChatTranscript({
   truncated: { continuing: boolean } | null;
   onContinue: () => void;
   onPreparePractice: (index: number) => void;
+  onSaveNote?: (index: number) => void;
   onFollowUp?: (prompt: string) => void;
   onSelectionExplain?: (quote: string) => void;
   onSelectionQuote?: (quote: string) => void;
@@ -63,14 +67,21 @@ export function ChatTranscript({
   renderArtifact: (artifact: ChatArtifact) => React.ReactNode;
   onOpenReference: (reference: Reference) => void;
   onOpenSources: (attribution: Attribution) => void;
+  onOpenCitation?: (source: SourceRef) => void;
 }) {
   const preparePractice = useStable(onPreparePractice);
+  const saveNoteStable = useStable((index: number) => {
+    onSaveNote?.(index);
+  });
   const followUpStable = useStable((prompt: string) => {
     onFollowUp?.(prompt);
   });
   const retry = useStable(onRetry);
   const openReference = useStable(onOpenReference);
   const openSources = useStable(onOpenSources);
+  const openCitationStable = useStable((source: SourceRef) => {
+    onOpenCitation?.(source);
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   const hasSelectionHandlers = Boolean(
     onSelectionExplain || onSelectionQuote || onSelectionPractice || onSelectionSaveNote,
@@ -121,7 +132,7 @@ export function ChatTranscript({
     if (onSelectionSaveNote) {
       actions.push({
         id: "save-note",
-        label: "存为知识",
+        label: "记到笔记",
         icon: <BookmarkPlus size={13} />,
         onClick: () => {
           onSelectionSaveNote(quote);
@@ -129,11 +140,22 @@ export function ChatTranscript({
         },
       });
     }
+    actions.push({
+      id: "copy",
+      label: "复制",
+      icon: <Copy size={13} />,
+      onClick: () => {
+        void navigator.clipboard?.writeText(quote).then(() => notifyInfo("已复制选中内容")).catch(() => undefined);
+        clearSelection();
+      },
+    });
     return actions;
   }, [clearSelection, onSelectionExplain, onSelectionPractice, onSelectionQuote, onSelectionSaveNote, selection.quote]);
 
   const lastIndex = messages.length - 1;
   const stableFollowUpProp = onFollowUp ? followUpStable : undefined;
+  const stableSaveNoteProp = onSaveNote ? saveNoteStable : undefined;
+  const stableOpenCitationProp = onOpenCitation ? openCitationStable : undefined;
 
   return (
     <div className="conversation" ref={containerRef} onMouseUp={captureNow}>
@@ -153,10 +175,12 @@ export function ChatTranscript({
               sending={sending}
               error={isLast || message.failed ? error : ""}
               onPreparePractice={preparePractice}
+              onSaveNote={stableSaveNoteProp}
               onFollowUp={stableFollowUpProp}
               onRetry={retry}
               renderArtifact={renderArtifact}
               onOpenSources={openSources}
+              onOpenCitation={stableOpenCitationProp}
             />;
       })}
       {truncated && !truncated.continuing && (

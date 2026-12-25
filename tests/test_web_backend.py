@@ -2404,3 +2404,66 @@ def test_chat_stream_auto_concept_map_seed_emits_once(backend_client, monkeypatc
     resp2 = backend_client.post("/api/chat/runs", json={"message": "为什么 Transformer 用 Attention？", "save": False})
     assert resp2.status_code == 200
     assert resp2.text.count('"type": "knowledge_context"') == 1
+
+
+def test_note_formula_polish_endpoint_strips_code_fence(backend_client, monkeypatch):
+    fake_provider = SimpleNamespace(
+        complete=lambda _messages: SimpleNamespace(
+            content="```markdown\n# 勾股定理\n\n$a^2 + b^2 = c^2$\n```"
+        )
+    )
+    monkeypatch.setattr(
+        "web.backend.routers.memory.get_runtime_context",
+        lambda: SimpleNamespace(create_provider=lambda _name, model=None: fake_provider),
+    )
+    response = backend_client.post(
+        "/api/memory/notes/polish-formula",
+        json={"markdown": "# 勾股定理\n\na^2 + b^2 = c^2"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["markdown"] == "# 勾股定理\n\n$a^2 + b^2 = c^2$"
+
+
+def test_quiz_bank_delete_and_set_filtered_practice(backend_client):
+    from quiz.schema import Question
+    from quiz.store import QuizStore
+
+    store = QuizStore(str(backend_client.workspace))
+    q1 = store.add_question(Question(
+        type="single_choice",
+        question="集合内题目 1",
+        options=["A. 1", "B. 2"],
+        answer="A",
+        explanation="选 A",
+        concepts=["集合"],
+    ))
+    q2 = store.add_question(Question(
+        type="single_choice",
+        question="集合外题目 2",
+        options=["A. 3", "B. 4"],
+        answer="B",
+        explanation="选 B",
+        concepts=["其他"],
+    ))
+    created_set = backend_client.post(
+        "/api/quiz/sets",
+        json={"name": "精选集", "question_ids": [q1]},
+    )
+    assert created_set.status_code == 200
+    set_id = created_set.json()["set_id"]
+
+    started = backend_client.post(
+        "/api/quiz/bank/practice",
+        json={"state": "all", "set_id": set_id, "limit": 5},
+    )
+    assert started.status_code == 200
+    assert started.json()["question_ids"] == [q1]
+
+    deleted = backend_client.delete(f"/api/quiz/bank/{q2}")
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+
+    missing = backend_client.delete(f"/api/quiz/bank/{q2}")
+    assert missing.status_code == 404

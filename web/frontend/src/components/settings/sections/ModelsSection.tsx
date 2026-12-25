@@ -85,17 +85,24 @@ export function ModelsSection({
     </SettingsSection>
 
     <SettingsSection title="AI 用量" description="只记录请求元数据，不保存提示词或资料正文。" footer={<SettingsSegmented label="用量统计范围" value={usageDays} onChange={setUsageDays} options={[{ value: 7, label: "7 天" }, { value: 30, label: "30 天" }]} />}>
-      {usage ? <>
-        <div className="usage-summary">
-          <div><strong>{usage.requests}</strong><span>请求</span></div>
-          <div><strong>{usage.input_tokens.toLocaleString()}</strong><span>输入 Token</span></div>
-          <div><strong>{usage.output_tokens.toLocaleString()}</strong><span>输出 Token</span></div>
-          <div><strong>{usage.cache_reported ? usage.cache_read_tokens.toLocaleString() : "未报告"}</strong><span>缓存读取</span></div>
-          <div><strong>{usage.cache_reported ? usage.cache_miss_tokens.toLocaleString() : "未报告"}</strong><span>未缓存 Token</span></div>
-          <div><strong>{usage.errors}</strong><span>错误</span></div>
-        </div>
-        <p className="usage-detail">模型分布：{Object.entries(usage.model_distribution).map(([model, count]) => model + " " + count).join(" · ") || "暂无"}{usage.cost_reported ? " · 已报告费用 $" + usage.cost_usd.toFixed(4) : " · Provider 未报告费用"}</p>
-      </> : <p className="settings-empty">还没有可显示的用量记录。</p>}
+      {usage ? (() => {
+        const totalCacheInput = (usage.cache_read_tokens || 0) + (usage.cache_miss_tokens || 0);
+        const cacheHitRate = totalCacheInput > 0
+          ? `${Math.round(((usage.cache_read_tokens || 0) / totalCacheInput) * 100)}%`
+          : "0%";
+        return <>
+          <div className="usage-summary">
+            <div><strong>{usage.requests}</strong><span>请求</span></div>
+            <div><strong>{usage.input_tokens.toLocaleString()}</strong><span>输入 Token</span></div>
+            <div><strong>{usage.output_tokens.toLocaleString()}</strong><span>输出 Token</span></div>
+            <div><strong>{usage.cache_reported ? cacheHitRate : "未报告"}</strong><span>KV 缓存命中率</span></div>
+            <div><strong>{usage.cache_reported ? usage.cache_read_tokens.toLocaleString() : "未报告"}</strong><span>缓存读取</span></div>
+            <div><strong>{usage.cache_reported ? usage.cache_miss_tokens.toLocaleString() : "未报告"}</strong><span>未缓存 Token</span></div>
+            <div><strong>{usage.errors}</strong><span>错误</span></div>
+          </div>
+          <p className="usage-detail">模型分布：{Object.entries(usage.model_distribution).map(([model, count]) => model + " " + count).join(" · ") || "暂无"}{usage.cost_reported ? " · 已报告费用 $" + usage.cost_usd.toFixed(4) : " · Provider 未报告费用"}</p>
+        </>;
+      })() : <p className="settings-empty">还没有可显示的用量记录。</p>}
     </SettingsSection>
 
     <SettingsSection title="联网资料" description="模型自动模式会在本地资料不足或需要最新信息时搜索；所有模式都保留来源和证据快照。">

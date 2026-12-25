@@ -183,6 +183,7 @@ class BankBookmarkRequest(BaseModel):
 
 class BankPracticeRequest(BaseModel):
     question_ids: list[int] = Field(default_factory=list, max_length=15)
+    set_id: int | None = Field(default=None, ge=1)
     state: str = Field(
         default="all",
         pattern="^(all|unanswered|correct|partial|incorrect|bookmarked)$",
@@ -258,6 +259,7 @@ def bank_practice(body: BankPracticeRequest, request: Request) -> dict:
         _service(request).start_bank_practice(
             body.question_ids,
             state=body.state,
+            set_id=body.set_id,
             qtype=body.question_type,
             difficulty=body.difficulty,
             source=body.source,
@@ -267,6 +269,15 @@ def bank_practice(body: BankPracticeRequest, request: Request) -> dict:
             limit=body.limit,
         )
     ))
+
+
+@router.delete("/bank/{question_id}")
+def delete_bank_question(question_id: int, request: Request) -> dict:
+    return unwrap_service_result(
+        _service(request).delete_question(question_id),
+        status_code=404,
+        code="question_not_found",
+    )
 
 
 class QuestionSetCreateRequest(BaseModel):

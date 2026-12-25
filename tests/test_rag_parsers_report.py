@@ -118,7 +118,6 @@ def _write_two_page_pdf(path: Path) -> None:
         page[NameObject("/Resources")] = writer._add_object(
             DictionaryObject({NameObject("/Font"): font})
         )
-        writer.add_page(page)
     with open(path, "wb") as handle:
         writer.write(handle)
 
@@ -207,9 +206,39 @@ class TestDocxImageStats:
 
         sections, report = parse_document(tmp_path / "figures.docx", tmp_path)
         assert report.image_count == 2
-        assert "images_not_recognized" not in report.warnings  # has some text? no —
-        # image-only section text is empty, so expect no_searchable_text warning
-        assert report.status in {"empty", "partial"}
+        assert "images_not_recognized" in report.warnings
+        assert "no_searchable_text" in report.warnings
+        assert report.status == "empty"
+
+    def test_docx_textbox_content_is_extracted(self, tmp_path):
+        from docx import Document
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
+
+        doc = Document()
+        doc.add_heading("Notes", level=1)
+        p = doc.add_paragraph("Regular paragraph.")
+        txbx_xml = (
+            f'<w:r {nsdecls("w")}><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml">'
+            '<v:textbox><w:txbxContent><w:p><w:r><w:t>Textbox formula E = mc^2</w:t></w:r></w:p></w:txbxContent></v:textbox>'
+            '</v:shape></w:pict></w:r>'
+        )
+        p._element.append(parse_xml(txbx_xml))
+        doc.save(str(tmp_path / "textbox.docx"))
+
+        sections, report = parse_document(tmp_path / "textbox.docx", tmp_path)
+        combined = "\n".join(s.text for s in sections)
+        assert "Regular paragraph." in combined
+        assert "Textbox formula E = mc^2" in combined
+        assert report.status == "complete"
+
+    def test_corrupt_docx_returns_error_report(self, tmp_path):
+        bad = tmp_path / "corrupt.docx"
+        bad.write_bytes(b"not a valid zip docx")
+        sections, report = parse_document(bad, tmp_path)
+        assert sections == []
+        assert report.status == "error"
+        assert report.warnings == ["parser_error"]
 
 
 class TestPptxImageStats:
@@ -227,5 +256,84 @@ class TestPptxImageStats:
         prs.save(str(tmp_path / "mixed.pptx"))
 
         sections, report = parse_document(tmp_path / "mixed.pptx", tmp_path)
+        assert report.total_units == 2
+        assert report.extracted_units == 1
+        assert report.empty_units == 1
+        assert report.status == "partial"
         assert report.image_count == 1
         assert "slides_without_text" in report.warnings
+        assert "images_not_recognized" in report.warnings
+
+    def test_pptx_extracts_tables_and_grouped_shapes(self, tmp_path):
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[5])
+        slide.shapes.title.text = "Complexity Table"
+        table_shape = slide.shapes.add_table(2, 2, Inches(1), Inches(2), Inches(5), Inches(1.5))
+        table_shape.table.cell(0, 0).text = "Algorithm"
+        table_shape.table.cell(0, 1).text = "Time"
+        table_shape.table.cell(1, 0).text = "Dijkstra"
+        table_shape.table.cell(1, 1).text = "O(E log V)"
+
+        group = slide.shapes.add_group_shape()
+        tb = group.shapes.add_textbox(Inches(1), Inches(4), Inches(4), Inches(1))
+        tb.text_frame.text = "Grouped insight about priority queues"
+        prs.save(str(tmp_path / "tables_group.pptx"))
+
+        sections, report = parse_document(tmp_path / "tables_group.pptx", tmp_path)
+        combined = "\n".join(s.text for s in sections)
+        assert "Algorithm | Time" in combined
+        assert "Dijkstra | O(E log V)" in combined
+        assert "Grouped insight about priority queues" in combined
+        assert report.total_units == 1
+        assert report.status == "complete"
+
+    def test_corrupt_pptx_returns_error_report(self, tmp_path):
+        bad = tmp_path / "corrupt.pptx"
+        bad.write_bytes(b"definitely not a pptx")
+        sections, report = parse_document(bad, tmp_path)
+        assert sections == []
+        assert report.status == "error"
+        assert report.warnings == ["parser_error"]
+
+    def test_image_heavy_low_text_deck_downgrades_to_partial(self):
+        report = build_report("pptx", "rag.parsers.pptx_parser", [
+            _section("Slide 1", file_type="pptx", slide_start=1, slide_end=3, slide_count=3, empty_slides=0, image_count=4),
+        ])
+        assert report.status == "partial"
+        assert report.total_units == 3
+        assert "images_not_recognized" in report.warnings
+        assert "low_text_image_heavy" in report.warnings
+
+
+class TestPdfImageHeavyDetection:
+    def test_low_text_header_only_page_with_image_marked_needs_ocr(self, tmp_path, monkeypatch):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        writer = PdfWriter()
+        font = DictionaryObject({NameObject("/F1"): DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        })})
+        stream = DecodedStreamObject()
+        stream.set_data(b"BT /F1 12 Tf 72 720 Td (Page 1) Tj ET")
+        page = writer.add_blank_page(width=612, height=792)
+        page[NameObject("/Contents")] = writer._add_object(stream)
+        page[NameObject("/Resources")] = writer._add_object(DictionaryObject({NameObject("/Font"): font}))
+        pdf = tmp_path / "scanned_header.pdf"
+        with open(pdf, "wb") as handle:
+            writer.write(handle)
+
+        monkeypatch.setattr("rag.parsers.pdf_parser._page_image_count", lambda _page: 2)
+        sections, report = parse_document(pdf, tmp_path)
+        assert len(sections) == 1
+        assert sections[0].metadata.get("needs_ocr") is True
+        assert sections[0].metadata.get("image_count") == 2
+        assert report.status == "partial"
+        assert report.image_count == 2
+        assert "scanned_or_empty_pages" in report.warnings
+        assert "images_not_recognized" in report.warnings

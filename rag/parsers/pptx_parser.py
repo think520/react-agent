@@ -1,8 +1,8 @@
 """PPTX parser — slide-aware section splitting.
 
 Uses python-pptx for slide extraction.
-Extracts title, bullet text, speaker notes, and shape text.
-Merges 1-3 slides per section.
+Extracts title, bullet text, tables, grouped shapes, speaker notes, and image counts.
+Merges 1-3 slides per section while preserving real slide counts.
 """
 
 from __future__ import annotations
@@ -27,13 +27,13 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
 
     try:
         from pptx import Presentation
-    except ImportError:
-        return []
+    except ImportError as error:
+        raise RuntimeError("python-pptx is required to parse PPTX files") from error
 
     try:
         prs = Presentation(str(path))
-    except Exception:
-        return []
+    except Exception as error:
+        raise ValueError(f"cannot parse PPTX file: {path.name}") from error
 
     slides: list[dict] = []
     for i, slide in enumerate(prs.slides):
@@ -43,73 +43,118 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
     if not slides:
         return []
 
-    # Group slides into sections (1-3 slides per section)
     return _group_slides(slides, source, doc_title)
 
 
-def _extract_slide(slide, slide_num: int) -> dict:
-    """Extract text content from a single slide."""
-    title = ""
-    body_parts = []
-    notes = ""
-    image_count = 0
+def _is_picture_shape(shape) -> bool:
+    try:
+        if shape.shape_type is not None and (
+            str(shape.shape_type) == "PICTURE (13)" or int(shape.shape_type) == 13
+        ):
+            return True
+    except Exception:
+        pass
+    try:
+        if getattr(shape, "image", None) is not None:
+            return True
+    except Exception:
+        pass
+    return False
 
-    for shape in slide.shapes:
-        # Count embedded pictures (P5G.0: image-only slides are reported,
-        # not silently dropped).
+
+def _table_text(table) -> str:
+    rows: list[str] = []
+    for row in table.rows:
+        cells = [cell.text.strip().replace("\n", " ") for cell in row.cells]
+        if any(cells):
+            rows.append(" | ".join(cells))
+    return "\n".join(rows)
+
+
+def _walk_shapes(shapes, state: dict) -> None:
+    """Recursively extract text, tables, and image counts from shapes (including GROUP)."""
+    for shape in shapes:
+        # Recursively descend into grouped shapes first.
+        sub_shapes = None
         try:
-            if shape.shape_type is not None and str(shape.shape_type) == "PICTURE (13)":
-                image_count += 1
-            elif getattr(shape, "image", None) is not None:
-                image_count += 1
+            if shape.shape_type is not None and (
+                str(shape.shape_type) == "GROUP (6)" or int(shape.shape_type) == 6
+            ):
+                sub_shapes = shape.shapes
+        except Exception:
+            sub_shapes = None
+        if sub_shapes is not None:
+            _walk_shapes(sub_shapes, state)
+            continue
+
+        if _is_picture_shape(shape):
+            state["image_count"] += 1
+
+        try:
+            if getattr(shape, "has_table", False):
+                table_str = _table_text(shape.table)
+                if table_str:
+                    state["body_parts"].append(table_str)
+                    state["table_count"] += 1
+                continue
         except Exception:
             pass
 
-        if shape.has_text_frame:
+        try:
+            has_tf = bool(getattr(shape, "has_text_frame", False))
+        except Exception:
+            has_tf = False
+        if has_tf:
             for para in shape.text_frame.paragraphs:
                 text = para.text.strip()
                 if not text:
                     continue
-
-                # First text with title placeholder or large font is the title
-                if not title and (
-                    shape.shape_type is not None and
-                    hasattr(shape, "placeholder_format") and
-                    shape.placeholder_format is not None and
-                    shape.placeholder_format.idx == 0
-                ):
-                    title = text
+                is_title = False
+                try:
+                    is_title = (
+                        not state["title"]
+                        and shape.shape_type is not None
+                        and hasattr(shape, "placeholder_format")
+                        and shape.placeholder_format is not None
+                        and shape.placeholder_format.idx == 0
+                    )
+                except Exception:
+                    is_title = False
+                if is_title:
+                    state["title"] = text
                 else:
-                    body_parts.append(text)
+                    state["body_parts"].append(text)
 
-        # Speaker notes
-        if shape.has_text_frame and hasattr(slide, "notes_slide"):
-            try:
-                notes_slide = slide.notes_slide
-                if notes_slide and notes_slide.notes_text_frame:
-                    notes = notes_slide.notes_text_frame.text.strip()
-            except Exception:
-                pass
 
-    # Also try to get notes from the slide's notes_slide directly
-    if not notes:
-        try:
-            ns = slide.notes_slide
-            if ns and ns.notes_text_frame:
-                notes = ns.notes_text_frame.text.strip()
-        except Exception:
-            pass
+def _extract_slide(slide, slide_num: int) -> dict:
+    """Extract text, table, speaker notes, and image statistics from one slide."""
+    state: dict = {
+        "title": "",
+        "body_parts": [],
+        "image_count": 0,
+        "table_count": 0,
+    }
+    _walk_shapes(slide.shapes, state)
 
-    body = "\n".join(body_parts)
+    notes = ""
+    try:
+        ns = slide.notes_slide
+        if ns and ns.notes_text_frame:
+            notes = ns.notes_text_frame.text.strip()
+    except Exception:
+        pass
+
+    body = "\n".join(state["body_parts"])
     if notes:
-        body += f"\n\n[Notes: {notes}]"
+        body = f"{body}\n\n[Notes: {notes}]" if body else f"[Notes: {notes}]"
 
     return {
         "slide_num": slide_num,
-        "title": title,
+        "title": state["title"],
         "text": body,
-        "image_count": image_count,
-        "has_text": bool(title or body_parts or notes),
+        "image_count": state["image_count"],
+        "table_count": state["table_count"],
+        "has_text": bool(state["title"] or state["body_parts"] or notes),
     }
 
 
@@ -157,7 +202,9 @@ def _make_section(slides: list[dict], source: str, doc_title: str) -> SourceSect
             "file_type": "pptx",
             "slide_start": first["slide_num"],
             "slide_end": last["slide_num"],
+            "slide_count": len(slides),
             "image_count": sum(s["image_count"] for s in slides),
+            "table_count": sum(s["table_count"] for s in slides),
             "empty_slides": sum(0 if s["has_text"] else 1 for s in slides),
         },
     )

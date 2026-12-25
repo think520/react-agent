@@ -1,6 +1,6 @@
-import {} from "../lib/documentLinks";
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
-import { ArrowUp, Command, FileText, Globe2, ImagePlus, Library, MessageCircle, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
+import { readerLocation } from "../lib/documentLinks";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { ArrowUp, Command, ExternalLink, FileText, Globe2, ImagePlus, Library, MessageCircle, Plus, ScanText, Square, Sparkles, X } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 
 import { createChatActions } from "./chat/chatActions";
@@ -36,7 +36,11 @@ import {
 } from "../stores/chatStore";
 import { notifyError, notifyInfo } from "../stores/noticeStore";
 import { useUiStore } from "../stores/uiStore";
-import type { ChatArtifact, ChatAttachment, KnowledgeContextArtifact, OcrCapabilityStatus } from "../types";
+import type { ChatArtifact, ChatAttachment, KnowledgeContextArtifact, OcrCapabilityStatus, SourceRef } from "../types";
+
+const LazyDocumentReader = lazy(() =>
+  import("../components/DocumentReader").then((module) => ({ default: module.DocumentReader })),
+);
 
 import { initialDraft } from "./chat/chatPrimitives";
 import { ChatTranscript } from "../components/chat/ChatTranscript";
@@ -156,6 +160,8 @@ export function ChatPage() {
   const [chatOcrError, setChatOcrError] = useState("");
   const [composerDragging, setComposerDragging] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [previewCitation, setPreviewCitation] = useState<SourceRef | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
   const strictDocumentScope = useUiStore((state) => state.strictDocumentScope);
@@ -232,6 +238,19 @@ export function ChatPage() {
   useEffect(() => {
     localStorage.setItem(`bobodan:draft:${sessionId || "new"}`, draft);
   }, [draft, sessionId]);
+
+  useEffect(() => {
+    setPreviewCitation(null);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!previewCitation) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewCitation(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewCitation]);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -882,81 +901,182 @@ export function ChatPage() {
     </form>
   );
 
+  function saveAnswerToNotes(index: number) {
+    const message = messages[index];
+    if (!message || !message.content?.trim()) return;
+    const prevUser = messages[index - 1]?.role === "user" ? messages[index - 1].content.trim() : "";
+    const firstLine = message.content.trim().split("\n")[0]?.replace(/^#+\s*/, "").trim() || "";
+    const title = (prevUser || firstLine || "对话笔记").replace(/\s+/g, " ").slice(0, 48);
+    const content = message.content.trim().slice(0, 5000);
+    const refs = (message.attribution?.sources || [])
+      .filter((src) => src.source_type === "local" && src.document_id)
+      .reduce<Array<{ document_id: string; chunk_id?: string; title: string; page?: number }>>((acc, src) => {
+        if (!acc.some((item) => item.document_id === src.document_id)) {
+          acc.push({
+            document_id: src.document_id!,
+            chunk_id: src.chunk_id || undefined,
+            title: src.title,
+            page: src.page || undefined,
+          });
+        }
+        return acc;
+      }, [])
+      .slice(0, 8);
+    void api.createMemoryKnowledge({
+      scope: activeLibrary ? "library" : "global",
+      kind: "course_insight",
+      title,
+      content,
+      pinned: false,
+      references: refs,
+    }).then(() => {
+      notifyInfo(`已记到我的笔记「${title}」`);
+    }).catch((reason) => {
+      notifyError(reason instanceof Error ? reason.message : "保存到笔记失败");
+    });
+  }
+
+  const previewReaderPath = previewCitation ? readerLocation(previewCitation) : null;
+  const previewDocumentSummary = previewCitation?.document_id
+    ? (documents.find((doc) => doc.document_id === previewCitation.document_id) || {
+        document_id: previewCitation.document_id,
+        source: previewCitation.title || previewCitation.document_id,
+        title: previewCitation.title || "引用资料",
+        kind: "document",
+        collection: previewCitation.collection === "wiki" ? "wiki" as const : "material" as const,
+        content_role: "content" as const,
+      })
+    : undefined;
+  const previewReturnLabel = useUiStore((state) => state.lastChatSessionTitle);
+
   return (
-    <section className={"chat-page " + (!loading && !messages.length ? "is-empty" : "")}>
-      <div className="chat-scroll" ref={scrollRef}>
-        {loading ? <LoadingState label="正在找回这段对话…" /> : messages.length ? (
-          <ChatTranscript
-            messages={messages}
-            status={status}
-            brandState={brandState}
-            assistantName={settings?.preferences.assistant.display_name || "Bobodan"}
-            sending={sending}
-            error={error || ""}
-            truncated={truncated}
-            onContinue={() => { clearTruncated(); void send(undefined, "请从中断处继续写，不要重复已经写过的内容。"); }}
-            onPreparePractice={preparePractice}
-            onFollowUp={(prompt) => void send(undefined, prompt)}
-            onSelectionExplain={(quote) => {
-              void send(undefined, "请用更直觉的方式详细解释你刚才回答里的这段内容：\n\n> " + quote.replace(/\n/g, "\n> "));
-            }}
-            onSelectionQuote={(quote) => {
-              const snippet = "> " + quote.replace(/\n/g, "\n> ") + "\n\n";
-              setDraft((current) => (current.trim() ? current.trimEnd() + "\n\n" + snippet : snippet));
-              inputRef.current?.focus();
-            }}
-            onSelectionPractice={(quote) => {
-              useHandoffStore.getState().setPracticeTopic(quote.slice(0, 400));
-              navigate("/practice");
-            }}
-            onSelectionSaveNote={(quote) => {
-              const title = quote.replace(/\s+/g, " ").trim().slice(0, 24) || "对话知识点摘录";
-              void api.createMemoryKnowledge({
-                scope: "library",
-                kind: "course_insight",
-                title,
-                content: quote,
-                pinned: false,
-                references: [],
-              }).then(() => {
-                notifyInfo("已保存到当前资料库的个人知识");
-              }).catch((reason) => {
-                notifyError(reason instanceof Error ? reason.message : "保存知识失败");
-              });
-            }}
-            onRetry={retryMessage}
-            renderArtifact={artifactSurface}
-            onOpenReference={openReference}
-            onOpenSources={showSourceContext}
-          />
-        ) : (
-          <ChatWelcome
-            libraryName={activeLibrary?.name || ""}
-            error={error || ""}
-            composer={composer}
-            documentImporting={documentImporting}
-            documents={documents}
-            documentsUnavailable={documentsUnavailable}
-            review={review}
-            reviewStatus={reviewStatus}
-            activePractices={activePractices}
-            activePracticeStatus={activePracticeStatus}
-            onApplyPrompt={applyPrompt}
-            onImport={startDocumentImport}
-            onOpenPractice={() => navigate("/practice")}
-            onOpenExperience={() => navigate("/experience")}
-            onPrimaryAction={(action: WelcomePrimaryAction) => {
-              if (action.kind === "resume-practice") navigate(`/practice/${action.practiceSessionId}`);
-              else if (action.kind === "review") navigate("/review");
-              else if (action.kind === "library") navigate("/library");
-              else if (action.kind === "experience") navigate("/experience");
-              else if (action.kind === "import") startDocumentImport();
-              else if (action.kind === "retry") void reloadLearningState();
-            }}
-          />
-        )}
+    <section className={"chat-page " + (!loading && !messages.length ? "is-empty" : "") + (previewCitation ? " has-preview" : "")}>
+      <div className="chat-main-col">
+        <div className="chat-scroll" ref={scrollRef}>
+          {loading ? <LoadingState label="正在找回这段对话…" /> : messages.length ? (
+            <ChatTranscript
+              messages={messages}
+              status={status}
+              brandState={brandState}
+              assistantName={settings?.preferences.assistant.display_name || "Bobodan"}
+              sending={sending}
+              error={error || ""}
+              truncated={truncated}
+              onContinue={() => { clearTruncated(); void send(undefined, "请从中断处继续写，不要重复已经写过的内容。"); }}
+              onPreparePractice={preparePractice}
+              onSaveNote={saveAnswerToNotes}
+              onFollowUp={(prompt) => void send(undefined, prompt)}
+              onSelectionExplain={(quote) => {
+                void send(undefined, "请用更直觉的方式详细解释你刚才回答里的这段内容：\n\n> " + quote.replace(/\n/g, "\n> "));
+              }}
+              onSelectionQuote={(quote) => {
+                const snippet = "> " + quote.replace(/\n/g, "\n> ") + "\n\n";
+                setDraft((current) => (current.trim() ? current.trimEnd() + "\n\n" + snippet : snippet));
+                inputRef.current?.focus();
+              }}
+              onSelectionPractice={(quote) => {
+                useHandoffStore.getState().setPracticeTopic(quote.slice(0, 400));
+                navigate("/practice");
+              }}
+              onSelectionSaveNote={(quote) => {
+                const title = quote.replace(/\s+/g, " ").trim().slice(0, 24) || "对话知识点摘录";
+                void api.createMemoryKnowledge({
+                  scope: "library",
+                  kind: "course_insight",
+                  title,
+                  content: quote,
+                  pinned: false,
+                  references: [],
+                }).then(() => {
+                  notifyInfo("已记到我的笔记");
+                }).catch((reason) => {
+                  notifyError(reason instanceof Error ? reason.message : "保存笔记失败");
+                });
+              }}
+              onRetry={retryMessage}
+              renderArtifact={artifactSurface}
+              onOpenReference={openReference}
+              onOpenSources={showSourceContext}
+              onOpenCitation={(source) => setPreviewCitation(source)}
+            />
+          ) : (
+            <ChatWelcome
+              libraryName={activeLibrary?.name || ""}
+              error={error || ""}
+              composer={composer}
+              documentImporting={documentImporting}
+              documents={documents}
+              documentsUnavailable={documentsUnavailable}
+              review={review}
+              reviewStatus={reviewStatus}
+              activePractices={activePractices}
+              activePracticeStatus={activePracticeStatus}
+              onApplyPrompt={applyPrompt}
+              onImport={startDocumentImport}
+              onOpenPractice={() => navigate("/practice")}
+              onOpenExperience={() => navigate("/experience")}
+              onPrimaryAction={(action: WelcomePrimaryAction) => {
+                if (action.kind === "resume-practice") navigate(`/practice/${action.practiceSessionId}`);
+                else if (action.kind === "review") navigate("/review");
+                else if (action.kind === "library") navigate("/library");
+                else if (action.kind === "experience") navigate("/experience");
+                else if (action.kind === "import") startDocumentImport();
+                else if (action.kind === "retry") void reloadLearningState();
+              }}
+            />
+          )}
+        </div>
+        {messages.length > 0 && composer}
       </div>
-      {messages.length > 0 && composer}
+      {previewCitation && previewCitation.document_id && previewDocumentSummary && (
+        <aside className="chat-split-preview" aria-label="引用原文分栏预览">
+          <header className="chat-split-preview-header">
+            <div>
+              <span>引用原文对照</span>
+              <h3>{previewCitation.title}</h3>
+              {(previewCitation.heading || previewCitation.page || previewCitation.slide) && (
+                <small>
+                  {previewCitation.heading || (previewCitation.page ? `第 ${previewCitation.page} 页` : `第 ${previewCitation.slide} 页`)}
+                </small>
+              )}
+            </div>
+            <div className="chat-split-preview-actions">
+              {previewReaderPath && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  onClick={() => navigate(previewReaderPath, {
+                    state: location.pathname.startsWith("/chat/")
+                      ? {
+                          returnTo: location.pathname + location.search,
+                          returnLabel: previewReturnLabel ? `返回对话 · ${previewReturnLabel}` : "返回刚才的对话",
+                        }
+                      : undefined,
+                  })}
+                >
+                  <ExternalLink size={14} />全屏打开
+                </button>
+              )}
+              <IconButton label="关闭原文预览" onClick={() => setPreviewCitation(null)}>
+                <X size={16} />
+              </IconButton>
+            </div>
+          </header>
+          <div className="chat-split-preview-scroll" ref={previewScrollRef}>
+            <Suspense fallback={<LoadingState label="正在加载引用原文…" />}>
+              <LazyDocumentReader
+                key={`${previewCitation.document_id}:${previewCitation.chunk_id || ""}`}
+                documentId={previewCitation.document_id}
+                collection={previewCitation.collection === "wiki" ? "wiki" : "material"}
+                chunkId={previewCitation.chunk_id || null}
+                documentSummary={previewDocumentSummary}
+                scrollRef={previewScrollRef}
+                onError={(msg) => notifyError(msg)}
+              />
+            </Suspense>
+          </div>
+        </aside>
+      )}
     </section>
   );
 }

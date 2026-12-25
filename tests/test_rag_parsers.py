@@ -104,6 +104,36 @@ Body text.
         sections = parse_md(md, tmp_path)
         assert "neural" in sections[0].metadata.get("tags", [])
 
+    def test_ignores_headings_inside_fenced_code_blocks_and_keeps_preamble(self, tmp_path):
+        md = self._write_md(tmp_path, "code_and_preamble.md", """Preamble intro before any heading.
+
+# Section One
+
+```python
+# This is a Python comment, not a heading
+def f(x):
+    return x + 1
+```
+
+~~~bash
+## Another comment inside tilde fence
+echo ok
+~~~
+
+## Subsection
+
+Final paragraph.
+""")
+        sections = parse_md(md, tmp_path)
+        assert len(sections) == 3
+        assert sections[0].heading_path == []
+        assert "Preamble intro" in sections[0].text
+        assert sections[1].heading_path == ["Section One"]
+        assert "# This is a Python comment" in sections[1].text
+        assert "## Another comment inside tilde fence" in sections[1].text
+        assert sections[2].heading_path == ["Section One", "Subsection"]
+        assert "Final paragraph." in sections[2].text
+
 
 # ── SourceSection ───────────────────────────────────────────────────────
 

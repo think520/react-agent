@@ -109,8 +109,21 @@ export function ReviewPage() {
         const fallbackReason = wrongAnswerFallbackNotice(variant.mode, variant.reason);
         if (fallbackReason) notifyInfo(fallbackReason);
         ids = [variant.question_id];
+      } else if (item.questionIds.length) {
+        ids = item.questionIds;
       } else {
-        ids = item.questionIds.length ? item.questionIds : (await api.generateQuestions(item.title)).question_ids || [];
+        const generated = await api.generateQuestions(item.title);
+        if (generated.status === "web_consent_required") {
+          setError(generated.reason || "当前本地资料不足以直接出复习题，可先导入相关资料或前往练习页联网补充。");
+          setWorkingId("");
+          return;
+        }
+        ids = generated.question_ids || [];
+      }
+      if (!ids.length) {
+        setError("未能为该知识点生成复习题，请稍后重试或前往练习页手动出题。");
+        setWorkingId("");
+        return;
       }
       const practice = await api.startPractice(undefined, ids, "review");
       navigate(`/practice/${practice.practice_session_id}`);
@@ -120,10 +133,41 @@ export function ReviewPage() {
     }
   }
 
+  async function startBatchReview() {
+    if (!items.length || workingId) return;
+    setWorkingId("batch");
+    setError("");
+    try {
+      // Collect existing due/wrong question IDs (up to 10) for an instant batch session;
+      // if all top items require fresh variant generation, start the highest-priority item.
+      const pooled = Array.from(new Set(items.flatMap((item) => item.questionIds))).slice(0, 10);
+      if (pooled.length > 0) {
+        const practice = await api.startPractice(undefined, pooled, "review");
+        navigate(`/practice/${practice.practice_session_id}`);
+        return;
+      }
+      await startReview(items[0]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "无法开始今日复习。");
+      setWorkingId("");
+    }
+  }
+
   return (
     <section className="page-scroll">
       <div className="page-container review-container">
-        <header className="page-heading"><div><h2>今天的复习</h2></div><div className="heading-actions"><button className="quiet-button" onClick={() => navigate("/practice/bank")}><Library size={16} />题库</button><button className="quiet-button" onClick={() => void loadQueue()}><RefreshCw size={16} />刷新</button></div></header>
+        <header className="page-heading">
+          <div><h2>今天的复习</h2></div>
+          <div className="heading-actions">
+            {items.length > 0 && (
+              <button className="primary-button" type="button" disabled={Boolean(workingId)} onClick={() => void startBatchReview()}>
+                <BookOpenCheck size={16} />{workingId === "batch" ? "正在准备…" : "一键开始今日复习"}
+              </button>
+            )}
+            <button className="quiet-button" type="button" onClick={() => navigate("/practice/bank")}><Library size={16} />题库</button>
+            <button className="quiet-button" type="button" onClick={() => void loadQueue()}><RefreshCw size={16} />刷新</button>
+          </div>
+        </header>
         {error && <ErrorNotice message={error} />}
         {loading ? <LoadingState label="正在整理复习队列…" state="thinking" /> : items.length ? <>
           {queue?.personalization?.length ? <details className="personalization-chip review-personalization"><summary><Brain size={16} />复习排序依据 <span>{queue.personalization.length}</span></summary><div>{queue.personalization.map((reference) => <section key={reference.id}><strong><MathText text={reference.title} /></strong><p><MathText text={reference.content} /></p><small>{reference.scope === "global" ? "全局" : "当前资料库"}</small></section>)}</div></details> : null}

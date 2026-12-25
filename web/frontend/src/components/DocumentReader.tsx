@@ -346,11 +346,14 @@ export function DocumentReader({
       if (e.key !== "Escape" && shouldIgnoreShortcut(e)) return;
       if (e.key === "[") closeRail();
       if (e.key === "]") openRailPanel();
-      if (e.key === "Escape") setRailOpen(false);
+      if (e.key === "Escape" && railOpen) {
+        e.preventDefault();
+        setRailOpen(false);
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [closeRail, openRailPanel]);
+  }, [closeRail, openRailPanel, railOpen]);
 
   // 选区工具条要**贴着选区**出现（用户反馈：原来钉在正文顶部，选到文章中间时离得很远）。
   // 记下 Range 本身，滚动时按它重算位置 —— Range 会跟着文档走，不需要缓存坐标。
@@ -401,6 +404,7 @@ export function DocumentReader({
     };
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && selectionRangeRef.current) {
+        event.preventDefault();
         setSelectionQuote("");
         selectionRangeRef.current = null;
         setSelectionAnchor(null);

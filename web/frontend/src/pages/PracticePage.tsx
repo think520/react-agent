@@ -163,6 +163,7 @@ export function PracticePage() {
   const [mode, setMode] = useState<"generate" | "search">("generate");
   // W1 E5：逐题生成（边出边看）。默认关闭 —— 每道题一次模型调用，用户显式选择才走。
   const [stepwise, setStepwise] = useState(false);
+  const [questionCount, setQuestionCount] = useState<2 | 5 | 10>(5);
   const pipeline = useQuestionPipeline();
   const [resolution, setResolution] = useState<{ original: string; resolved: string } | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
@@ -212,15 +213,27 @@ export function PracticePage() {
     }
   }, [libraryId]);
 
+  const materialDocuments = useMemo(
+    () => documents.filter((doc) => doc.collection !== "wiki"),
+    [documents],
+  );
   const scopeGroups = useMemo(() => derivePracticeScopeGroups(documents), [documents]);
+  const selectedSingleDoc = useMemo(
+    () => (scopeKey.startsWith("doc:")
+      ? materialDocuments.find((doc) => `doc:${doc.document_id}` === scopeKey) ?? null
+      : null),
+    [materialDocuments, scopeKey],
+  );
   const selectedScopeGroup = useMemo(
-    () => scopeGroups.find((group) => group.key === scopeKey) ?? null,
+    () => (scopeKey.startsWith("doc:") ? null : scopeGroups.find((group) => group.key === scopeKey) ?? null),
     [scopeGroups, scopeKey],
   );
-  const effectiveScope = useMemo(
-    () => resolveEffectivePracticeScope(selectedScopeGroup, selectedDocumentIds),
-    [selectedScopeGroup, selectedDocumentIds],
-  );
+  const effectiveScope = useMemo(() => {
+    if (selectedSingleDoc) {
+      return { course: selectedSingleDoc.course || undefined, documentIds: [selectedSingleDoc.document_id] };
+    }
+    return resolveEffectivePracticeScope(selectedScopeGroup, selectedDocumentIds);
+  }, [selectedSingleDoc, selectedScopeGroup, selectedDocumentIds]);
   const scopedDocuments = useMemo(() => {
     if (effectiveScope.documentIds.length === 0) return [];
     const byId = new Map(documents.map((doc) => [doc.document_id, doc]));
@@ -297,12 +310,12 @@ export function PracticePage() {
       if (stepwise && query && mode === "generate") {
         // W1 E5：逐题生成 —— 每就绪一道就显示一道，出完再开练习。
         pipelineStartedRef.current = false;
-        await pipeline.start(query, 5, effectiveScope.documentIds, effectiveScope.course);
+        await pipeline.start(query, questionCount, effectiveScope.documentIds, effectiveScope.course);
         return;
       }
       const generated = query
         ? await api.generateQuestions(
-            query, effectiveScope.course, effectiveScope.documentIds, webResearchId || undefined, webConfirmed, mode,
+            query, effectiveScope.course, effectiveScope.documentIds, webResearchId || undefined, webConfirmed, mode, questionCount,
           )
         : null;
       if (generated?.status === "web_consent_required") {
@@ -505,13 +518,30 @@ export function PracticePage() {
           )}
           <label htmlFor="practice-topic">想练习什么？</label>
           {working && <BrandIllustration state="writing" size={64} />}
-          <div><input id="practice-topic" value={topic} onChange={(event) => { setTopic(event.target.value); setWebConsent(null); }} placeholder="例如：Dijkstra 的贪心证明" /><button className="primary-button" disabled={working}><Play size={16} />{working ? "正在准备" : mode === "search" ? "联网搜题" : "生成 5 题"}</button></div>
+          <div><input id="practice-topic" value={topic} onChange={(event) => { setTopic(event.target.value); setWebConsent(null); }} placeholder="例如：Dijkstra 的贪心证明" /><button className="primary-button" disabled={working}><Play size={16} />{working ? "正在准备" : mode === "search" ? "联网搜题" : `生成 ${questionCount} 题`}</button></div>
+          <div className="practice-count-row" role="group" aria-label="出题数量">
+            <span>题目数量</span>
+            <div className="practice-mode practice-count-seg">
+              {([2, 5, 10] as const).map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  aria-pressed={questionCount === count}
+                  className={questionCount === count ? "active" : ""}
+                  disabled={working}
+                  onClick={() => setQuestionCount(count)}
+                >
+                  {count} 题
+                </button>
+              ))}
+            </div>
+          </div>
           <small>{mode === "search"
             ? "只提取网页上已经存在的题目，不自己编写；来源页会存成快照，可以点回原文。"
             : "留空时会从现有题库与资料重点中选择。"}</small>
-          {scopeGroups.length > 0 && (
+          {(scopeGroups.length > 0 || materialDocuments.length > 0) && (
             <div className="practice-scope-row">
-              <span className="practice-scope-label">课程 / 文件夹范围</span>
+              <span className="practice-scope-label">课程 / 资料范围</span>
               <DropdownSelect
                 value={scopeKey}
                 onChange={(next) => { setScopeKey(next); setWebConsent(null); }}
@@ -519,25 +549,34 @@ export function PracticePage() {
                 defaultLabel="全部资料 / 学习书桌"
                 ariaLabel="按课程或文件夹筛选出题范围"
                 disabled={working}
-                options={scopeGroups.map((group) => ({
-                  value: group.key,
-                  label: `${group.label}（${group.count} 份）`,
-                  hint: group.course ? "课程" : "文件夹",
-                }))}
+                options={[
+                  ...scopeGroups.map((group) => ({
+                    value: group.key,
+                    label: `${group.label}（${group.count} 份）`,
+                    hint: group.course ? "课程" : "文件夹",
+                  })),
+                  ...materialDocuments.slice(0, 60).map((doc) => ({
+                    value: `doc:${doc.document_id}`,
+                    label: doc.title || doc.source,
+                    hint: "单篇资料",
+                  })),
+                ]}
               />
             </div>
           )}
-          {(selectedScopeGroup || selectedDocuments.length > 0) && (
+          {(selectedSingleDoc || selectedScopeGroup || selectedDocuments.length > 0) && (
             <div className="practice-scope">
               <BookOpen size={16} />
               <span>
-                {selectedScopeGroup
-                  ? `已选范围：${selectedScopeGroup.label}（${effectiveScope.documentIds.length} 份资料）${
-                      selectedDocuments.length > 0 && effectiveScope.documentIds.length < selectedScopeGroup.documentIds.length
-                        ? " · 已按书桌勾选缩窄"
-                        : ""
-                    }`
-                  : `当前范围：${selectedDocuments.map((document) => document.title || document.source).slice(0, 3).join("、")}${selectedDocuments.length > 3 ? ` 等 ${selectedDocuments.length} 份` : ""}`}
+                {selectedSingleDoc
+                  ? `已选单篇资料：${selectedSingleDoc.title || selectedSingleDoc.source}`
+                  : selectedScopeGroup
+                    ? `已选范围：${selectedScopeGroup.label}（${effectiveScope.documentIds.length} 份资料）${
+                        selectedDocuments.length > 0 && effectiveScope.documentIds.length < selectedScopeGroup.documentIds.length
+                          ? " · 已按书桌勾选缩窄"
+                          : ""
+                      }`
+                    : `当前范围：${selectedDocuments.map((document) => document.title || document.source).slice(0, 3).join("、")}${selectedDocuments.length > 3 ? ` 等 ${selectedDocuments.length} 份` : ""}`}
               </span>
             </div>
           )}

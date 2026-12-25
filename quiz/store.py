@@ -690,6 +690,14 @@ class QuizStore(SQLiteStoreMixin):
             conn.commit()
             return cur.rowcount > 0
 
+    def delete_question(self, question_id: int) -> bool:
+        with self._managed_conn() as conn:
+            conn.execute("DELETE FROM question_set_items WHERE question_id = ?", (question_id,))
+            conn.execute("DELETE FROM quiz_attempts WHERE question_id = ?", (question_id,))
+            cur = conn.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
     def replace_question_set_items(self, set_id: int, question_ids) -> bool:
         with self._managed_conn() as conn:
             if not conn.execute(

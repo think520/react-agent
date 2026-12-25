@@ -2,7 +2,7 @@
  * 设置项级搜索（2026-10-17 S5）：搜索的是**每一条设置**，不只是分节名。
  * 命中后切到所属分节并滚动/高亮对应行（见 SettingsDialog.jumpTo）。
  */
-export type SettingsTab = "me" | "assistant" | "appearance" | "models" | "rag" | "memory" | "skills" | "security" | "status" | "experiments";
+export type SettingsTab = "me" | "assistant" | "appearance" | "models" | "rag" | "memory" | "skills" | "security" | "status";
 
 export interface SettingsSearchEntry {
   id: string;
@@ -19,6 +19,7 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { id: "assistant-teaching", label: "教学方式", aliases: "引导式 讲解式 陪练式 风格", tab: "assistant" },
   { id: "assistant-depth", label: "回答深度", aliases: "简洁 标准 深入", tab: "assistant" },
   { id: "assistant-feedback", label: "反馈方式", aliases: "温和 直接 反馈", tab: "assistant" },
+  { id: "appearance-theme", label: "外观主题", aliases: "深色 暗色 浅色 亮色 主题 夜间 高对比", tab: "appearance" },
   { id: "appearance-font", label: "阅读字体", aliases: "今楷 宋体 字体", tab: "appearance" },
   { id: "appearance-size", label: "正文字号", aliases: "字号 大小", tab: "appearance" },
   { id: "appearance-width", label: "内容宽度", aliases: "宽度 窄 宽", tab: "appearance" },
@@ -47,7 +48,6 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { id: "security-boundary", label: "平台边界", aliases: "上传 本地优先 隐私", tab: "security" },
   { id: "status-runtime", label: "运行状态", aliases: "后端 索引 版本 状态", tab: "status" },
   { id: "status-version", label: "版本", aliases: "版本 更新 about", tab: "status" },
-  { id: "experiments-list", label: "实验开关", aliases: "实验 预览", tab: "experiments" },
 ];
 
 export function searchSettings(query: string): SettingsSearchEntry[] {

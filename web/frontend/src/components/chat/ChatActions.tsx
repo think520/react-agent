@@ -1,27 +1,32 @@
-import { ArrowUpRight, BookOpen, Check, Copy, RotateCcw } from "lucide-react";
+import { ArrowUpRight, BookmarkPlus, BookOpen, Check, Copy, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { FollowUpSuggestion } from "../../lib/chatFollowUps";
 
-/** Chat 的 Actions 层（W-F7）：回答下方的可执行动作（练习 / 复制 / 快捷追问）。 */
+/** Chat 的 Actions 层（W-F7）：回答下方的可执行动作（练习 / 记到笔记 / 复制 / 快捷追问）。 */
 export function AnswerActions({
   content = "",
   onPreparePractice,
+  onSaveNote,
   followUps,
   disabled = false,
   onFollowUp,
 }: {
   content?: string;
   onPreparePractice: () => void;
+  onSaveNote?: () => void;
   followUps?: FollowUpSuggestion[];
   disabled?: boolean;
   onFollowUp?: (prompt: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [savedNote, setSavedNote] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const noteTimerRef = useRef<number | null>(null);
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
   }, []);
 
   async function handleCopy() {
@@ -36,6 +41,14 @@ export function AnswerActions({
     }
   }
 
+  function handleSaveNote() {
+    if (!onSaveNote) return;
+    onSaveNote();
+    setSavedNote(true);
+    if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => setSavedNote(false), 1800);
+  }
+
   return (
     <div className="answer-footer-block">
       <div className="answer-actions">
@@ -43,6 +56,18 @@ export function AnswerActions({
           <BookOpen size={16} />
           生成 5 道练习
         </button>
+        {content && onSaveNote && (
+          <button
+            className="quiet-button"
+            type="button"
+            disabled={disabled}
+            aria-label={savedNote ? "已记到笔记" : "记到笔记"}
+            onClick={handleSaveNote}
+          >
+            {savedNote ? <Check size={16} /> : <BookmarkPlus size={16} />}
+            {savedNote ? "已记到笔记" : "记到笔记"}
+          </button>
+        )}
         {content && (
           <button
             className="quiet-button"

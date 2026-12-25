@@ -351,6 +351,26 @@ export function QuestionBankPage() {
     }
   }
 
+  async function deleteQuestion(item: QuestionBankItem) {
+    const ok = await confirm({
+      title: `删除题库第 ${item.id} 题？`,
+      detail: "删除后将一并移除该题的作答记录，无法恢复。",
+      confirmLabel: "删除题目",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusyId(item.id);
+    setError("");
+    try {
+      await api.deleteBankQuestion(item.id);
+      await Promise.all([load(), loadSets()]);
+    } catch (reason) {
+      setError(toErrorMessage(reason, "删除题目失败。"));
+    } finally {
+      setBusyId(0);
+    }
+  }
+
   /** D4: the same stable id drives both the practice and the explanation. The
    *  draft names question_id so the agent can read it back through bank_list. */
   function askAi(item: QuestionBankItem) {
@@ -366,9 +386,10 @@ export function QuestionBankPage() {
     setStarting("selection");
     setError("");
     try {
-      // "Practice what I am looking at": the same filter set the list used.
+      // "Practice what I am looking at": the same filter set the list used (including setId).
       const created = await api.startBankPractice({
         state,
+        setId: setId || undefined,
         concept: concept || undefined,
         questionType: qtype || undefined,
         difficulty: difficulty || undefined,
@@ -564,6 +585,13 @@ export function QuestionBankPage() {
                   ))}
                 </div>
                 <h3><MathText text={item.question} /></h3>
+                {item.options && item.options.length > 0 && (
+                  <ul className="bank-options">
+                    {item.options.map((opt, idx) => (
+                      <li key={`${item.id}-opt-${idx}`}><MathText text={opt} /></li>
+                    ))}
+                  </ul>
+                )}
                 {item.answer && (
                   <details className="bank-reveal">
                     <summary>查看参考答案与解析</summary>
@@ -618,6 +646,9 @@ export function QuestionBankPage() {
                       ]}
                     />
                     {setId ? <button className="quiet-button" type="button" disabled={setsWorking} onClick={() => void removeFromSet(item)}><X size={14} />移出这集</button> : null}
+                    <button className="icon-button" type="button" aria-label={`删除第 ${item.id} 题`} title="删除此题" disabled={busyId === item.id} onClick={() => void deleteQuestion(item)}>
+                      <Trash2 size={15} />
+                    </button>
                     <button className="primary-button" type="button" disabled={starting === `question-${item.id}`} onClick={() => void startPractice(item)}>
                       {starting === `question-${item.id}` ? "正在准备" : "练这题"}<ArrowRight size={15} />
                     </button>

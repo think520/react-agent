@@ -1,7 +1,8 @@
 """DOCX parser — heading-style-aware section splitting.
 
 Uses python-docx for document parsing.
-Reads Heading 1/2/3 styles as section boundaries.
+Reads Heading 1/2/3 styles as section boundaries, preserves tables in document
+order, and extracts text inside Word textboxes (w:txbxContent).
 """
 
 from __future__ import annotations
@@ -26,16 +27,14 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
 
     try:
         from docx import Document
-    except ImportError:
-        return []
+    except ImportError as error:
+        raise RuntimeError("python-docx is required to parse DOCX files") from error
 
     try:
         doc = Document(str(path))
-    except Exception:
-        return []
+    except Exception as error:
+        raise ValueError(f"cannot parse DOCX file: {path.name}") from error
 
-    # Extract sections by heading style, walking the body **in order** so a
-    # table stays inside the section it belongs to.
     from docx.table import Table
 
     sections: list[SourceSection] = []
@@ -69,8 +68,6 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
 
     for block in _iter_blocks(doc):
         if isinstance(block, Table):
-            # python-docx keeps cell text out of doc.paragraphs, so tables used
-            # to be dropped silently: unsearchable and unusable as evidence.
             table_text = _table_text(block)
             if table_text:
                 current_text.append(table_text)
@@ -79,8 +76,6 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
 
         para = block
         style_name = para.style.name if para.style else ""
-
-        # Detect heading styles
         heading_level = _get_heading_level(style_name)
 
         if heading_level > 0:
@@ -89,29 +84,25 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
             if not title:
                 continue
 
-            # Update heading stack
             while heading_stack and heading_stack[-1][0] >= heading_level:
                 heading_stack.pop()
             heading_stack.append((heading_level, title))
             current_heading_path = [h[1] for h in heading_stack]
         else:
-            # Count embedded pictures in this paragraph (P5G.0: an
-            # image-heavy DOCX must be reported, not silently flattened).
             current_image_count += _para_image_count(para)
             text = para.text.strip()
             if text:
                 current_text.append(text)
+            for box_line in _para_textbox_lines(para):
+                if box_line and box_line != text:
+                    current_text.append(box_line)
 
     _flush()
     return sections
 
 
 def _iter_blocks(doc):
-    """Yield paragraphs and tables in document order.
-
-    `doc.paragraphs` and `doc.tables` are separate lists, so their relative
-    position is lost; walking the body children restores it.
-    """
+    """Yield paragraphs and tables in document order."""
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
@@ -132,6 +123,42 @@ def _table_text(table) -> str:
     return "\n".join(rows)
 
 
+def _para_textbox_lines(paragraph) -> list[str]:
+    """Extract paragraph text from Word textboxes (w:txbxContent), skipping AlternateContent Fallbacks."""
+    try:
+        from docx.oxml.ns import qn
+
+        txbx_tag = qn("w:txbxContent")
+        p_tag = qn("w:p")
+        t_tag = qn("w:t")
+        lines: list[str] = []
+        seen: set[str] = set()
+
+        def _walk(node) -> None:
+            tag = str(getattr(node, "tag", ""))
+            # Word duplicates shapes inside mc:AlternateContent (Choice + Fallback).
+            if tag.endswith("}AlternateContent"):
+                choices = [child for child in node if str(getattr(child, "tag", "")).endswith("}Choice")]
+                targets = choices if choices else list(node)
+                for child in targets:
+                    _walk(child)
+                return
+            if tag == txbx_tag:
+                for p_el in node.findall(".//" + p_tag):
+                    joined = "".join(t.text or "" for t in p_el.findall(".//" + t_tag)).strip()
+                    if joined and joined not in seen:
+                        seen.add(joined)
+                        lines.append(joined)
+                return
+            for child in node:
+                _walk(child)
+
+        _walk(paragraph._element)
+        return lines
+    except Exception:
+        return []
+
+
 def _para_image_count(paragraph) -> int:
     """Count images inside one paragraph (inline drawings / legacy pict)."""
     try:
@@ -145,18 +172,13 @@ def _para_image_count(paragraph) -> int:
 
 
 def _get_heading_level(style_name: str) -> int:
-    """Extract heading level from Word style name.
-
-    Returns 0 if not a heading style.
-    """
+    """Extract heading level from Word style name. Returns 0 if not a heading."""
     style_lower = style_name.lower()
 
-    # Standard heading styles
     for level in range(1, 10):
         if style_lower == f"heading {level}":
             return level
 
-    # Chinese heading styles
     heading_map = {
         "标题 1": 1, "标题 2": 2, "标题 3": 3,
         "标题 4": 4, "标题 5": 5, "标题 6": 6,

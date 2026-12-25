@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from service.memory_service import MemoryService
 from web.backend.deps import (
+    get_config,
+    get_library_runtime_context,
     get_preferences,
-    get_config, get_request_workspace, get_workspace,
+    get_request_workspace,
+    get_runtime_context,
+    get_workspace,
+    parse_provider_ref,
 )
 from web.backend.errors import APIError, unwrap_service_result
 
@@ -46,6 +52,19 @@ class LegacyImportRequest(BaseModel):
 
 class ConsolidateRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=64)
+
+
+class NoteFormulaPolishRequest(BaseModel):
+    markdown: str = Field(..., min_length=1, max_length=20000)
+    provider: str | None = None
+
+
+_NOTE_FORMULA_POLISH_PROMPT = """\
+你是学习笔记排版校对助手。请对用户的学习笔记（可能来自手写照片 OCR）做轻量校对：
+1. 只修正常见 OCR 错别字、统一数学公式为规范 KaTeX/LaTeX 语法（行内 `$...$`、独立块 `$$...$$`），并理顺 Markdown 标题与列表层级。
+2. 严禁篡改原意、严禁编造原笔记中不存在的结论或定理、严禁删减用户的解题步骤与关键推导。
+3. 直接输出整理后的完整 Markdown 正文，不要外包 ```markdown 代码块，不要附加解释说明。
+"""
 
 
 def _service(request: Request) -> MemoryService:
@@ -150,3 +169,37 @@ def consolidate(body: ConsolidateRequest, request: Request) -> dict:
     return _unwrap(MemoryConsolidationService(
         get_request_workspace(request), legacy_workspace=get_workspace(),
     ).consolidate_now(session_id=body.session_id))
+
+
+@router.post("/notes/polish-formula")
+async def polish_note_formula(body: NoteFormulaPolishRequest, request: Request) -> dict:
+    """Fix OCR typos and KaTeX/LaTeX formula syntax in a personal note draft without changing meaning."""
+    config = get_config()
+    workspace = get_request_workspace(request)
+    preferences = get_preferences(config)
+    requested = body.provider or preferences.get("ai", {}).get("default_provider")
+    provider_name, model_name = parse_provider_ref(requested)
+    runtime = get_runtime_context() if workspace == get_workspace() else get_library_runtime_context(workspace)
+    try:
+        provider = runtime.create_provider(provider_name, model=model_name)
+    except ValueError as exc:
+        raise APIError(409, "provider_unavailable", str(exc)) from exc
+
+    def _run() -> str:
+        response = provider.complete([
+            {"role": "system", "content": _NOTE_FORMULA_POLISH_PROMPT},
+            {"role": "user", "content": body.markdown},
+        ])
+        text = str(getattr(response, "content", "") or "").strip()
+        # Strip accidental outer markdown fence if model wrapped it anyway.
+        if text.startswith("```") and text.endswith("```"):
+            lines = text.splitlines()
+            if len(lines) >= 2:
+                text = "\n".join(lines[1:-1]).strip()
+        return text or body.markdown
+
+    try:
+        polished = await run_in_threadpool(_run)
+    except Exception as exc:
+        raise APIError(502, "note_polish_failed", f"公式排版修正暂时不可用：{exc}") from exc
+    return {"ok": True, "markdown": polished}

@@ -113,6 +113,10 @@ export const workspaceApi = {
   deleteMemoryKnowledge: (id: string) => request<{ deleted: boolean }>(
     `/api/memory/knowledge/${encodeURIComponent(id)}`, { method: "DELETE" },
   ),
+  polishNoteFormula: (markdown: string, provider?: string) => request<{ ok: boolean; markdown: string }>(
+    "/api/memory/notes/polish-formula",
+    json({ markdown, provider: provider || null }),
+  ),
   memoryCandidates: () => request<{ candidates: KnowledgeCandidate[] }>("/api/memory/candidates"),
   confirmMemoryCandidate: (id: string, edits: Record<string, unknown>) => request<{ item: PersonalKnowledgeItem; candidate: KnowledgeCandidate }>(
     `/api/memory/candidates/${encodeURIComponent(id)}/confirm`, json({ edits }),

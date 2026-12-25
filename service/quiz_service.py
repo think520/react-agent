@@ -846,6 +846,7 @@ class QuizService:
         question_ids: list[int] | None = None,
         *,
         state: str | None = None,
+        set_id: int | None = None,
         qtype: str | None = None,
         difficulty: str | None = None,
         source: str | None = None,
@@ -858,11 +859,18 @@ class QuizService:
         ids = [int(item) for item in (question_ids or []) if int(item) > 0][:15]
         if not ids:
             # "Practice what I am looking at": the same filter set the list used,
-            # so a concept / keyword / bookmark filter can be practised directly.
+            # so a concept / keyword / bookmark / set filter can be practised directly.
             filters = self._bank_filters(
                 state=state, qtype=qtype, difficulty=difficulty, source=source,
                 course=course, concept=concept, query=query,
             )
+            if set_id is not None:
+                record = store.get_question_set(int(set_id))
+                if not record:
+                    return _err("练习集不存在。", code="question_set_not_found")
+                if not record["question_ids"]:
+                    return _err("题库中没有符合条件的题目。", code="bank_empty")
+                filters["question_ids"] = record["question_ids"]
             ids = [
                 item["id"]
                 for item in store.list_bank_questions(
@@ -873,6 +881,12 @@ class QuizService:
         if not ids:
             return _err("题库中没有符合条件的题目。", code="bank_empty")
         return self.start_quiz(count=len(ids), question_ids=ids, origin="practice")
+
+    def delete_question(self, question_id: int) -> dict[str, Any]:
+        deleted = QuizStore(self.workspace).delete_question(int(question_id))
+        if not deleted:
+            return _err("题目不存在。", code="question_not_found")
+        return _ok(question_id=int(question_id), deleted=True)
 
     # --- Named practice sets (E18 / D2 / D8) ---
 

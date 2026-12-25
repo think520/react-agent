@@ -32,6 +32,9 @@ vi.mock("../lib/api", async (importOriginal) => {
       createMemoryKnowledge: vi.fn(),
       updateMemoryKnowledge: vi.fn(),
       deleteMemoryKnowledge: vi.fn(),
+      ocrStatus: vi.fn(),
+      ocrChatAttachment: vi.fn(),
+      polishNoteFormula: vi.fn(),
     },
   };
 });
@@ -166,5 +169,104 @@ describe("R02 草稿隔离与恢复（F01）", () => {
     renderPage();
     expect(localStorage.getItem(keyFor("new"))).toBeNull();
     expect(screen.queryByRole("textbox", { name: "笔记正文" })).toBeNull();
+  });
+});
+
+describe("Wave B2 笔记导入、手写 OCR 校对与分栏预览", () => {
+  it("导入本地 Markdown 文件后自动进入分栏实时 KaTeX 预览", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "导入笔记" });
+    const fileInput = screen.getByLabelText("选择要导入的笔记文件") as HTMLInputElement;
+    const mdFile = new File(["# 贝叶斯公式\n\n后验概率 $P(A|B) = \\frac{P(B|A)P(A)}{P(B)}$。"], "bayes.md", {
+      type: "text/markdown",
+    });
+    Object.defineProperty(mdFile, "text", {
+      value: async () => "# 贝叶斯公式\n\n后验概率 $P(A|B) = \\frac{P(B|A)P(A)}{P(B)}$。",
+    });
+
+    fireEvent.change(fileInput, { target: { files: [mdFile] } });
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "笔记正文" })).toHaveValue(
+      "# 贝叶斯公式\n\n后验概率 $P(A|B) = \\frac{P(B|A)P(A)}{P(B)}$。",
+    ));
+    expect(screen.getByLabelText("笔记实时预览")).toBeInTheDocument();
+  });
+
+  it("导入手写照片先展示 DeepSeek OCR 显式确认卡，确认后进入校对草稿并支持公式排版修正", async () => {
+    vi.mocked(api.ocrStatus).mockResolvedValue({
+      available: true,
+      endpoint_host: "api.deepseek.com",
+      provider: "deepseek",
+      reason: "",
+    } as never);
+    vi.mocked(api.ocrChatAttachment).mockResolvedValue({
+      ok: true,
+      attachment: {
+        type: "file",
+        name: "handwriting.jpg",
+        mime_type: "image/jpeg",
+        text: "拉格朗日中值定理: f(b) - f(a) = f'(xi)(b - a)",
+        char_count: 42,
+        truncated: false,
+        ocr_method: "deepseek_ocr",
+        warnings: [],
+      },
+    } as never);
+    vi.mocked(api.polishNoteFormula).mockResolvedValue({
+      ok: true,
+      markdown: "# handwriting\n\n拉格朗日中值定理：$f(b) - f(a) = f'(\\xi)(b - a)$",
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:handwriting-preview");
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      renderPage();
+      await screen.findByRole("button", { name: "导入笔记" });
+      const fileInput = screen.getByLabelText("选择要导入的笔记文件") as HTMLInputElement;
+      const imgFile = new File(["fake-jpeg"], "handwriting.jpg", { type: "image/jpeg" });
+
+      fireEvent.change(fileInput, { target: { files: [imgFile] } });
+
+      // Must NOT upload before explicit user confirmation
+      expect(await screen.findByRole("region", { name: "手写笔记 DeepSeek OCR 确认" })).toBeInTheDocument();
+      expect(api.ocrChatAttachment).not.toHaveBeenCalled();
+
+      fireEvent.click(await screen.findByRole("button", { name: "确认并 OCR 识字" }));
+
+      await waitFor(() => expect(api.ocrChatAttachment).toHaveBeenCalledWith(imgFile, {
+        confirmed: true,
+        purpose: "rich_layout_recognition",
+      }));
+      expect(await screen.findByAltText("手写原图：handwriting.jpg")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "AI 修正公式排版" }));
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "笔记正文" }))
+        .toHaveValue("# handwriting\n\n拉格朗日中值定理：$f(b) - f(a) = f'(\\xi)(b - a)$"));
+
+      // Undo polish restores original OCR text
+      fireEvent.click(screen.getByRole("button", { name: "撤回排版" }));
+      expect(screen.getByRole("textbox", { name: "笔记正文" }))
+        .toHaveValue("# handwriting\n\n拉格朗日中值定理: f(b) - f(a) = f'(xi)(b - a)");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it("点击笔记卡片直接打开渲染阅读视图，且支持 Ctrl+\\ 切换分栏", async () => {
+    seedTwoNotes();
+    renderPage();
+    fireEvent.click(await screen.findByText("Note A"));
+
+    expect(await screen.findByRole("article", { name: "笔记阅读视图" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "基于这篇笔记出题" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑笔记" }));
+    const box = screen.getByRole("textbox", { name: "笔记正文" });
+    expect(screen.queryByLabelText("笔记实时预览")).toBeNull();
+    fireEvent.keyDown(box, { key: "\\", ctrlKey: true });
+    expect(screen.getByLabelText("笔记实时预览")).toBeInTheDocument();
   });
 });

@@ -1,14 +1,27 @@
 """PDF parser — page-aware section splitting.
 
 Uses pypdf (MIT/BSD licensed) for text extraction.
-Detects scanned pages (empty text) and marks them needs_ocr.
+Detects scanned or image-heavy low-text pages and marks them needs_ocr.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from rag.source_section import SourceSection
+
+_WHITESPACE_RE = re.compile(r"\s+")
+# A page containing embedded images and fewer than this many non-whitespace
+# characters is almost always a scanned page with only a header / page number.
+_LOW_TEXT_IMAGE_PAGE_CHARS = 40
+
+
+def _page_image_count(page) -> int:
+    try:
+        return len(page.images)
+    except Exception:
+        return 0
 
 
 def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
@@ -52,20 +65,25 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
         except Exception:
             text = ""
         text = text.strip()
+        image_count = _page_image_count(page)
+        compact_len = len(_WHITESPACE_RE.sub("", text))
+        needs_ocr = (not text) or (image_count > 0 and compact_len < _LOW_TEXT_IMAGE_PAGE_CHARS)
 
-        if not text:
-            # Scanned or image-only page — mark for OCR
+        if needs_ocr:
+            # Scanned, image-only, or header/page-number-only scanned page.
             sections.append(SourceSection(
                 source=source,
                 doc_title=doc_title,
                 unit_type="page",
                 unit_range=f"p{i + 1}",
                 heading_path=[],
-                text="",
+                text=text,
                 metadata={
                     "file_type": "pdf",
                     "page_start": i + 1,
                     "page_end": i + 1,
+                    "page_count": 1,
+                    "image_count": image_count,
                     "needs_ocr": True,
                 },
             ))
@@ -76,9 +94,7 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
         heading_path = []
         first_line = lines[0].strip() if lines else ""
 
-        # Heuristic: if first line is short and looks like a heading
         if first_line and len(first_line) < 100 and not first_line.endswith(("。", ".", "，", ",")):
-            # Check if it looks like a chapter/section title
             if any(first_line.startswith(prefix) for prefix in
                    ("第", "Chapter", "CHAPTER", "Ch.", "§", "Section")):
                 heading_path = [first_line]
@@ -94,10 +110,11 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
                 "file_type": "pdf",
                 "page_start": i + 1,
                 "page_end": i + 1,
+                "page_count": 1,
+                "image_count": image_count,
             },
         ))
 
-    # Merge consecutive pages with the same heading into larger sections
     return _merge_pages(sections)
 
 
@@ -110,7 +127,6 @@ def _merge_pages(sections: list[SourceSection], max_pages: int = 3) -> list[Sour
     buffer: list[SourceSection] = [sections[0]]
 
     for section in sections[1:]:
-        # Merge if: same heading, no OCR needed, and buffer not too large
         same_heading = section.heading_path == buffer[-1].heading_path
         no_ocr = not section.metadata.get("needs_ocr") and not buffer[-1].metadata.get("needs_ocr")
         not_full = len(buffer) < max_pages
@@ -128,13 +144,15 @@ def _merge_pages(sections: list[SourceSection], max_pages: int = 3) -> list[Sour
 
 
 def _combine_pages(pages: list[SourceSection]) -> SourceSection:
-    """Combine multiple page sections into one."""
+    """Combine multiple page sections into one while preserving page & image counts."""
     if len(pages) == 1:
         return pages[0]
 
     first = pages[0]
     last = pages[-1]
     combined_text = "\n\n".join(p.text for p in pages if p.text)
+    total_images = sum(int(p.metadata.get("image_count") or 0) for p in pages)
+    total_pages = sum(int(p.metadata.get("page_count") or 1) for p in pages)
 
     return SourceSection(
         source=first.source,
@@ -147,5 +165,7 @@ def _combine_pages(pages: list[SourceSection]) -> SourceSection:
             "file_type": "pdf",
             "page_start": first.metadata.get("page_start"),
             "page_end": last.metadata.get("page_end"),
+            "page_count": total_pages,
+            "image_count": total_images,
         },
     )

@@ -11,7 +11,7 @@ import { readerLocation } from "../../lib/documentLinks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../../lib/markdownMath";
 import { BobodanProcess, PersonalizationChip, RunSummary } from "../../pages/chat/chatPrimitives";
 import { useUiStore } from "../../stores/uiStore";
-import type { Attribution, ChatArtifact, ChatMessage, KnowledgeContextArtifact, RunSummaryArtifact } from "../../types";
+import type { Attribution, ChatArtifact, ChatMessage, KnowledgeContextArtifact, RunSummaryArtifact, SourceRef } from "../../types";
 import { BlockErrorBoundary } from "../../ui";
 import { AttributionBadges } from "../common";
 import { ProcessFoldBlock } from "../ProcessFoldBlock";
@@ -109,7 +109,7 @@ export function normalizeMessageArtifacts(artifacts: ChatArtifact[] | undefined)
   return result;
 }
 
-export function AssistantMessage({ message, index, isLatest = false, assistantName, status, brandState, sending, error, onPreparePractice, onFollowUp, onRetry, renderArtifact, onOpenSources }: {
+export function AssistantMessage({ message, index, isLatest = false, assistantName, status, brandState, sending, error, onPreparePractice, onSaveNote, onFollowUp, onRetry, renderArtifact, onOpenSources, onOpenCitation }: {
   message: ChatMessage;
   index: number;
   isLatest?: boolean;
@@ -119,10 +119,12 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
   sending: boolean;
   error: string;
   onPreparePractice: (index: number) => void;
+  onSaveNote?: (index: number) => void;
   onFollowUp?: (prompt: string) => void;
   onRetry: (index: number, retryFailed?: boolean) => void;
   renderArtifact: (artifact: ChatArtifact) => React.ReactNode;
   onOpenSources: (attribution: Attribution) => void;
+  onOpenCitation?: (source: SourceRef) => void;
 }) {
   const visibleArtifacts = useMemo(() => normalizeMessageArtifacts(message.artifacts), [message.artifacts]);
   const runSummaryArtifact = useMemo(
@@ -138,7 +140,7 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
     {message.pending && status && <BobodanProcess state={brandState} detail={status} />}
     {!message.pending && runSummaryArtifact && <RunSummary artifact={runSummaryArtifact} />}
     {!message.pending && !runSummaryArtifact && message.process?.length ? <ProcessFoldBlock steps={message.process} /> : null}
-    <BlockErrorBoundary><div className="answer-prose" data-selectable-answer={message.pending ? undefined : "true"}><AnswerMarkdown attribution={message.attribution} content={message.content || (message.pending ? "正在整理回答…" : message.failed ? "回答没有完成。" : "本轮没有生成可显示的内容。")} /></div></BlockErrorBoundary>
+    <BlockErrorBoundary><div className="answer-prose" data-selectable-answer={message.pending ? undefined : "true"}><AnswerMarkdown attribution={message.attribution} onOpenCitation={onOpenCitation} content={message.content || (message.pending ? "正在整理回答…" : message.failed ? "回答没有完成。" : "本轮没有生成可显示的内容。")} /></div></BlockErrorBoundary>
     {visibleArtifacts.map((artifact) => <BlockErrorBoundary key={artifact.artifact_id}>{renderArtifact(artifact)}</BlockErrorBoundary>)}
     {!message.pending && (message.attribution?.support_warnings?.length ?? 0) > 0 && (
       <details className="citation-support-warning">
@@ -168,6 +170,7 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
       <AnswerActions
         content={message.content}
         onPreparePractice={() => onPreparePractice(index)}
+        onSaveNote={onSaveNote ? () => onSaveNote(index) : undefined}
         followUps={followUps}
         disabled={sending}
         onFollowUp={onFollowUp}
@@ -181,7 +184,7 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
 /** 正文 Markdown：把 [Sxxxxxx] 引用标签换成可点的序号，点了落到原文片段或网页快照。 */
 const answerUrlTransform = (url: string, key: string) => (key === "href" && url.startsWith("cite:") ? url : defaultUrlTransform(url));
 
-const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution }: { content: string; attribution?: Attribution }) {
+const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution, onOpenCitation }: { content: string; attribution?: Attribution; onOpenCitation?: (source: SourceRef) => void }) {
   const targets = useMemo(() => new Map<string, CitationTarget>(), []);
   const remarkPlugins = useMemo<PluggableList>(() => [
     ...MARKDOWN_REMARK_PLUGINS,
@@ -192,11 +195,11 @@ const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution }: { 
     a: ({ href, children }) => {
       if (href?.startsWith("cite:")) {
         const target = targets.get(href.slice(5));
-        return target ? <CitationMark target={target} /> : <>{children}</>;
+        return target ? <CitationMark target={target} onOpenCitation={onOpenCitation} /> : <>{children}</>;
       }
       return <a href={href}>{children}</a>;
     },
-  }), [targets]);
+  }), [targets, onOpenCitation]);
   return <ReactMarkdown
     remarkPlugins={remarkPlugins}
     rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
@@ -207,7 +210,7 @@ const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution }: { 
   </ReactMarkdown>;
 });
 
-function CitationMark({ target }: { target: CitationTarget }) {
+function CitationMark({ target, onOpenCitation }: { target: CitationTarget; onOpenCitation?: (source: SourceRef) => void }) {
   const routerLocation = useLocation();
   const lastChatSessionTitle = useUiStore((state) => state.lastChatSessionTitle);
   const { source, index } = target;
@@ -221,6 +224,19 @@ function CitationMark({ target }: { target: CitationTarget }) {
         returnLabel: lastChatSessionTitle ? `返回对话 · ${lastChatSessionTitle}` : "返回刚才的对话",
       }
     : undefined;
+  if (reader && onOpenCitation && source.document_id) {
+    return (
+      <button
+        type="button"
+        className="citation-mark"
+        title={`${title}（点击右侧分栏查看原文）`}
+        aria-label={label}
+        onClick={() => onOpenCitation(source)}
+      >
+        {index}
+      </button>
+    );
+  }
   if (reader) return <Link className="citation-mark" to={reader} state={returnState} title={title} aria-label={label}>{index}</Link>;
   if (source.url) return <a className="citation-mark" href={source.url} target="_blank" rel="noreferrer" title={title} aria-label={label}>{index}</a>;
   return <span className="citation-mark" title={title} aria-label={label}>{index}</span>;
