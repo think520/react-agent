@@ -1,0 +1,16 @@
+{
+  "bobodan-context-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "..\\scripts\\run_hook.cmd",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

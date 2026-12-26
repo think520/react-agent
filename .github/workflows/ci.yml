@@ -33,6 +33,8 @@ jobs:
         run: python -m ruff check .
       - name: Check architecture boundaries
         run: python scripts/check_architecture.py
+      - name: Check always-loaded context budget
+        run: python scripts/check_context_budget.py
       - name: Check test double boundary
         run: python scripts/check_test_doubles.py
       - name: Run tests

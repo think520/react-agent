@@ -75,15 +75,64 @@ def _matches_prefix(module: str, prefix: str) -> bool:
     return module == prefix or module.startswith(f"{prefix}.")
 
 
+FORBIDDEN_RETIRED_PATHS = (
+    "core/memory.py",
+    "memory/store.py",
+    "memory/search.py",
+    "memory/daily.py",
+    "rag/chunker.py",
+    "rag/vector_store.py",
+    "rag/embeddings.py",
+    "graph/local_store.py",
+    "graph/neo4j_store.py",
+    "graph/store.py",
+    "graph/schema.py",
+    "cli/repl.py",
+    "cli/markdown_render.py",
+    "cli/tool_display.py",
+    "wiki",
+    "service/wiki_maintenance.py",
+    "tools/wiki_tools.py",
+)
+
+FORBIDDEN_RETIRED_MODULES = tuple(
+    p[:-3].replace("/", ".") if p.endswith(".py") else p.replace("/", ".")
+    for p in FORBIDDEN_RETIRED_PATHS
+)
+
+
+def find_retired_path_violations(repo_root: Path = REPO_ROOT) -> list[str]:
+    violations: list[str] = []
+    for rel in FORBIDDEN_RETIRED_PATHS:
+        target = repo_root / rel
+        if target.exists():
+            violations.append(
+                f"{rel}: retired module/path must not be restored in repository."
+            )
+    return violations
+
+
 def find_violations(path: Path, source: str) -> list[str]:
     relative = path.resolve().relative_to(REPO_ROOT).as_posix()
     tree = ast.parse(source, filename=relative)
     violations: list[str] = []
+    imported = _module_names(tree)
+
+    for module, lineno in imported:
+        retired = next(
+            (prefix for prefix in FORBIDDEN_RETIRED_MODULES if _matches_prefix(module, prefix)),
+            None,
+        )
+        if retired is not None:
+            violations.append(
+                f"{relative}:{lineno}: imports retired module {module}; "
+                "deleted modules must not be restored as runtime dependencies."
+            )
 
     for boundary in BOUNDARIES:
         if not relative.startswith(f"{boundary.source_prefix}/"):
             continue
-        for module, lineno in _module_names(tree):
+        for module, lineno in imported:
             target = next(
                 (prefix for prefix in boundary.forbidden_prefixes if _matches_prefix(module, prefix)),
                 None,
@@ -116,7 +165,7 @@ def _python_files() -> list[Path]:
 
 
 def main() -> int:
-    violations: list[str] = []
+    violations: list[str] = list(find_retired_path_violations(REPO_ROOT))
     for path in _python_files():
         violations.extend(find_violations(path, path.read_text(encoding="utf-8")))
 

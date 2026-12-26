@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/run_hook.cmd",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

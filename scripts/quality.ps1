@@ -17,6 +17,7 @@ Push-Location $repoRoot
 try {
     & $python -m ruff check .
     & $python scripts/check_architecture.py
+    & $python scripts/check_context_budget.py
     & $python scripts/check_test_doubles.py
     & $python -m pytest -q
 
