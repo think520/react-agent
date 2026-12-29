@@ -139,8 +139,10 @@ def assess_fts_evidence_strength(query: str, hits: Sequence[Any]) -> tuple[str, 
     if ascii_terms:
         ascii_cov = len(matched_ascii) / len(ascii_terms)
         if not matched_ascii:
-            if best_hit_cjk >= 4 or (len(ascii_terms) == 1 and best_hit_cjk >= 3):
-                return "found", f"cjk_rescue(best={best_hit_cjk})"
+            # Only rescue an ASCII-miss query via strong CJK overlap when few ASCII
+            # technical terms are missing; 0/2+ ASCII misses indicate an out-of-domain topic.
+            if len(ascii_terms) <= 1 and (best_hit_cjk >= 3 or (total_cjk >= 4 and len(content_cjk) >= 4)):
+                return "found", f"cjk_rescue(best={best_hit_cjk},tot={total_cjk})"
             return (
                 "weak_hit",
                 f"ascii_miss(0/{len(ascii_terms)},best_cjk={best_hit_cjk})",
@@ -150,11 +152,31 @@ def assess_fts_evidence_strength(query: str, hits: Sequence[Any]) -> tuple[str, 
                 "weak_hit",
                 f"ascii_sparse({len(matched_ascii)}/{len(ascii_terms)},best_cjk={best_hit_cjk})",
             )
+        if (
+            len(ascii_terms) >= 2
+            and len(matched_ascii) == 1
+            and len(content_cjk) >= 3
+            and best_hit_cjk == 0
+        ):
+            return (
+                "weak_hit",
+                f"ascii_noisy(1/{len(ascii_terms)},best_cjk=0)",
+            )
         return "found", f"ascii_ok({len(matched_ascii)}/{len(ascii_terms)},best_cjk={best_hit_cjk})"
 
-    if len(content_cjk) >= 6 and best_hit_cjk < 2 and total_cjk < 2:
+    if len(content_cjk) >= 4 and best_hit_cjk < 2 and total_cjk < 2:
         return (
             "weak_hit",
             f"cjk_sparse(best={best_hit_cjk},tot={total_cjk}/{len(content_cjk)})",
+        )
+    if (
+        len(content_cjk) >= 8
+        and (best_hit_cjk / len(content_cjk)) < 0.25
+        and total_cjk < 3
+        and top_score < 6.0
+    ):
+        return (
+            "weak_hit",
+            f"cjk_noisy(best={best_hit_cjk},tot={total_cjk}/{len(content_cjk)})",
         )
     return "found", f"cjk_ok(best={best_hit_cjk},tot={total_cjk}/{len(content_cjk)})"

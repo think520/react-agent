@@ -37,6 +37,20 @@ function elementForNode(node: Node | null): Element | null {
 }
 
 /**
+ * Extracts clean text from a DOM Range while stripping hidden `.katex-mathml`
+ * nodes so copying/quoting rendered formulas never outputs duplicate lines.
+ */
+export function extractCleanRangeText(range: Range): string {
+  const fragment = range.cloneContents();
+  if (typeof fragment.querySelectorAll === "function") {
+    for (const mathml of Array.from(fragment.querySelectorAll(".katex-mathml"))) {
+      mathml.remove();
+    }
+  }
+  return (fragment.textContent || "").trim();
+}
+
+/**
  * Tracks browser text selection inside `containerRef` and computes viewport-aware
  * coordinates for a floating SelectionActionBar without breaking native copy/paste.
  */
@@ -89,9 +103,10 @@ export function useTextSelection(
       return;
     }
     const cloned = range.cloneRange();
+    const cleaned = extractCleanRangeText(cloned) || text;
     rangeRef.current = cloned;
     setState({
-      quote: text.slice(0, maxLength),
+      quote: cleaned.slice(0, maxLength),
       range: cloned,
       anchor: anchorFromRange(cloned),
     });

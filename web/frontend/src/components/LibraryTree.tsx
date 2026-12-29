@@ -2,8 +2,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AtSign, Check, ChevronDown, ChevronRight, Crosshair, Folder, FolderOpen, FolderPlus, MoreHorizontal } from "lucide-react";
 
 import type { KnowledgeTreeFile, KnowledgeTreeFolder } from "../lib/api";
+import { isImeKeyEvent, useCompositionGuard } from "../lib/ime";
 import { DesktopMenu, type DesktopMenuItem } from "../ui";
 import { LibraryFileIcon } from "./icons/BobodanIcons";
+
+const PRESET_EMPTY_FOLDERS = new Set(["raw", "raw/inbox", "inbox", "course", "course/inbox", "notes", "materials"]);
+
+export function folderDisplayName(folder: KnowledgeTreeFolder): string {
+  const normalized = (folder.path || folder.name || "").replace(/\\/g, "/").toLowerCase();
+  if (normalized === "raw/inbox" || normalized === "course/inbox" || normalized === "inbox") return "收件箱";
+  return folder.name;
+}
+
+function isHiddenEmptyPresetFolder(folder: KnowledgeTreeFolder): boolean {
+  const normalized = (folder.path || "").replace(/\\/g, "/").toLowerCase();
+  return folder.material_count === 0 && folder.files.length === 0 && folder.children.length === 0 && PRESET_EMPTY_FOLDERS.has(normalized);
+}
 
 /**
  * 只读 + 写操作的文件夹树（E17 ② ③）。
@@ -129,6 +143,8 @@ export function LibraryTree({
 } & TreeActions) {
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
   const [createValue, setCreateValue] = useState("");
+  const [showEmptyPresets, setShowEmptyPresets] = useState(false);
+  const createIme = useCompositionGuard();
   const treeRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
@@ -168,6 +184,12 @@ export function LibraryTree({
   }, []);
 
   const visible = filterTree(tree, query) ?? { ...tree, children: [], files: [] };
+  const hiddenEmptyCount = query.trim()
+    ? 0
+    : visible.children.filter(isHiddenEmptyPresetFolder).length;
+  const visibleChildren = showEmptyPresets || query.trim()
+    ? visible.children
+    : visible.children.filter((folder) => !isHiddenEmptyPresetFolder(folder));
   const allFolders = collectFolders(tree);
 
   return (
@@ -179,8 +201,10 @@ export function LibraryTree({
             aria-label="新建文件夹"
             placeholder={selectedFolder ? `在 ${selectedFolder} 下新建…` : "新建文件夹…"}
             value={createValue}
+            {...createIme.compositionProps}
             onChange={(event) => setCreateValue(event.target.value)}
             onKeyDown={(event) => {
+              if (createIme.isComposing(event) || isImeKeyEvent(event)) return;
               if (event.key !== "Enter") return;
               const value = createValue.trim();
               if (!value) return;
@@ -191,7 +215,7 @@ export function LibraryTree({
         </label>
       )}
       <ul ref={treeRef} className={`library-tree${compact ? " is-compact" : ""}`} role="tree" aria-label="资料库文件夹">
-        {visible.children.map((folder) => (
+        {visibleChildren.map((folder) => (
           <TreeFolder
             key={folder.path}
             folder={folder}
@@ -230,6 +254,15 @@ export function LibraryTree({
           />
         ))}
       </ul>
+      {hiddenEmptyCount > 0 && (
+        <button
+          type="button"
+          className="library-tree-empty-toggle"
+          onClick={() => setShowEmptyPresets((value) => !value)}
+        >
+          {showEmptyPresets ? "隐藏空预设目录" : `显示 ${hiddenEmptyCount} 个空预设目录`}
+        </button>
+      )}
     </>
   );
 }
@@ -273,6 +306,8 @@ function TreeFolder({
   const selected = selectedFolder === folder.path;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const renameIme = useCompositionGuard();
+  const displayName = folderDisplayName(folder);
   const indentStep = compact ? 10 : 14;
 
   return (
@@ -281,8 +316,8 @@ function TreeFolder({
         <button
           className="library-tree-disclosure"
           type="button"
-          aria-label={open ? `折叠 ${folder.name}` : `展开 ${folder.name}`}
-          title={open ? `折叠 ${folder.name}` : `展开 ${folder.name}`}
+          aria-label={open ? `折叠 ${displayName}` : `展开 ${displayName}`}
+          title={open ? `折叠 ${displayName}` : `展开 ${displayName}`}
           onClick={() => onToggle(folder.path)}
         >
           {open ? <ChevronDown size={15} strokeWidth={1.65} /> : <ChevronRight size={15} strokeWidth={1.65} />}
@@ -292,9 +327,11 @@ function TreeFolder({
             className="library-tree-rename"
             autoFocus
             defaultValue={folder.name}
-            aria-label={`重命名 ${folder.name}`}
+            aria-label={`重命名 ${displayName}`}
+            {...renameIme.compositionProps}
             onBlur={() => setRenaming(null)}
             onKeyDown={(event) => {
+              if (renameIme.isComposing(event) || isImeKeyEvent(event)) return;
               const value = (event.target as HTMLInputElement).value.trim();
               if (event.key === "Escape") setRenaming(null);
               if (event.key === "Enter" && value && value !== folder.name) {
@@ -314,7 +351,7 @@ function TreeFolder({
             }}
           >
             {open ? <FolderOpen size={15} strokeWidth={1.65} /> : <Folder size={15} strokeWidth={1.65} />}
-            <span>{folder.name}</span>
+            <span>{displayName}</span>
           </button>
         )}
         <span
@@ -446,6 +483,7 @@ function TreeFile({
   const tone = treeStatusTone(file);
   const [renaming, setRenaming] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const renameIme = useCompositionGuard();
   const inScope = Boolean(file.document_id && selectedDocumentIds?.includes(file.document_id));
   const currentParent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
   const moveTargets = allFolders.filter((target) => target.path !== currentParent);
@@ -493,8 +531,10 @@ function TreeFile({
             autoFocus
             defaultValue={file.name}
             aria-label={`重命名 ${file.name}`}
+            {...renameIme.compositionProps}
             onBlur={() => setRenaming(false)}
             onKeyDown={(event) => {
+              if (renameIme.isComposing(event) || isImeKeyEvent(event)) return;
               const value = (event.target as HTMLInputElement).value.trim();
               if (event.key === "Escape") setRenaming(false);
               if (event.key === "Enter" && value && value !== file.name) {

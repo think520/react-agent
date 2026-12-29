@@ -418,3 +418,166 @@ class LearningService:
             store.update_plan_status(plan_id, status="completed")
 
         return _ok(message=f"已标记计划 #{plan_id} 第 {day} 天全部完成。")
+
+    # --- Exam study-guide Markdown export ---
+
+    def export_study_guide(self, *, limit: int = 50, wrong_limit: int = 50) -> dict[str, Any]:
+        """Synthesize a library-scoped Markdown exam study guide.
+
+        Combines:
+        - active learning plan tasks & deadlines
+        - due concepts (derived mastery % + status)
+        - weak topics & wrong answers
+        - reviewed prerequisite chains (never unreviewed candidates)
+        """
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        today_str = now.date().isoformat()
+        bounded_limit = max(1, min(int(limit), 200))
+        bounded_wrong = max(1, min(int(wrong_limit), 200))
+
+        queue = self.get_review_queue(limit=bounded_limit, wrong_limit=bounded_wrong)
+        today_tasks = self.get_today_tasks()
+        concepts, relationships = self._load_reviewed_graph_readonly(self.workspace)
+
+        due_concepts = queue.get("due_concepts", []) or []
+        wrong_answers = queue.get("wrong_answers", []) or []
+        weaknesses = queue.get("weaknesses", []) or []
+        plans = today_tasks.get("plans", []) or []
+
+        status_labels = {
+            MASTERY_NEEDS_REVIEW: "需要复习",
+            MASTERY_LEARNING: "学习中",
+            MASTERY_MASTERED: "已掌握",
+            "unseen": "未学习",
+        }
+
+        lines: list[str] = [
+            f"# 考前复习手册（{today_str}）",
+            "",
+            f"> 由 Bobodan 根据当前资料库自动生成 · 到期概念 {len(due_concepts)} 项 · 错题 {len(wrong_answers)} 道 · 活跃计划 {len(plans)} 个",
+            "",
+        ]
+
+        # 1. Active learning plans & pending tasks
+        lines.append("## 一、当前学习计划与待办任务")
+        lines.append("")
+        if plans:
+            for plan in plans:
+                title = str(plan.get("title") or f"计划 #{plan.get('plan_id', '')}")
+                deadline = str(plan.get("deadline") or "").strip()
+                header = f"### {title}" + (f"（截止：{deadline}）" if deadline else "")
+                lines.append(header)
+                lines.append("")
+                for step in plan.get("steps", []) or []:
+                    day = step.get("day", "?")
+                    topics = "、".join(str(t) for t in (step.get("topics") or []))
+                    step_label = f"- **第 {day} 天**" + (f" · {topics}" if topics else "")
+                    lines.append(step_label)
+                    for task in step.get("tasks", []) or []:
+                        text = task.get("text", "") if isinstance(task, dict) else str(task)
+                        lines.append(f"  - [ ] {text}")
+                lines.append("")
+        else:
+            lines.append("_暂无未完成的活跃学习计划。_")
+            lines.append("")
+
+        # 2. Due concepts
+        lines.append("## 二、今日到期复习概念")
+        lines.append("")
+        if due_concepts:
+            lines.append("| 概念 | 掌握度 | 状态 | 需先补前置 |")
+            lines.append("| --- | --- | --- | --- |")
+            for item in due_concepts:
+                name = str(item.get("concept") or "")
+                pct = f"{round(float(item.get('mastery') or 0.0) * 100)}%"
+                st = status_labels.get(str(item.get("status") or ""), str(item.get("status") or ""))
+                prereqs = "、".join(
+                    str(p.get("concept") or "")
+                    for p in (item.get("weak_prerequisites") or [])
+                    if p.get("concept")
+                ) or "—"
+                lines.append(f"| {name} | {pct} | {st} | {prereqs} |")
+            lines.append("")
+        else:
+            lines.append("_今日暂无到期复习概念。_")
+            lines.append("")
+
+        # 3. Weak topics
+        lines.append("## 三、薄弱知识点与高频错题")
+        lines.append("")
+        if weaknesses:
+            lines.append("### 薄弱知识点")
+            lines.append("")
+            for item in weaknesses[:20]:
+                name = str(item.get("concept") or "")
+                pct = f"{round(float(item.get('mastery') or 0.0) * 100)}%"
+                wrong_cnt = int(item.get("wrong_count") or 0)
+                st = status_labels.get(str(item.get("status") or ""), str(item.get("status") or ""))
+                lines.append(f"- **{name}** — 掌握度 {pct}（{st}），错题 {wrong_cnt} 道")
+            lines.append("")
+        if wrong_answers:
+            lines.append("### 错题清单")
+            lines.append("")
+            for idx, entry in enumerate(wrong_answers[:bounded_wrong], 1):
+                question = str(entry.get("question") or "").strip().replace("\n", " ")
+                concept = str(entry.get("concept") or "").strip()
+                answer = str(entry.get("correct_answer") or "").strip()
+                if answer.lower() == "true":
+                    answer = "正确"
+                elif answer.lower() == "false":
+                    answer = "错误"
+                head = f"{idx}. " + (f"**[{concept}]** " if concept else "") + question
+                lines.append(head)
+                if answer:
+                    lines.append(f"   - 参考答案：{answer}")
+                explanation = str(entry.get("explanation") or "").strip()
+                if explanation:
+                    lines.append(f"   - 解析：{explanation[:240]}")
+            lines.append("")
+        if not weaknesses and not wrong_answers:
+            lines.append("_暂无薄弱点或错题记录。_")
+            lines.append("")
+
+        # 4. Prerequisite chains from reviewed concept graph
+        lines.append("## 四、已审查前置知识链")
+        lines.append("")
+        by_id = {str(c.get("concept_id") or ""): str(c.get("name") or "") for c in concepts}
+        prereq_edges = [
+            (by_id.get(str(rel.get("from_id") or ""), ""), by_id.get(str(rel.get("to_id") or ""), ""))
+            for rel in relationships
+            if rel.get("rel_type") == "前置知识"
+        ]
+        prereq_edges = [(u, v) for u, v in prereq_edges if u and v]
+        if prereq_edges:
+            focus_folded = {
+                str(item.get("concept") or "").strip().casefold()
+                for item in [*due_concepts, *weaknesses]
+                if item.get("concept")
+            }
+            relevant = [
+                (u, v) for u, v in prereq_edges
+                if u.casefold() in focus_folded or v.casefold() in focus_folded
+            ] or prereq_edges
+            for u, v in relevant[:30]:
+                lines.append(f"- `{u}` → `{v}`")
+            lines.append("")
+        else:
+            lines.append("_当前资料库暂无已审查的前置知识关系。_")
+            lines.append("")
+
+        content = "\n".join(lines).rstrip() + "\n"
+        filename = f"bobodan-study-guide-{today_str}.md"
+        return _ok(
+            filename=filename,
+            content=content,
+            generated_at=now.isoformat(),
+            counts={
+                "plans": len(plans),
+                "due_concepts": len(due_concepts),
+                "wrong_answers": len(wrong_answers),
+                "weaknesses": len(weaknesses),
+                "prerequisite_edges": len(prereq_edges),
+            },
+        )

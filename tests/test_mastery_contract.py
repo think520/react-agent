@@ -29,9 +29,9 @@ def _store(tmp_path) -> LearningStore:
     return LearningStore(str(tmp_path))
 
 
-def _answer(store: LearningStore, concept: str, correct: bool, verdict: str = "", key: str | None = None):
+def _answer(store: LearningStore, concept: str, correct: bool, verdict: str = "", key: str | None = None, *, now: datetime | None = None):
     scheduler = ReviewScheduler(store)
-    return scheduler.record_review(concept, correct, verdict, evidence_key=key)
+    return scheduler.record_review(concept, correct, verdict, evidence_key=key, now=now)
 
 
 def _due(store: LearningStore, concept: str, *, score: float = 0.9, status: str = "learning") -> None:
@@ -92,8 +92,11 @@ def test_one_correct_answer_is_not_mastery(tmp_path):
 
 def test_two_separate_evidence_rows_make_it_mastered(tmp_path):
     store = _store(tmp_path)
-    _answer(store, "堆", True, key="quiz:1:10")
-    _answer(store, "堆", True, key="quiz:1:11")
+    now = datetime.now(timezone.utc)
+    day1 = now - timedelta(days=1)
+    day2 = now
+    _answer(store, "堆", True, key="quiz:1:10", now=day1)
+    _answer(store, "堆", True, key="quiz:1:11", now=day2)
 
     state = mastery_state(store, "堆")
     assert state.status == "mastered"
@@ -138,8 +141,11 @@ def test_resubmitting_the_same_question_does_not_add_evidence(tmp_path):
 
 def test_a_new_session_is_a_new_piece_of_evidence(tmp_path):
     store = _store(tmp_path)
-    _answer(store, "排序", True, key="quiz:7:42")
-    _answer(store, "排序", True, key="quiz:8:42")
+    now = datetime.now(timezone.utc)
+    day1 = now - timedelta(days=1)
+    day2 = now
+    _answer(store, "排序", True, key="quiz:7:42", now=day1)
+    _answer(store, "排序", True, key="quiz:8:42", now=day2)
 
     state = mastery_state(store, "排序")
     assert state.attempts_total == 2
@@ -161,11 +167,14 @@ def test_resubmitting_the_same_question_updates_the_verdict(tmp_path):
 def test_reanswering_an_old_question_moves_it_to_the_latest_position(tmp_path):
     """重新作答旧题，它应该成为「最近发生的事」，而不是留在时间线旧位置。"""
     store = _store(tmp_path)
-    _answer(store, "树", True, "correct", key="quiz:1:1")
-    _answer(store, "树", True, "correct", key="quiz:1:2")
+    now = datetime.now(timezone.utc)
+    day1 = now - timedelta(days=1)
+    day2 = now
+    _answer(store, "树", True, "correct", key="quiz:1:1", now=day1)
+    _answer(store, "树", True, "correct", key="quiz:1:2", now=day2)
     assert mastery_state(store, "树").status == "mastered"
 
-    _answer(store, "树", False, "incorrect", key="quiz:1:1")
+    _answer(store, "树", False, "incorrect", key="quiz:1:1", now=day2)
 
     state = mastery_state(store, "树")
     assert state.attempts_total == 2
@@ -176,7 +185,8 @@ def test_reanswering_an_old_question_moves_it_to_the_latest_position(tmp_path):
 
 def test_manual_mark_wins_until_new_evidence_arrives(tmp_path):
     store = _store(tmp_path)
-    _answer(store, "进程", True)
+    day1 = datetime.now(timezone.utc) - timedelta(days=1)
+    _answer(store, "进程", True, now=day1)
     ReviewScheduler(store).mark_manual("进程", "mastered")
 
     manual = mastery_state(store, "进程")
@@ -248,7 +258,7 @@ def test_every_entry_point_agrees_on_the_same_concept(tmp_path):
 
 
 def test_plan_completion_uses_the_derived_status(tmp_path):
-    """单次答对不算"学会"，两条证据才算 —— 计划完成判定也必须是这个口径。"""
+    """单次答对不算"学会"，跨日两条证据才算 —— 计划完成判定也必须是这个口径。"""
     store = _store(tmp_path)
     plan_id = store.save_plan(LearningPlan(
         title="两天补齐图论",
@@ -256,7 +266,8 @@ def test_plan_completion_uses_the_derived_status(tmp_path):
     ))
     tracker = ProgressTracker(store, ReviewScheduler(store))
 
-    tracker.update_from_quiz(["图"], is_correct=True, evidence_key="quiz:1:1")
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    store.record_mastery_attempt("图", True, "correct", evidence_key="quiz:1:1", created_at=yesterday)
     assert store.get_plan(plan_id).status == "active"
     assert store.get_plan(plan_id).steps  # 步骤还在，任务未完成
 
@@ -392,8 +403,9 @@ def test_resubmitting_the_same_evidence_does_not_advance_scheduling(tmp_path):
 
     assert store.count_mastery_attempts("RAG") == 1
 
-    # 新的证据才是新的一次复习。
-    second = _answer(store, "RAG", True, "correct", key="quiz:s1:q2")
+    # 新的跨日证据才是新的一次复习并推进间隔（同日连答受冷却锁保护不膨胀）。
+    next_day = datetime.now(timezone.utc) + timedelta(days=1)
+    second = _answer(store, "RAG", True, "correct", key="quiz:s1:q2", now=next_day)
     assert second.review_count == 2
     assert second.interval_days > first_interval
 

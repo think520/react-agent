@@ -406,8 +406,11 @@ class AgentLoop:
                     )
                     if pause_payload:
                         # E4: the pending question IS this turn's final artefact.
-                        # The turn ends cleanly, leaving the tool_call unanswered;
-                        # the web layer resumes it once the user answers.
+                        # Pause any attached stream watchdog while waiting for user
+                        # interaction (HTTP 409 confirmation / ask_user card).
+                        wd = getattr(self.llm, "watchdog", None)
+                        if wd is not None and callable(getattr(wd, "pause", None)):
+                            wd.pause()
                         pause_event = {
                             "type": "assistant_done",
                             "content": final_response,
@@ -851,12 +854,14 @@ class AgentLoop:
         """
         messages = self._project_turn_contexts(self.session.messages)
         if self.context_window is not None:
+            # Never compact away the first 4 short turns unless truly oversized.
+            effective_window = max(int(self.context_window), 64000) if len(messages) <= 8 else int(self.context_window)
             saved_cut = int(getattr(self.session, "compaction_cut_index", 0) or 0)
             saved_cp_dict = getattr(self.session, "compaction_checkpoint", None)
             active_cp = self.checkpoint or Checkpoint.from_dict(saved_cp_dict)
             messages, new_cut, new_cp = compute_sticky_compaction(
                 messages,
-                context_window=self.context_window,
+                context_window=effective_window,
                 cut_index=saved_cut,
                 checkpoint=active_cp,
             )

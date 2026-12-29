@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS questions (
     attribution_kind TEXT NOT NULL DEFAULT 'unverified',
     sources TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
-    bookmarked_at TEXT NOT NULL DEFAULT ''
+    bookmarked_at TEXT NOT NULL DEFAULT '',
+    variant_of INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS quiz_sessions (
@@ -130,6 +131,7 @@ def _row_to_question(row: sqlite3.Row) -> Question:
         sources=json.loads(row["sources"]),
         created_at=row["created_at"],
         bookmarked_at=row["bookmarked_at"] if "bookmarked_at" in row.keys() else "",
+        variant_of=row["variant_of"] if "variant_of" in row.keys() else None,
     )
 
 
@@ -230,6 +232,10 @@ class QuizStore(SQLiteStoreMixin):
                 conn.execute(
                     "ALTER TABLE questions ADD COLUMN bookmarked_at TEXT NOT NULL DEFAULT ''"
                 )
+            if "variant_of" not in question_columns:
+                conn.execute(
+                    "ALTER TABLE questions ADD COLUMN variant_of INTEGER"
+                )
 
             session_columns = {
                 row["name"] for row in conn.execute("PRAGMA table_info(quiz_sessions)").fetchall()
@@ -275,8 +281,8 @@ class QuizStore(SQLiteStoreMixin):
         with self._managed_conn() as conn:
             cur = conn.execute(
                 """INSERT INTO questions (type, question, options, answer, explanation,
-                   concepts, difficulty, source, attribution_kind, sources, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   concepts, difficulty, source, attribution_kind, sources, created_at, variant_of)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     q.type,
                     q.question,
@@ -289,10 +295,20 @@ class QuizStore(SQLiteStoreMixin):
                     q.attribution_kind,
                     json.dumps(q.sources, ensure_ascii=False),
                     q.created_at or _now_iso(),
+                    q.variant_of,
                 ),
             )
             conn.commit()
             return cur.lastrowid
+
+    def list_recent_stems(self, limit: int = 30) -> list[str]:
+        """Return recent question stems for duplicate avoidance during planning/generation."""
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                "SELECT question FROM questions ORDER BY id DESC LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        return [str(r["question"]) for r in rows if str(r["question"] or "").strip()]
 
     def get_question(self, question_id: int) -> Question | None:
         with self._managed_conn() as conn:
@@ -913,6 +929,15 @@ class QuizStore(SQLiteStoreMixin):
                     WHERE qa.id = (SELECT MAX(latest.id) FROM quiz_attempts latest
                                     WHERE latest.question_id = qa.question_id)
                       AND {_WRONG_VERDICT_SQL}
+                      AND NOT EXISTS (
+                          SELECT 1 FROM questions v
+                          JOIN quiz_attempts va ON va.question_id = v.id
+                          WHERE v.variant_of = q.id
+                            AND va.id = (SELECT MAX(lv.id) FROM quiz_attempts lv
+                                         WHERE lv.question_id = v.id)
+                            AND (va.verdict = 'correct' OR (va.verdict = '' AND va.is_correct = 1))
+                            AND va.answered_at >= qa.answered_at
+                      )
                     ORDER BY qa.answered_at DESC
                     LIMIT ?""",
                 (limit,),

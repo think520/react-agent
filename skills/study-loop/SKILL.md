@@ -7,6 +7,7 @@ capabilities:
   - 学习路线规划
   - 练习卡生成
 default_enabled: true
+short_description: 查看掌握度与今日目标，规划并推进每日学习
 description: 引导 Bobodan 的每日学习节奏与完整学习闭环：读取掌握度与今日目标 → 规划学习路线 → 推进到期复习 → 生成练习卡巩固 → 跟踪进度。当用户说"开始学习"、"今天学什么"、"我要系统学 XX"、"帮我制定学习计划"、"查看学习进度"、"下一步学什么"时使用。不要用于单纯概念解释（用 course-learning）、整篇长文档精读（用 deep-reading）或考前错题冲刺（用 exam-prep）。
 ---
 

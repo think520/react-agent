@@ -154,11 +154,16 @@ def test_scheduler_record_correct(tmp_path):
 
 
 def test_scheduler_two_correct_makes_mastered(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
     store = LearningStore(str(tmp_path))
     scheduler = ReviewScheduler(store)
+    now = datetime.now(timezone.utc)
+    day1 = now - timedelta(days=1)
+    day2 = now
 
-    scheduler.record_review("堆", correct=True)
-    m = scheduler.record_review("堆", correct=True)
+    scheduler.record_review("堆", correct=True, now=day1)
+    m = scheduler.record_review("堆", correct=True, now=day2)
     assert m.consecutive_correct == 2
     assert m.interval_days == 6
 

@@ -6,6 +6,7 @@ import { api, setActiveLibraryId } from "../lib/api";
 import { useDocumentImport } from "../hooks/useDocumentImport";
 import { useBackendHealth } from "../hooks/useBackendHealth";
 import { useLayoutTier } from "../hooks/useLayoutTier";
+import { useReviewReminder } from "../hooks/useReviewReminder";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useAppearanceSync } from "../hooks/useAppearanceSync";
 import { toErrorMessage } from "../lib/errors";
@@ -116,16 +117,6 @@ export function AppShell() {
     }
   }, []);
 
-  const { state: backendState, attempt: reconnectAttempt, reconnect: reconnectBackend } = useBackendHealth(refreshSettings);
-
-  const refreshSessions = useCallback(async () => {
-    try {
-      setSessions(await api.sessions());
-    } finally {
-      setLoadingSessions(false);
-    }
-  }, []);
-
   const scopedDataSeqRef = useRef(0);
 
   const loadScopedData = useCallback(async () => {
@@ -161,6 +152,25 @@ export function AppShell() {
         })
         .catch(() => { if (seq === scopedDataSeqRef.current) setActivePracticeStatus("error"); }),
     ]);
+  }, []);
+
+  const {
+    state: backendState,
+    attempt: reconnectAttempt,
+    showBanner: showConnectionBanner,
+    showManualRetry,
+    reconnect: reconnectBackend,
+  } = useBackendHealth(async () => {
+    await refreshSettings();
+    await loadScopedData();
+  });
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      setSessions(await api.sessions());
+    } finally {
+      setLoadingSessions(false);
+    }
   }, []);
 
   const previousSection = useRef(section);
@@ -245,6 +255,11 @@ export function AppShell() {
   }, [loadScopedData]);
 
   useAppearanceSync(settings);
+  useReviewReminder({
+    review,
+    libraryId: activeLibrary?.library_id,
+    libraryName: activeLibrary?.name,
+  });
 
   useEffect(() => {
     if (!settings || localStorage.getItem("bobodan:preferences:migrated") === "1") return;
@@ -499,6 +514,8 @@ export function AppShell() {
 
   const openDocumentPreview = useCallback((source: SourceRef) => {
     if (!source.document_id) return;
+    // Eliminate 4-column squeeze at 1440px: collapse the file tree list when opening inline citation preview.
+    useUiStore.getState().setWorkspaceListCollapsed(true);
     setWorkspacePreview({
       kind: "document",
       documentId: source.document_id,
@@ -737,14 +754,14 @@ export function AppShell() {
               <button
                 type="button"
                 className={`topbar-pill-button panel-toggle desktop-panel-toggle${(rightOpen || rightPreview) ? " active" : ""}`}
-                aria-label={(rightOpen || rightPreview) ? "收起项目工作台" : "展开项目工作台"}
-                title={(rightOpen || rightPreview) ? "收起项目工作台（文件、笔记与本轮依据）" : "打开项目工作台（文件、笔记与本轮依据）"}
+                aria-label={(rightOpen || rightPreview) ? "收起资料库工作台" : "展开资料库工作台"}
+                title={(rightOpen || rightPreview) ? "收起资料库工作台（文件、笔记与本轮依据）" : "打开资料库工作台（文件、笔记与本轮依据）"}
                 onClick={() => togglePanel("right")}
               >
                 <PanelRight size={15} />
                 <span>工作台</span>
               </button>
-              <IconButton label="打开项目工作台" className="context-button" onClick={() => setContextOpen(true)}><PanelRight size={18} /></IconButton>
+              <IconButton label="打开资料库工作台" className="context-button" onClick={() => setContextOpen(true)}><PanelRight size={18} /></IconButton>
             </>
           )}
         </header>
@@ -832,9 +849,9 @@ export function AppShell() {
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       </Suspense>
       <input ref={documentImportInput} className="visually-hidden" type="file" multiple accept=".md,.txt,.pdf,.docx,.pptx" onChange={(event) => void selectDocumentsForImport(event)} />
-      {backendState !== "connected" && <div className={`connection-bar ${backendState}`} role="status">
+      {backendState !== "connected" && showConnectionBanner && <div className={`connection-bar ${backendState}`} role="status">
         <span>{backendState === "reconnecting" ? "正在重新连接 Bobodan…" : `Bobodan 后端已断开${reconnectAttempt ? `，已重试 ${reconnectAttempt} 次` : ""}`}</span>
-        <button type="button" onClick={() => void reconnectBackend()}>重新连接</button>
+        {showManualRetry && <button type="button" onClick={() => void reconnectBackend()}>重新连接</button>}
       </div>}
       {confirmElement}
       <NoticeCenter />

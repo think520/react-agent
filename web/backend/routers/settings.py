@@ -168,6 +168,7 @@ def _public_settings(config: dict[str, Any]) -> dict[str, Any]:
             {
                 "name": skill.name,
                 "title": skill.title or skill.name,
+                "short_description": skill.short_description or skill.title or skill.name,
                 "category": skill.category,
                 "description": skill.description,
                 "enabled": skill.name in enabled,

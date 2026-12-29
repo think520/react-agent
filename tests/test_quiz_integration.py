@@ -45,9 +45,20 @@ def test_record_quiz_learning_effect_wrong_answer(tmp_path):
 
 
 def test_record_quiz_learning_effect_two_correct_makes_mastered(tmp_path):
-    """Two consecutive correct answers → mastered."""
+    """Two consecutive correct answers across sessions → mastered (Mastery v2)."""
+    from datetime import datetime, timedelta, timezone
+
     ws = str(tmp_path)
+    store = LearningStore(ws)
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     record_quiz_learning_effect(ws, ["DP"], True, "正确")
+    m = store.get_mastery("DP")
+    assert m is not None
+    m.last_reviewed = yesterday
+    store.upsert_mastery(m)
+    with store._managed_conn() as conn:
+        conn.execute("UPDATE mastery_attempts SET created_at = ?", (yesterday,))
+        conn.commit()
     results = record_quiz_learning_effect(ws, ["DP"], True, "正确")
 
     assert len(results) == 1
@@ -104,14 +115,21 @@ def test_record_quiz_learning_effect_empty_concepts(tmp_path):
 
 
 def test_record_quiz_learning_effect_multiple_calls_accumulate(tmp_path):
-    """Multiple quiz submissions accumulate mastery state."""
+    """Multiple quiz submissions across days accumulate mastery state."""
     ws = str(tmp_path)
+    store = LearningStore(ws)
 
-    # First: correct on concept A
+    # First: correct on concept A (day 1)
     record_quiz_learning_effect(ws, ["A"], True, "正确")
-    # Second: wrong on concept A
+    m = store.get_mastery("A")
+    m.last_reviewed = "2000-01-01T00:00:00+00:00"
+    store.upsert_mastery(m)
+    # Second: wrong on concept A (day 2)
     record_quiz_learning_effect(ws, ["A"], False, "错误")
-    # Third: correct again on concept A
+    m = store.get_mastery("A")
+    m.last_reviewed = "2000-01-02T00:00:00+00:00"
+    store.upsert_mastery(m)
+    # Third: correct again on concept A (day 3)
     results = record_quiz_learning_effect(ws, ["A"], True, "正确")
 
     m = results[0]

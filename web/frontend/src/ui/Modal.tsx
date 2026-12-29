@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { useAnimatePresence } from "../hooks/useAnimatePresence";
+import { isImeKeyEvent } from "../lib/ime";
+
 /**
  * Shared modal foundation: one backdrop recipe, one 220ms entrance, Escape
  * handled through a stacking discipline so nested dialogs (provider manager
@@ -26,6 +29,7 @@ export function Modal({
   backdropClassName = "",
   zIndex,
   dismissible = true,
+  open = true,
 }: {
   onClose: () => void;
   children: ReactNode;
@@ -37,7 +41,10 @@ export function Modal({
   zIndex?: number;
   /** Backdrop click and Escape honor this; forced flows set false. */
   dismissible?: boolean;
+  /** Optional controlled open state enabling CSS exit animations via useAnimatePresence. */
+  open?: boolean;
 }) {
+  const { shouldRender, phase } = useAnimatePresence(open, 120);
   const panelRef = useRef<HTMLElement>(null);
   // onClose passed from parents changes identity across renders; keep the
   // keyboard handler stable without rebinding the whole stack bookkeeping.
@@ -53,6 +60,7 @@ export function Modal({
   }, [dismissible]);
 
   useEffect(() => {
+    if (!open) return;
     const token = tokenRef.current;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     modalStack.push(token);
@@ -60,6 +68,7 @@ export function Modal({
     panelRef.current?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || isImeKeyEvent(event)) return;
       if (event.key === "Escape" && modalStack[modalStack.length - 1] === token) {
         event.stopPropagation();
         requestClose();
@@ -92,11 +101,14 @@ export function Modal({
       if (!modalStack.length) document.body.classList.remove("ui-modal-open");
       if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
-  }, [requestClose]);
+  }, [open, requestClose]);
+
+  if (!shouldRender) return null;
 
   return (
     <div
       className={`ui-modal-backdrop ${backdropClassName}`}
+      data-phase={phase}
       role="presentation"
       style={zIndex ? { zIndex } : undefined}
       onMouseDown={(event) => {
@@ -106,6 +118,7 @@ export function Modal({
       <section
         ref={panelRef}
         className={`ui-modal-panel ${className}`}
+        data-phase={phase}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
@@ -174,34 +187,45 @@ export function useConfirm() {
     resolve: (value: boolean) => void;
     busy: boolean;
   } | null>(null);
+  const pendingRef = useRef<{
+    options: ConfirmOptions;
+    resolve: (value: boolean) => void;
+    busy: boolean;
+  } | null>(null);
+
+  const settle = useCallback((value: boolean) => {
+    const current = pendingRef.current;
+    pendingRef.current = null;
+    current?.resolve(value);
+    setPending(null);
+  }, []);
 
   const confirm = useCallback(
     (options: ConfirmOptions) =>
-      new Promise<boolean>((resolve) => setPending({ options, resolve, busy: false })),
+      new Promise<boolean>((resolve) => {
+        if (pendingRef.current) {
+          pendingRef.current.resolve(false);
+        }
+        const entry = { options, resolve, busy: false };
+        pendingRef.current = entry;
+        setPending(entry);
+      }),
     [],
   );
 
-  // If the owning component unmounts with a confirm still open, settle the
-  // promise as cancelled instead of leaving the awaiting flow hanging.
+  // Settle directly through ref on unmount (calling setState in unmount cleanup is a no-op/leak).
   useEffect(() => () => {
-    setPending((current) => {
-      current?.resolve(false);
-      return null;
-    });
+    const current = pendingRef.current;
+    pendingRef.current = null;
+    current?.resolve(false);
   }, []);
 
   const element = pending ? (
     <ConfirmDialog
       {...pending.options}
       busy={pending.busy}
-      onCancel={() => {
-        pending.resolve(false);
-        setPending(null);
-      }}
-      onConfirm={() => {
-        pending.resolve(true);
-        setPending(null);
-      }}
+      onCancel={() => settle(false)}
+      onConfirm={() => settle(true)}
     />
   ) : null;
 

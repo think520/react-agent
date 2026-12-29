@@ -501,7 +501,7 @@ class PersonalKnowledgeStore:
                             if kind:
                                 fts_sql += " AND personal_knowledge.kind = ?"
                                 fts_params.append(kind)
-                            fts_sql += " ORDER BY personal_knowledge.pinned DESC, personal_knowledge.updated_at DESC LIMIT ?"
+                            fts_sql += " ORDER BY personal_knowledge.pinned DESC, personal_knowledge_fts.rank ASC, personal_knowledge.updated_at DESC LIMIT ?"
                             fts_params.append(max(1, min(limit, 500)))
                             rows = conn.execute(fts_sql, fts_params).fetchall()
                             if rows:
@@ -591,7 +591,26 @@ class PersonalKnowledgeStore:
         if not title.strip() or not content.strip():
             raise ValueError("Knowledge candidate title and content are required")
         fingerprint = content_fingerprint(scope, kind, content)
+        norm_title = unicodedata.normalize("NFKC", title).casefold().strip()
+        norm_content = unicodedata.normalize("NFKC", content).casefold().strip()
         with self._conn(scope) as conn:
+            # Deduplicate against already-confirmed personal_knowledge items
+            # so background consolidation never piles up redundant candidates.
+            confirmed_rows = conn.execute(
+                "SELECT id, kind, title, content FROM personal_knowledge"
+            ).fetchall()
+            for crow in confirmed_rows:
+                crow_fp = content_fingerprint(scope, str(crow["kind"] or ""), str(crow["content"] or ""))
+                crow_title = unicodedata.normalize("NFKC", str(crow["title"] or "")).casefold().strip()
+                crow_content = unicodedata.normalize("NFKC", str(crow["content"] or "")).casefold().strip()
+                if operation == "create" and (
+                    crow_fp == fingerprint
+                    or (crow_title == norm_title and crow_content == norm_content)
+                ):
+                    return None
+                if operation == "update" and target_item_id and crow["id"] == target_item_id:
+                    if crow_fp == fingerprint or (crow_title == norm_title and crow_content == norm_content):
+                        return None
             existing = conn.execute(
                 """SELECT * FROM knowledge_candidates WHERE fingerprint = ?
                    AND (status = 'pending' OR (status = 'rejected' AND rejected_until > ?))

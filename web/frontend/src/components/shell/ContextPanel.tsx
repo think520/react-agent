@@ -6,9 +6,10 @@
  * - 1080-1439px 或列表已折叠：单槽原地切换（预览右上/左上带 `← 返回` 切回 3 叶列表），对话区保底 >= 420px；
  * - < 1080px：浮层滑出，Esc 优先关闭预览再关闭浮层。
  */
-import { lazy, Suspense, useEffect, type MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { PanelRightClose, PanelRightOpen, X } from "lucide-react";
 
+import { useSidebarResize } from "../../hooks/useLayoutTier";
 import { useUiStore, type WorkspacePreview, type WorkspaceTab } from "../../stores/uiStore";
 import type { Attribution, DocumentSummary, KnowledgeContext, LibrarySummary, PersonalKnowledgeItem, SourceRef } from "../../types";
 import { IconButton, LoadingState } from "../common";
@@ -144,26 +145,17 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
     });
   }
 
-  function startResize(event: ReactMouseEvent<HTMLDivElement>) {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = previewWidth;
-    const leftUsed = leftOpen ? 252 : 0;
-    const listUsed = isDualPane ? 220 : 0;
-    const chatFloor = isDualPane ? 480 : 420;
-    const maxAllowed = Math.max(360, Math.min(560, window.innerWidth - leftUsed - listUsed - chatFloor));
-
-    const onMove = (moveEvent: MouseEvent) => {
-      const next = Math.max(360, Math.min(maxAllowed, startWidth + (startX - moveEvent.clientX)));
-      setPreviewWidth(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  }
+  const { resizing, startResize } = useSidebarResize({
+    width: previewWidth,
+    minWidth: 360,
+    maxWidth: () => {
+      const leftUsed = leftOpen ? 252 : 0;
+      const listUsed = isDualPane ? 220 : 0;
+      const chatFloor = isDualPane ? 480 : 420;
+      return Math.max(360, Math.min(560, window.innerWidth - leftUsed - listUsed - chatFloor));
+    },
+    onResize: setPreviewWidth,
+  });
 
   const evidenceCount = (sourceContext?.sources?.length || 0)
     + (knowledgeContext?.concepts?.length ? (sourceContext?.sources?.length ? 0 : knowledgeContext.concepts.length) : 0);
@@ -174,7 +166,7 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
   const activeNoteId = workspacePreview?.kind === "note" ? workspacePreview.noteId : null;
 
   const tabsHeader = (
-    <div className="context-tabs" role="tablist" aria-label="项目工作台视图">
+    <div className="context-tabs" role="tablist" aria-label="资料库工作台视图">
       {(
         [
           { id: "files" as WorkspaceTab, label: "文件" },
@@ -200,7 +192,7 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
   const listColumn = (
     <div className={`workspace-list-col${isDualPane ? " is-dual" : ""}`}>
       <div className="context-header">
-        <strong>项目工作台</strong>
+        <strong>资料库工作台</strong>
         <div className="workspace-header-actions">
           {isDualPane && (
             <IconButton
@@ -212,7 +204,7 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
             </IconButton>
           )}
           {!isDualPane && (
-            <IconButton label="关闭项目工作台" onClick={closePanel}>
+            <IconButton label="关闭资料库工作台" onClick={closePanel}>
               <X size={18} strokeWidth={1.5} />
             </IconButton>
           )}
@@ -265,8 +257,9 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
   return (
     <aside
       className={`context-panel${contextOpen ? " open" : ""}${hasPreview ? " has-preview" : ""}${isDualPane ? " is-dual" : ""}`}
-      aria-label="项目工作台"
+      aria-label="资料库工作台"
     >
+      {resizing && <div className="workspace-resize-shield" aria-hidden="true" />}
       {desktop && hasPreview && !rightAutoCollapsed && (
         <div
           className="workspace-resizer"

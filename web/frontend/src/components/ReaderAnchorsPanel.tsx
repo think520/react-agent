@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { NotebookPen, Quote, Target, Trash2 } from "lucide-react";
+import { BookOpenCheck, NotebookPen, Quote, Target, Trash2 } from "lucide-react";
 
 import { MathText } from "./MathText";
 
@@ -44,7 +44,9 @@ export function ReaderAnchorsPanel({
   onDelete,
   onSaveToNote,
   onSaveAllToNote,
+  onGenerateQuiz,
   savingNote = false,
+  generatingQuiz = false,
   noteActionSlot,
 }: {
   anchors: ReaderAnchor[];
@@ -52,7 +54,9 @@ export function ReaderAnchorsPanel({
   onDelete: (anchor: ReaderAnchor) => void;
   onSaveToNote?: (anchor: ReaderAnchor) => void;
   onSaveAllToNote?: () => void;
+  onGenerateQuiz?: () => void;
   savingNote?: boolean;
+  generatingQuiz?: boolean;
   noteActionSlot?: ReactNode;
 }) {
   if (!anchors.length) return null;
@@ -63,17 +67,30 @@ export function ReaderAnchorsPanel({
           <Quote size={14} />
           <strong>我的划线（{anchors.length}）</strong>
         </div>
-        {onSaveAllToNote && (
+        {(onSaveAllToNote || onGenerateQuiz) && (
           <div className="reader-anchors-header-actions">
-            <button
-              type="button"
-              className="quiet-button"
-              disabled={savingNote}
-              onClick={onSaveAllToNote}
-            >
-              <NotebookPen size={14} />
-              {savingNote ? "正在写入..." : "全部转笔记"}
-            </button>
+            {onGenerateQuiz && (
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={generatingQuiz}
+                onClick={onGenerateQuiz}
+              >
+                <BookOpenCheck size={14} />
+                {generatingQuiz ? "正在出题…" : "出巩固题"}
+              </button>
+            )}
+            {onSaveAllToNote && (
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={savingNote}
+                onClick={onSaveAllToNote}
+              >
+                <NotebookPen size={14} />
+                {savingNote ? "正在写入..." : "全部转笔记"}
+              </button>
+            )}
           </div>
         )}
       </header>

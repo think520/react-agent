@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from service.learning_service import LearningService
@@ -137,3 +138,14 @@ def complete_task(body: CompleteTaskRequest, request: Request) -> dict:
 @router.post("/plans/complete-step")
 def complete_step(body: CompleteStepRequest, request: Request) -> dict:
     return _unwrap(_service(request).complete_step(body.plan_id, body.day))
+
+
+@router.get("/study-guide/export", response_class=PlainTextResponse)
+def export_study_guide(request: Request, limit: int = 50, wrong_limit: int = 50) -> PlainTextResponse:
+    result = _unwrap(_service(request).export_study_guide(limit=limit, wrong_limit=wrong_limit))
+    filename = str(result.get("filename") or "bobodan-study-guide.md")
+    return PlainTextResponse(
+        result["content"],
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

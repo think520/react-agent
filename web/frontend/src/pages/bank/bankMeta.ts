@@ -38,9 +38,21 @@ export const DIFFICULTY_OPTIONS = [
 
 /** A material is stored as a full path; the tail is what identifies it in a menu. */
 export function materialLabel(source: string) {
-  const tail = source.split(/[\\/]/).pop() || source;
+  const cleaned = source
+    .replace(/^(?:本地扩展|本地资料)\s*[·・]\s*/u, "")
+    .replace(/^(?:raw|course)\/inbox\//iu, "");
+  const tail = cleaned.split(/[\\/]/).pop() || cleaned;
   const name = tail.replace(/\.[^.]+$/, "");
   return name.length > 26 ? name.slice(0, 25) + "…" : name;
+}
+
+export function formatBankAnswer(value?: string | null): string {
+  const raw = (value ?? "").trim();
+  if (!raw) return "（空）";
+  const lower = raw.toLowerCase();
+  if (lower === "true") return "正确";
+  if (lower === "false") return "错误";
+  return raw;
 }
 
 export const STATE_LABELS: Record<QuestionBankState, string> = {

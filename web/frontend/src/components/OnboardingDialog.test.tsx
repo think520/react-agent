@@ -23,10 +23,10 @@ describe("OnboardingDialog connection status", () => {
     render(<OnboardingDialog settings={settings} documents={[]} selectedDocumentIds={[]} onToggleDocument={() => {}} onComplete={() => {}} onSkip={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /下一步/ }));
 
-    expect(screen.getByText("配置已保存，但尚未验证连接。")).toBeTruthy();
+    expect(screen.getByText("配置已保存，点击下方按钮一键测通。")).toBeTruthy();
     expect(screen.queryByText(/连接正常/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    fireEvent.click(screen.getByRole("button", { name: "一键测通" }));
     await waitFor(() => expect(screen.getByText("42ms · 连接正常，可以开始对话和出题。")).toBeTruthy());
     expect(api.providerTest).toHaveBeenCalledWith("openai");
   });

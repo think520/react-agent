@@ -20,9 +20,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any
 
-from .engine import MASTERY_ALGORITHM_VERSION, derived_status, weighted_mastery
+from .engine import (
+    MASTERY_ALGORITHM_VERSION,
+    concept_match_key,
+    derived_status,
+    weighted_mastery,
+)
 from .schema import MASTERY_UNSEEN
 from .store import LearningStore
 
@@ -89,6 +95,7 @@ def state_from_row(
     *,
     attempts: list[dict] | None = None,
     stats: dict[str, Any] | None = None,
+    now: datetime | None = None,
 ) -> MasteryState:
     """把一行聚合记录（或已读出的 Mastery）补成完整契约。
 
@@ -111,16 +118,17 @@ def state_from_row(
 
     manual_status = get("manual_status")
     manual_at = get("manual_at")
+    next_review = get("next_review")
 
     if _manual_wins(manual_status, manual_at, latest_at):
         status, status_source = str(manual_status), "manual"
     elif attempts:
-        status, status_source = derived_status(attempts), "history"
+        status, status_source = derived_status(attempts, next_review=next_review, now=now), "history"
     else:
         status, status_source = str(get("status") or MASTERY_UNSEEN), "stored"
 
     if attempts:
-        mastery, mastery_source = weighted_mastery(attempts), "history"
+        mastery, mastery_source = weighted_mastery(attempts, next_review=next_review, now=now), "history"
     else:
         raw_score = round(float(get("score") or 0.0), 4)
         mastery, mastery_source = max(0.0, min(1.0, raw_score)), "stored"
@@ -134,7 +142,7 @@ def state_from_row(
         evidence=len(attempts),
         attempts_total=attempts_total,
         algorithm=MASTERY_ALGORITHM_VERSION,
-        next_review=get("next_review"),
+        next_review=next_review,
         interval_days=int(get("interval_days") or 0),
         review_count=int(get("review_count") or 0),
         last_reviewed=get("last_reviewed"),
@@ -142,28 +150,64 @@ def state_from_row(
     )
 
 
-def mastery_state(store: LearningStore, concept: str) -> MasteryState:
+def _find_normalized_concept_name(store: LearningStore, concept: str) -> str | None:
+    """D9 概念名归一化回退查找：大小写/空白/首尾标点变体映射到同一概念。"""
+    target_key = concept_match_key(concept)
+    if not target_key:
+        return None
+    for row in store.list_mastery(limit=_LIST_CAP):
+        if concept_match_key(row.concept) == target_key:
+            return row.concept
+    if hasattr(store, "mastery_attempt_stats"):
+        for raw_name in store.mastery_attempt_stats():
+            if concept_match_key(raw_name) == target_key:
+                return raw_name
+    return None
+
+
+def mastery_state(
+    store: LearningStore,
+    concept: str,
+    *,
+    now: datetime | None = None,
+) -> MasteryState:
     """读取一个概念的掌握度契约。没有记录时返回 unseen。
 
     稳健性：如果只有证据、没有聚合行（写入在两步之间失败），仍然从证据推导，
     不因为少了一行聚合就把“做过题”误报成“从未接触”。
+    D9 归一化：精确名未命中时按 ``concept_match_key`` 回退匹配大小写/空白/标点变体。
     """
     name = str(concept or "")
     if not name:
         return unseen_state("")
     if hasattr(store, "get_mastery_bundle"):
         record, attempts, stats = store.get_mastery_bundle(name, limit=WINDOW)
-        if record is None:
-            if not int(stats.get("total") or 0):
+        if record is None and not int(stats.get("total") or 0):
+            alias = _find_normalized_concept_name(store, name)
+            if alias and alias != name:
+                record, attempts, stats = store.get_mastery_bundle(alias, limit=WINDOW)
+                name = alias
+                if record is None and not int(stats.get("total") or 0):
+                    return unseen_state(name)
+            else:
                 return unseen_state(name)
+        if record is None:
             record = {"concept": name}
-        return state_from_row(store, record, attempts=attempts, stats=stats)
+        return state_from_row(store, record, attempts=attempts, stats=stats, now=now)
     record = store.get_mastery(name)
     if record is None:
         if not store.count_mastery_attempts(name):
-            return unseen_state(name)
-        record = {"concept": name}
-    return state_from_row(store, record)
+            alias = _find_normalized_concept_name(store, name)
+            if alias and alias != name:
+                name = alias
+                record = store.get_mastery(name)
+                if record is None and not store.count_mastery_attempts(name):
+                    return unseen_state(name)
+            else:
+                return unseen_state(name)
+        if record is None:
+            record = {"concept": name}
+    return state_from_row(store, record, now=now)
 
 
 def mastery_states(

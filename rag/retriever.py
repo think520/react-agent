@@ -114,12 +114,15 @@ def _retrieval_pipeline_unlocked(workspace: str, config: dict) -> tuple[_CachedP
         # 是**能直接告诉用户的事实**，以前在这里被丢掉了。
         "provider_reason": str((model_info or {}).get("reason") or ""),
     }
+    grep_retriever = GrepRetriever(workspace, config)
+    if hasattr(grep_retriever, "sqlite_store"):
+        grep_retriever.sqlite_store = sqlite
     orchestrator = RetrievalOrchestrator(
         # B2: the provider contract (is_available + embed) is all the hybrid
         # retriever needs, so it takes the provider rather than a client.
         HybridRetriever(sqlite, qdrant, provider, config),
         DirectoryRetriever(sqlite, config),
-        GrepRetriever(workspace, config),
+        grep_retriever,
         config,
     )
     pipeline = _CachedPipeline(
@@ -190,6 +193,8 @@ def search_index(
     top_k: int = 5,
     config: dict | None = None,
     mode: str = "auto",
+    document_ids: list[str] | None = None,
+    collection: str | None = None,
 ) -> list[dict]:
     """Search the knowledge base.
 
@@ -200,6 +205,8 @@ def search_index(
         top_k: Max results.
         config: Config dict with 'rag' section.
         mode: Retrieval mode — "auto" | "hybrid" | "directory" | "directory_grep"
+        document_ids: Optional document ID allowlist pushed down to stores.
+        collection: Optional collection filter ("all" | "material" | "wiki").
 
     Returns:
         List of result dicts with text, source, score, etc.
@@ -211,6 +218,8 @@ def search_index(
         top_k=top_k,
         config=config,
         mode=mode,
+        document_ids=document_ids,
+        collection=collection,
     )
     return results
 
@@ -222,13 +231,24 @@ def search_index_with_status(
     top_k: int = 5,
     config: dict | None = None,
     mode: str = "auto",
+    document_ids: list[str] | None = None,
+    collection: str | None = None,
 ) -> tuple[list[dict], dict]:
     """Search and return user-visible retrieval capability metadata."""
     config = config or {}
 
     db_path = knowledge_path(workspace, "knowledge.db")
     if os.path.exists(db_path):
-        return _search_v2_with_status(workspace, query, course, top_k, config, mode)
+        return _search_v2_with_status(
+            workspace,
+            query,
+            course,
+            top_k,
+            config,
+            mode,
+            document_ids=document_ids,
+            collection=collection,
+        )
 
     return [], {
         "retrieval_mode": "unavailable",
@@ -248,6 +268,9 @@ def _search_v2_with_status(
     top_k: int,
     config: dict,
     mode: str,
+    *,
+    document_ids: list[str] | None = None,
+    collection: str | None = None,
 ) -> tuple[list[dict], dict]:
     """Search using the new RAG v2 pipeline (Orchestrator)."""
     pipeline = _acquire_retrieval_pipeline(workspace, config)
@@ -256,9 +279,17 @@ def _search_v2_with_status(
     indexed_documents: int | None = 0
     vector_error_detail = ""
     try:
-        result = pipeline.orchestrator.search(
-            query=query, mode=mode, top_k=top_k, course=course,
-        )
+        search_kwargs: dict[str, Any] = {
+            "query": query,
+            "mode": mode,
+            "top_k": top_k,
+            "course": course,
+        }
+        if document_ids is not None:
+            search_kwargs["document_ids"] = document_ids
+        if collection and collection != "all":
+            search_kwargs["collection"] = collection
+        result = pipeline.orchestrator.search(**search_kwargs)
         result_count = len(result.hits) + len(result.document_hits or [])
         pipeline.sqlite.log_retrieval(query, result.mode, result_count)
 

@@ -79,7 +79,11 @@ export function SessionRail({ sessions, loading, activeSessionId, refreshSession
         <div className="session-list">{groupedSessions.map((group) => <section className="session-group" key={group.label}><div className="session-group-label">{group.label}</div>{group.sessions.map((session) => (
           <div className={`session-row ${activeSessionId === session.chat_session_id ? "active" : ""}`} key={session.chat_session_id}>
             {editingId === session.chat_session_id ? (
-              <form onSubmit={(event) => { event.preventDefault(); void saveRename(session.chat_session_id); }}>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                if (ime.isComposing()) return;
+                void saveRename(session.chat_session_id);
+              }}>
                 <input
                   autoFocus
                   value={editingName}
@@ -93,7 +97,10 @@ export function SessionRail({ sessions, loading, activeSessionId, refreshSession
                     }
                   }}
                   onChange={(event) => setEditingName(event.target.value)}
-                  onBlur={() => void saveRename(session.chat_session_id)}
+                  onBlur={() => {
+                    if (ime.isComposing()) return;
+                    void saveRename(session.chat_session_id);
+                  }}
                 />
               </form>
             ) : (

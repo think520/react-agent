@@ -1155,3 +1155,54 @@ export interface BatchExtractionResponse {
   started_count: number;
   skipped_count: number;
 }
+
+export interface LearningPlanSummary {
+  id: number;
+  title: string;
+  days: number;
+  course?: string | null;
+  deadline?: string | null;
+  status: "active" | "completed" | "archived" | string;
+}
+
+export interface TodayPlanTaskItem {
+  index?: number;
+  task_index?: number;
+  text: string;
+}
+
+export interface TodayPlanStep {
+  day: number;
+  topics: string[];
+  tasks: Array<string | TodayPlanTaskItem>;
+}
+
+export interface TodayPlanEntry {
+  plan_id: number;
+  title: string;
+  deadline?: string | null;
+  steps: TodayPlanStep[];
+}
+
+export interface TodayTasksResponse {
+  plans: TodayPlanEntry[];
+  reviews: Array<{
+    concept: string;
+    mastery: number;
+    status: string;
+    evidence: number;
+  }>;
+}
+
+export interface StudyGuideExportResponse {
+  markdown: string;
+  filename?: string;
+  title?: string;
+}
+
+export interface GenerateNoteQuizResponse {
+  status?: string;
+  question_ids: number[];
+  questions?: Question[];
+  source_kind?: string;
+}

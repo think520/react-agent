@@ -34,15 +34,21 @@ export function nextObjectiveText(objective?: NextObjective | null): string {
   return "";
 }
 
+function formatMasteryPct(value: number): string {
+  const clamped = Math.max(0, Math.min(1, value));
+  return `${Math.round(clamped * 100)}%`;
+}
+
 export function masteryLabel(item: MasteryFields): string {
   if (typeof item.mastery !== "number") return "";
+  const pct = formatMasteryPct(item.mastery);
   if (item.status_source === "manual") {
     // 用户自己标的，不冒充系统推导；顺带说清它之后还有没有新证据。
-    return `掌握度 ${item.mastery}（你手动标记）`;
+    return `掌握度 ${pct}（你手动标记）`;
   }
   if (item.mastery_source === "history") {
     const evidence = item.evidence || 0;
-    return `掌握度 ${item.mastery}（${evidence} 次作答记录）`;
+    return `掌握度 ${pct}（${evidence} 次作答记录）`;
   }
-  return `掌握度 ${item.mastery}（早期估分，暂无练习记录）`;
+  return `掌握度 ${pct}（早期估分，暂无练习记录）`;
 }

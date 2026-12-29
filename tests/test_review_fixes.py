@@ -22,12 +22,16 @@ from quiz.schema import Question
 
 class TestMasteredStillDue:
     def test_mastered_concept_appears_in_due_reviews(self, tmp_path):
+        from datetime import datetime, timedelta, timezone
+
         store = LearningStore(str(tmp_path))
         scheduler = ReviewScheduler(store)
+        day2 = datetime.now(timezone.utc)
+        day1 = day2 - timedelta(days=1)
 
-        # Two consecutive correct answers → mastered
-        scheduler.record_review("Dijkstra", correct=True)
-        m = scheduler.record_review("Dijkstra", correct=True)
+        # Two consecutive correct answers across days → mastered (Mastery v2)
+        scheduler.record_review("Dijkstra", correct=True, now=day1)
+        m = scheduler.record_review("Dijkstra", correct=True, now=day2)
         # E6.2：状态从证据推导（schedule 字段仍由调度器写）。
         from learning.contract import mastery_state
 
@@ -44,9 +48,15 @@ class TestMasteredStillDue:
         )
 
     def test_sm2_intervals_keep_growing(self, tmp_path):
+        from datetime import datetime, timedelta, timezone
+
         store = LearningStore(str(tmp_path))
         scheduler = ReviewScheduler(store)
-        intervals = [scheduler.record_review("BFS", correct=True).interval_days for _ in range(4)]
+        base = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+        intervals = [
+            scheduler.record_review("BFS", correct=True, now=base + timedelta(days=i)).interval_days
+            for i in range(4)
+        ]
         assert intervals[:2] == [1, 6]
         assert intervals[2] > intervals[1]
         assert intervals[3] > intervals[2]

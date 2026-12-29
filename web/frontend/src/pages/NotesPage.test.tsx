@@ -278,7 +278,7 @@ describe("Wave B2 笔记导入、手写 OCR 校对与分栏预览", () => {
       expect(screen.getByRole("button", { name: /跳到下一处 \[模糊\]（1）/ })).toBeInTheDocument();
       expect(await screen.findByAltText("手写原图：top.jpg")).toBeInTheDocument();
       expect(screen.getByRole("tab", { name: /第 2 张 · bottom.jpg/ })).toBeInTheDocument();
-      expect(document.querySelector(".note-unclear-mark")).not.toBeNull();
+      await waitFor(() => expect(document.querySelector(".note-unclear-mark")).not.toBeNull());
 
       // Visual-assisted formula polish sends persisted asset_ids
       fireEvent.click(screen.getByRole("button", { name: "AI 看图复核公式" }));
@@ -345,7 +345,7 @@ describe("Wave B2 笔记导入、手写 OCR 校对与分栏预览", () => {
     fireEvent.click(await screen.findByText("Note A"));
 
     expect(await screen.findByRole("article", { name: "笔记阅读视图" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "基于这篇笔记出题" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "出巩固题" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "编辑笔记" }));
     const box = screen.getByRole("textbox", { name: "笔记正文" });

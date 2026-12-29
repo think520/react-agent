@@ -13,18 +13,21 @@ _CHOICE_ANSWER_RE = re.compile(
     re.IGNORECASE,
 )
 
-GRADING_PROMPT = """你是一个批改老师。请根据题目、参考答案和学生答案评判简答题（考虑语义等价性，不要求完全一致）：
-- 完全正确用 "correct"。
-- 要点基本正确、但有遗漏或表述不完整用 "partial"。
+GRADING_SYSTEM_PROMPT = """你是一个严谨但公允的批改老师。请根据题目、参考答案、参考解析和学生答案评判简答题（考虑语义等价性与核心要点，不要求逐字一致）：
+- 核心要点正确且与参考答案/解析等价用 "correct"。
+- 要点基本正确、但有明显遗漏或表述不完整用 "partial"。
 - 错误或严重偏离用 "incorrect"。
 
 严格按以下 JSON 格式输出，不要添加其他文字：
-{{"verdict": "correct|partial|incorrect", "feedback": "解释判断依据；不完整时指出缺少什么，错误时给出正确答案。"}}
+{"verdict": "correct|partial|incorrect", "feedback": "解释判断依据；不完整时指出缺少什么，错误时给出正确答案。"}"""
 
----
-题目：{question}
+GRADING_USER_PROMPT = """题目：{question}
 参考答案：{expected_answer}
+参考解析：{explanation}
 学生答案：{student_answer}"""
+
+# Kept for backward-compatibility imports in tests/scripts.
+GRADING_PROMPT = GRADING_SYSTEM_PROMPT + "\n\n---\n" + GRADING_USER_PROMPT
 
 GRADING_RETRY_SUFFIX = """
 
@@ -121,11 +124,19 @@ class QuizEvaluator:
     def _evaluate_true_false(self, question: Question, user_answer: str) -> tuple[bool, str]:
         """Auto-grade true_false: normalize both sides to true/false and compare."""
         normalized = _normalize_bool_answer(user_answer)
-        correct = normalized == _normalize_bool_answer(question.answer)
+        expected_norm = _normalize_bool_answer(question.answer)
+        correct = normalized == expected_norm
         if correct:
             feedback = "正确！"
         else:
-            feedback = f"错误。正确答案是 {question.answer}。"
+            label = (
+                "正确"
+                if expected_norm == "true"
+                else "错误"
+                if expected_norm == "false"
+                else str(question.answer)
+            )
+            feedback = f"错误。正确答案是「{label}」。"
         return correct, feedback
 
     def _evaluate_short_answer(
@@ -152,15 +163,19 @@ class QuizEvaluator:
                 return False, "基本正确。", "partial"
             return False, f"参考答案：{question.answer}", "incorrect"
 
-        prompt = GRADING_PROMPT.format(
+        user_prompt = GRADING_USER_PROMPT.format(
             question=question.question,
             expected_answer=question.answer,
+            explanation=(question.explanation or "").strip() or "无",
             student_answer=user_answer,
         )
         last_error: Exception | None = None
-        for attempt, current_prompt in enumerate((prompt, prompt + GRADING_RETRY_SUFFIX)):
+        for attempt, current_user in enumerate((user_prompt, user_prompt + GRADING_RETRY_SUFFIX)):
             try:
-                response = self.llm.complete([{"role": "user", "content": current_prompt}])
+                response = self.llm.complete([
+                    {"role": "system", "content": GRADING_SYSTEM_PROMPT},
+                    {"role": "user", "content": current_user},
+                ])
                 raw_text = response.content if hasattr(response, "content") else str(response)
                 return _parse_grading_response(raw_text)
             except GradingError as exc:

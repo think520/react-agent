@@ -340,7 +340,7 @@ describe("Chat 3-tab right workspace (ContextPanel)", () => {
     // Clicking 同步 runs incremental sync and clears the dirty indicator
     fireEvent.click(syncBtn);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "同步项目文件" }).className).not.toContain("has-updates");
+      expect(screen.getByRole("button", { name: "同步资料库文件" }).className).not.toContain("has-updates");
     });
   });
 });

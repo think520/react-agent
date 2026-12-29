@@ -59,30 +59,60 @@ class HybridRetriever:
         top_k: int = 5,
         candidate_k: int = 30,
         course: str | None = None,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> HybridResult:
-        """Run hybrid search: vector + FTS5 → RRF fusion.
+        """Run hybrid search: vector + FTS5 → RRF fusion with filter pushdown."""
+        normalized_collection = (collection or "").strip().lower()
+        if normalized_collection in ("", "all"):
+            normalized_collection = ""
 
-        Args:
-            query: User query text.
-            top_k: Number of final results to return.
-            candidate_k: Number of candidates per retriever before RRF.
-            course: Optional course filter.
+        # Resolve effective document_ids for Qdrant pushdown so legacy Qdrant
+        # payloads without a `collection` field still filter accurately.
+        effective_doc_ids = list(dict.fromkeys(str(d) for d in document_ids if d)) if document_ids is not None else None
+        if normalized_collection in ("material", "wiki"):
+            try:
+                if normalized_collection == "wiki" or (
+                    hasattr(self.sqlite, "has_wiki_documents") and self.sqlite.has_wiki_documents()
+                ):
+                    col_ids = self.sqlite.get_document_ids_by_collection(normalized_collection)
+                    if effective_doc_ids is not None:
+                        col_set = set(col_ids)
+                        effective_doc_ids = [d for d in effective_doc_ids if d in col_set]
+                    else:
+                        effective_doc_ids = col_ids
+            except Exception as exc:
+                logger.debug("Collection pushdown lookup skipped: %s", exc)
 
-        Returns:
-            HybridResult with top_chunks, all_chunk_hits, and raw hits.
-        """
-        # Probe once per search so callers can distinguish "no semantic hit"
-        # from "semantic retrieval is unavailable". Keep error state per-call so
-        # concurrent searches never overwrite each other's diagnostics.
+        if effective_doc_ids is not None and len(effective_doc_ids) == 0:
+            return HybridResult(
+                top_chunks=[],
+                all_chunk_hits=[],
+                vector_hits=[],
+                fts_hits=[],
+                vector_available=self._vector_available(),
+                vector_error="",
+            )
+
         embedding_available = self._vector_available()
         vector_hits, vector_available, call_error, call_detail = self._vector_search_with_status(
-            query, candidate_k, course, vector_available=embedding_available
+            query,
+            candidate_k,
+            course,
+            vector_available=embedding_available,
+            document_ids=effective_doc_ids,
         )
         self.vector_error = call_error
         self.vector_error_detail = call_detail
 
-        # FTS5 retrieval
-        fts_hits = self._fts_search(query, candidate_k, course)
+        # FTS5 retrieval (push down document_ids and collection into SQL)
+        fts_hits = self._fts_search(
+            query,
+            candidate_k,
+            course,
+            document_ids=document_ids,
+            collection=normalized_collection or None,
+        )
 
         # RRF fusion
         all_fused = rrf_fuse(vector_hits, fts_hits, k=self.rrf_k, weights=self.rrf_weights)
@@ -120,9 +150,10 @@ class HybridRetriever:
         course: str | None,
         *,
         vector_available: bool | None = None,
+        document_ids: list[str] | None = None,
     ) -> tuple[list[RetrievalHit], bool]:
         hits, avail, err, detail = self._vector_search_with_status(
-            query, top_k, course, vector_available=vector_available
+            query, top_k, course, vector_available=vector_available, document_ids=document_ids
         )
         self.vector_error = err
         self.vector_error_detail = detail
@@ -135,6 +166,7 @@ class HybridRetriever:
         course: str | None,
         *,
         vector_available: bool | None = None,
+        document_ids: list[str] | None = None,
     ) -> tuple[list[RetrievalHit], bool, str, str]:
         """Search Qdrant for semantically similar chunks, returning per-call error status."""
         if vector_available is None:
@@ -150,10 +182,13 @@ class HybridRetriever:
 
             query_vector = vectors[0]
 
-            # Search Qdrant
-            hits = self.qdrant.search(query_vector, top_k=top_k)
+            # Search Qdrant with pushdown document_ids filter when supported
+            if document_ids is not None:
+                hits = self.qdrant.search(query_vector, top_k=top_k, document_ids=document_ids)
+            else:
+                hits = self.qdrant.search(query_vector, top_k=top_k)
 
-            # Filter by course if specified (Qdrant payload filter)
+            # Filter by course if specified
             if course:
                 hits = [h for h in hits if self._matches_course(h, course)]
 
@@ -165,10 +200,24 @@ class HybridRetriever:
             return [], False, classify_vector_error(message), message
 
     def _fts_search(
-        self, query: str, top_k: int, course: str | None
+        self,
+        query: str,
+        top_k: int,
+        course: str | None,
+        *,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> list[RetrievalHit]:
         """Search SQLite FTS5 for keyword matches."""
         try:
+            if document_ids is not None or collection:
+                return self.sqlite.search_fts5(
+                    query,
+                    top_k=top_k,
+                    course=course,
+                    document_ids=document_ids,
+                    collection=collection,
+                )
             return self.sqlite.search_fts5(query, top_k=top_k, course=course)
         except Exception as e:
             logger.warning("FTS5 search failed: %s", e)

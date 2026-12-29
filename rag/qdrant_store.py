@@ -200,22 +200,45 @@ class QdrantStore:
         query_vector: list[float],
         top_k: int = 30,
         document_id: str | None = None,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> list[RetrievalHit]:
-        """Search for similar vectors.
+        """Search for similar vectors with optional payload filter pushdown.
 
         Returns RetrievalHit objects with chunk metadata from payload.
         Hits should be validated against SQLite (hydrate) before use.
         """
-        from qdrant_client.models import Filter, FieldCondition, MatchValue
+        from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
+
+        if document_ids is not None and len(document_ids) == 0:
+            return []
 
         with self._op_lock:
             client = self._get_client()
 
-            query_filter = None
+            must_conditions = []
             if document_id:
-                query_filter = Filter(
-                    must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
+                must_conditions.append(
+                    FieldCondition(key="document_id", match=MatchValue(value=document_id))
                 )
+            elif document_ids is not None:
+                unique_ids = list(dict.fromkeys(str(d) for d in document_ids if d))
+                if not unique_ids:
+                    return []
+                if len(unique_ids) == 1:
+                    must_conditions.append(
+                        FieldCondition(key="document_id", match=MatchValue(value=unique_ids[0]))
+                    )
+                else:
+                    must_conditions.append(
+                        FieldCondition(key="document_id", match=MatchAny(any=unique_ids))
+                    )
+            if collection and collection in ("material", "wiki"):
+                must_conditions.append(
+                    FieldCondition(key="collection", match=MatchValue(value=collection))
+                )
+
+            query_filter = Filter(must=must_conditions) if must_conditions else None
 
             results = client.query_points(
                 collection_name=self.collection,

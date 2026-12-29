@@ -1,5 +1,5 @@
-import { AlertTriangle, CircleAlert, FileText, MessageCircle, NotebookPen } from "lucide-react";
-import { memo, useMemo } from "react";
+import { AlertTriangle, Check, CircleAlert, Copy, FileText, MessageCircle, NotebookPen, WrapText } from "lucide-react";
+import { isValidElement, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { Link, useLocation } from "react-router-dom";
 import type { PluggableList } from "unified";
@@ -171,7 +171,7 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
     {message.pending && status && <BobodanProcess state={brandState} detail={status} />}
     {!message.pending && runSummaryArtifact && <RunSummary artifact={runSummaryArtifact} />}
     {!message.pending && !runSummaryArtifact && message.process?.length ? <ProcessFoldBlock steps={message.process} /> : null}
-    <BlockErrorBoundary><div className="answer-prose" data-selectable-answer={message.pending ? undefined : "true"}><AnswerMarkdown attribution={message.attribution} onOpenCitation={onOpenCitation} content={message.content || (message.pending ? "正在整理回答…" : message.failed ? "回答没有完成。" : "本轮没有生成可显示的内容。")} /></div></BlockErrorBoundary>
+    <BlockErrorBoundary><div className="answer-prose" data-selectable-answer={message.pending ? undefined : "true"}><AnswerMarkdown attribution={message.attribution} onOpenCitation={onOpenCitation} isStreaming={Boolean(message.pending)} content={message.content || (message.pending ? "正在整理回答…" : message.failed ? "回答没有完成。" : "本轮没有生成可显示的内容。")} /></div></BlockErrorBoundary>
     {visibleArtifacts.map((artifact) => <BlockErrorBoundary key={artifact.artifact_id}>{renderArtifact(artifact)}</BlockErrorBoundary>)}
     {!message.pending && (message.attribution?.support_warnings?.length ?? 0) > 0 && (
       <details className="citation-support-warning">
@@ -215,14 +215,83 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
 /** 正文 Markdown：把 [Sxxxxxx] 引用标签换成可点的序号，点了落到原文片段或网页快照。 */
 const answerUrlTransform = (url: string, key: string) => (key === "href" && url.startsWith("cite:") ? url : defaultUrlTransform(url));
 
+/** Sticky code-block wrapper with language label, Wrap toggle, and trailing-newline-stripped Copy. */
+function extractCodeInfo(children: ReactNode): { lang: string; text: string } {
+  if (!isValidElement(children)) {
+    return { lang: "代码", text: String(children ?? "").replace(/\n$/, "") };
+  }
+  const props = children.props as { className?: string; children?: ReactNode };
+  const langMatch = /language-([a-zA-Z0-9_+-]+)/.exec(props.className || "");
+  const raw = Array.isArray(props.children) ? props.children.join("") : String(props.children ?? "");
+  return { lang: langMatch?.[1] || "代码", text: raw.replace(/\n$/, "") };
+}
+
+function CodeBlockPre({ children }: { children?: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const { lang, text } = extractCodeInfo(children);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  async function handleCopy() {
+    if (!text) return;
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div className={`code-block-shell${wrap ? " is-wrapped" : ""}`}>
+      <div className="code-block-header">
+        <span className="code-block-lang">{lang}</span>
+        <div className="code-block-actions">
+          <button
+            type="button"
+            className={`code-block-btn${wrap ? " active" : ""}`}
+            aria-pressed={wrap}
+            aria-label={wrap ? "取消自动换行" : "自动换行"}
+            onClick={() => setWrap((current) => !current)}
+          >
+            <WrapText size={13} />
+            <span>{wrap ? "不换行" : "换行"}</span>
+          </button>
+          <button
+            type="button"
+            className={`code-block-btn haptic-settle${copied ? " mc-copy-sweep" : ""}`}
+            aria-label={copied ? "已复制代码" : "复制代码"}
+            onClick={() => void handleCopy()}
+          >
+            <span className="action-icon-slot" data-active={copied ? "alt" : "base"}>
+              <Copy size={13} className="action-icon-base" />
+              <Check size={13} className="action-icon-alt" />
+            </span>
+            <span>{copied ? "已复制" : "复制"}</span>
+          </button>
+        </div>
+      </div>
+      <pre>{children}</pre>
+    </div>
+  );
+}
+
 const AnswerMarkdownBlock = memo(function AnswerMarkdownBlock({
   block,
   sources,
   onOpenCitation,
+  streamTail = false,
 }: {
   block: string;
   sources?: SourceRef[];
   onOpenCitation?: (source: SourceRef) => void;
+  streamTail?: boolean;
 }) {
   const targets = useMemo(() => new Map<string, CitationTarget>(), []);
   const remarkPlugins = useMemo<PluggableList>(() => [
@@ -230,6 +299,7 @@ const AnswerMarkdownBlock = memo(function AnswerMarkdownBlock({
     [remarkCitations, { sources, targets }],
   ], [sources, targets]);
   const components = useMemo<Components>(() => ({
+    pre: ({ children }) => <CodeBlockPre>{children}</CodeBlockPre>,
     a: ({ href, children, ...rest }) => {
       if (href?.startsWith("cite:")) {
         const target = targets.get(href.slice(5));
@@ -238,7 +308,7 @@ const AnswerMarkdownBlock = memo(function AnswerMarkdownBlock({
       return <SafeMarkdownLink {...rest} href={href}>{children}</SafeMarkdownLink>;
     },
   }), [targets, onOpenCitation]);
-  return (
+  const content = (
     <ReactMarkdown
       remarkPlugins={remarkPlugins}
       rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
@@ -248,9 +318,20 @@ const AnswerMarkdownBlock = memo(function AnswerMarkdownBlock({
       {block}
     </ReactMarkdown>
   );
+  return streamTail ? <div className="hana-stream-tail-in">{content}</div> : content;
 });
 
-const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution, onOpenCitation }: { content: string; attribution?: Attribution; onOpenCitation?: (source: SourceRef) => void }) {
+const AnswerMarkdown = memo(function AnswerMarkdown({
+  content,
+  attribution,
+  onOpenCitation,
+  isStreaming = false,
+}: {
+  content: string;
+  attribution?: Attribution;
+  onOpenCitation?: (source: SourceRef) => void;
+  isStreaming?: boolean;
+}) {
   const normalizedContent = useMemo(() => normalizeMathDelimiters(content), [content]);
   // Wave C1: top-level block freeze — completed blocks 0..N-2 stay memoized while only the
   // trailing block re-parses during token streaming; keys never include isStreaming.
@@ -262,6 +343,7 @@ const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution, onOp
         block={blocks[0] ?? normalizedContent}
         sources={sources}
         onOpenCitation={onOpenCitation}
+        streamTail={isStreaming}
       />
     );
   }
@@ -273,6 +355,7 @@ const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution, onOp
           block={block}
           sources={sources}
           onOpenCitation={onOpenCitation}
+          streamTail={isStreaming && idx === blocks.length - 1}
         />
       ))}
     </>

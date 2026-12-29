@@ -240,9 +240,10 @@ def _is_near_duplicate_stem(
 
 
 class QuestionGenerator:
-    def __init__(self, workspace: str, llm_provider):
+    def __init__(self, workspace: str, llm_provider, *, config: dict | None = None):
         self.workspace = workspace
         self.llm = llm_provider
+        self.config = config
         self.resolved_query = ""
         self.failure_kind = ""
         self.personalization_context = ""
@@ -328,31 +329,43 @@ class QuestionGenerator:
 
         chunks = []
         remaining = 18_000
+        all_sections: list[tuple[dict, dict]] = []
         for document in matched:
             detail = service.get_document(str(document.get("document_id") or ""))
             if not detail.get("ok"):
                 continue
             for section in detail.get("sections", []):
                 text = str(section.get("text") or "").strip()
-                if not text or remaining <= 0 or len(chunks) >= 8:
-                    continue
-                text = text[:remaining]
-                chunks.append({
-                    "chunk_id": section.get("chunk_id"),
-                    "document_id": document.get("document_id"),
-                    "title": document.get("title") or document.get("source"),
-                    "source": document.get("source") or document.get("title") or "local material",
-                    "text": text,
-                    "metadata": {
-                        "title": document.get("title"),
-                        "heading_text": section.get("heading"),
-                        "page_start": section.get("page_start"),
-                        "slide_start": section.get("slide_start"),
-                    },
-                })
-                remaining -= len(text)
-                if len(chunks) >= 8:
-                    break
+                if text:
+                    all_sections.append((document, section))
+        # Diversify beyond the first 8 chunks via even stride sampling across the document.
+        if len(all_sections) > 8:
+            stride = (len(all_sections) - 1) / 7.0
+            sampled_indices = sorted({round(i * stride) for i in range(8)})
+            selected_sections = [all_sections[i] for i in sampled_indices]
+        else:
+            selected_sections = all_sections
+        for document, section in selected_sections:
+            text = str(section.get("text") or "").strip()
+            if not text or remaining <= 0 or len(chunks) >= 8:
+                continue
+            text = text[:remaining]
+            chunks.append({
+                "chunk_id": section.get("chunk_id"),
+                "document_id": document.get("document_id"),
+                "title": document.get("title") or document.get("source"),
+                "source": document.get("source") or document.get("title") or "local material",
+                "text": text,
+                "metadata": {
+                    "title": document.get("title"),
+                    "heading_text": section.get("heading"),
+                    "page_start": section.get("page_start"),
+                    "slide_start": section.get("slide_start"),
+                },
+            })
+            remaining -= len(text)
+            if len(chunks) >= 8:
+                break
         return chunks, resolved
 
     def generate_from_chunks(
@@ -608,6 +621,73 @@ class QuestionGenerator:
             created_at=datetime.now(timezone.utc).isoformat(),
         )
 
+    def generate_from_notes(
+        self,
+        note_items: list[dict],
+        count: int = 3,
+    ) -> list[Question]:
+        """Generate consolidation questions from personal notes or highlights.
+
+        Explicitly tagged ``attribution_kind="personal_note"`` so personal notes
+        NEVER masquerade as original textbook/material ``[Sxxxxxx]`` evidence.
+        """
+        cleaned_items = [
+            item for item in (note_items or [])
+            if str(item.get("text") or "").strip()
+        ]
+        if not cleaned_items or self.llm is None:
+            self.failure_kind = "no_evidence" if not cleaned_items else "model_error"
+            return []
+
+        parts: list[str] = []
+        source_refs: dict[str, dict] = {}
+        for idx, item in enumerate(cleaned_items[:12], 1):
+            sid = f"N{idx}"
+            title = str(item.get("title") or "个人笔记").strip()
+            text = str(item.get("text") or "").strip()[:1800]
+            parts.append(f"[个人笔记 {sid}: {title}]\n{text}")
+            source_refs[sid] = {
+                "source_id": sid,
+                "source_kind": "personal_note",
+                "title": title,
+                "source": str(item.get("source") or f"personal_note:{item.get('id') or idx}"),
+                "excerpt": text[:240],
+                "document_id": item.get("document_id") or "",
+                "anchor_id": item.get("anchor_id") or "",
+            }
+
+        material = "\n\n---\n\n".join(parts)
+        questions: list[Question] = []
+        seen_stems: list[str] = list(self.avoid_questions or [])
+        for item in self._question_items(material, count):
+            if _is_near_duplicate_stem(str(item["question"]), seen_stems):
+                continue
+            selected_sources = [
+                source_refs[sid] for sid in item.get("source_ids", []) if sid in source_refs
+            ] or list(source_refs.values())[:2]
+            q_options = list(item.get("options", []))
+            q_answer = item["answer"]
+            q_explanation = item.get("explanation", "")
+            if item["type"] == "single_choice":
+                q_options, q_answer = rebalance_single_choice(
+                    item["question"], q_options, q_answer, q_explanation
+                )
+            seen_stems.append(str(item["question"]))
+            questions.append(Question(
+                type=item["type"],
+                question=item["question"],
+                options=q_options,
+                answer=q_answer,
+                explanation=q_explanation,
+                concepts=item.get("concepts", []),
+                difficulty=item.get("difficulty", "medium"),
+                source=selected_sources[0]["title"] if selected_sources else "个人笔记",
+                attribution_kind="personal_note",
+                sources=selected_sources,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            ))
+        return questions[:count]
+
     def generate_from_query(
         self,
         query: str,
@@ -615,21 +695,27 @@ class QuestionGenerator:
         count: int = 5,
         document_ids: list[str] | None = None,
     ) -> list[Question]:
-        """Search RAG for relevant chunks, then generate questions."""
+        """Search RAG for relevant chunks (material-only, config-aware), then generate questions."""
         self.resolved_query = query
         self.failure_kind = ""
         try:
-            if document_ids:
-                from service.kb_service import KBService
-                result = KBService(self.workspace).search(
-                    query=query,
-                    course=course,
-                    top_k=8,
-                    document_ids=document_ids,
-                )
-                chunks = result.get("results", []) if result.get("ok") else []
+            from service.kb_service import KBService
+
+            result = KBService(self.workspace).search(
+                query=query,
+                course=course,
+                top_k=8,
+                document_ids=document_ids,
+                collection="material",
+                config=self.config,
+            )
+            if result.get("ok"):
+                if result.get("evidence_status") == "weak_hit":
+                    chunks = []
+                else:
+                    chunks = list(result.get("results") or [])
             else:
-                chunks = search_index(self.workspace, query, course=course, top_k=8)
+                chunks = []
         except Exception as e:
             logger.error("RAG search failed: %s", e)
             chunks = []

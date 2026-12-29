@@ -20,6 +20,7 @@
   --sage: #7a9b76;
   --sage-wash: #e7ede3;
   --clay: #b86f4b;
+  --clay-deep: #7d4327;
   --clay-wash: #f3e1d5;
   --petal-wash: #f6e6e2;
   --danger: #934d43;
@@ -97,6 +98,8 @@
   --dur-ink-soft: 1250ms;
   --dur-enter: 500ms;
   --dur-shimmer: 1200ms;  /* 骨架屏微光循环上限（M4） */
+  --dur-sweep: 420ms;
+  --dur-ring: 45ms;
   --delay-ink-a: -180ms;
   --delay-ink-b: 180ms;
 
@@ -109,6 +112,8 @@
   /* --- Hairline & ring (DESIGN.md §4.5, M3). Overlays use ring, inputs keep --border-strong. */
   --hairline: 1px;
   --ring: color-mix(in srgb, var(--ink) 12%, transparent);
+  --scrim-modal: rgba(46, 43, 39, 0.34);
+  --scrim-light: rgba(46, 43, 39, 0.16);
 
   /* --- Radius additions (M3). §7 ladder (6/8/12/16) stays the border-radius rule;
      these are named sizes for phones, control groups, panels and pills. */
@@ -151,6 +156,7 @@
   --sage-wash: #222b21;
   --sage-deep: #c6dcc2;
   --clay: #e0a184;
+  --clay-deep: #f0b89c;
   --clay-wash: #3a2b23;
   --petal-wash: #3a2a28;
   --danger: #e6a89e;
@@ -164,6 +170,8 @@
   --border: rgba(236, 231, 221, 0.16);
   --border-strong: rgba(236, 231, 221, 0.28);
   --ring: color-mix(in srgb, var(--ink) 22%, transparent);
+  --scrim-modal: rgba(12, 11, 10, 0.56);
+  --scrim-light: rgba(12, 11, 10, 0.32);
   --shadow-soft: 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-lift: 0 2px 8px rgba(0, 0, 0, 0.45);
   --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.55);

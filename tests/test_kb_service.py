@@ -313,7 +313,8 @@ def test_search_uses_wiki_for_orientation_then_material_for_evidence(svc, worksp
     result = svc.search("RAG", top_k=2)
 
     assert result["ok"]
-    assert [item["collection"] for item in result["results"]] == ["wiki", "material"]
+    # Wave C3 removed retired wiki orientation promotion; original material stays first.
+    assert [item["collection"] for item in result["results"]] == ["material", "wiki"]
 
 
 def test_delete_managed_document_removes_source_and_resyncs(svc, workspace, monkeypatch):
@@ -548,6 +549,7 @@ def test_portable_library_delete_archives_raw_and_marks_wiki_stale(tmp_path, mon
     source = root / "raw" / "inbox" / "lesson.md"
     source.write_text("# Lesson", encoding="utf-8")
     wiki_page = root / "wiki" / "concepts" / "Lesson.md"
+    wiki_page.parent.mkdir(parents=True, exist_ok=True)
     wiki_page.write_text(
         "---\ntype: wiki_concept\ntitle: Lesson\nsources:\n  - course/inbox/lesson.md\nstatus: active\n---\n\n# Lesson\n",
         encoding="utf-8",

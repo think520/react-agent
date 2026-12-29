@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 from .contract import mastery_state, mastery_states
+from .engine import concept_match_key
 from .schema import MASTERY_MASTERED, LearningPlan
 from .store import LearningStore
 
@@ -92,12 +93,23 @@ class PlanWorkflowTracker:
         return newly_completed
 
     def _is_topic_mastered(self, topic: str) -> bool:
-        """Check the **derived** status of a topic (E6.2).
+        """Check the **derived** status of a topic (E6.2 / D9 normalized).
 
         计划步骤完成是一个业务判断，因此只能看推导状态：只有一条历史证据、
         或用户手动标记、或旧快照，都不能让推导结果伪造成「已掌握」。
         """
-        return mastery_state(self.store, topic).status == MASTERY_MASTERED
+        target_key = concept_match_key(topic)
+        if not target_key:
+            return False
+        state = mastery_state(self.store, topic)
+        if state.status == MASTERY_MASTERED:
+            return True
+        if state.status_source != "none":
+            return False
+        for item in mastery_states(self.store):
+            if concept_match_key(item.concept) == target_key:
+                return item.status == MASTERY_MASTERED
+        return False
 
     def _all_steps_done(self, plan: LearningPlan, progress: dict) -> bool:
         """Check if every task in every step is completed.
@@ -187,7 +199,10 @@ class PlanWorkflowTracker:
 
                 for i, task in enumerate(tasks):
                     if (day, i) not in progress:
-                        incomplete_tasks.append(task)
+                        incomplete_tasks.append({
+                            "task_index": i,
+                            "text": task,
+                        })
 
                 if incomplete_tasks:
                     incomplete_steps.append({

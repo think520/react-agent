@@ -287,3 +287,31 @@
 .scroll-indicator:hover .scroll-indicator-thumb, .scroll-indicator.active .scroll-indicator-thumb { width: 8px; background: rgba(90,82,73,.6); }
 
 /* Reader tabs unified above to prevent duplicate rule conflict that clipped close buttons. */
+
+/* D4 Hybrid Reader TOC: right-edge 64px hover tick rail + pinned push sidebar */
+@media (min-width: 1120px) {
+  .reader-article.has-pinned-toc { padding-right: 244px; transition: padding-right var(--dur-base) var(--ease-out); }
+}
+.chapter-rail.is-pinned { z-index: 28; }
+.chapter-tick-rail { position: fixed; top: 88px; right: 16px; width: 64px; max-height: calc(100vh - 140px); display: flex; flex-direction: column; align-items: flex-end; justify-content: center; z-index: 26; pointer-events: none; }
+.chapter-tick-marks { display: flex; flex-direction: column; gap: 6px; padding: 10px 6px 10px 24px; pointer-events: auto; }
+.chapter-tick-mark { display: block; width: 14px; height: 2px; border-radius: var(--radius-xs); background: var(--border-strong); transition: width var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.chapter-tick-mark.active { width: 22px; background: var(--blue); }
+.chapter-tick-rail.is-hovered .chapter-tick-mark { background: var(--muted); }
+.chapter-rail-hover-card { position: absolute; top: 0; right: 20px; width: 232px; max-height: min(62vh, 420px); display: flex; flex-direction: column; border: var(--hairline) solid var(--border); border-radius: var(--radius-md); background: var(--paper-soft); box-shadow: 0 0 0 var(--hairline) var(--ring), var(--shadow-float); pointer-events: auto; }
+.chapter-rail-hover-card > header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: var(--hairline) solid var(--border); color: var(--blue); font-size: 12px; font-weight: 600; }
+.chapter-rail-hover-card > div { flex: 1 1 auto; overflow-y: auto; padding: 6px 8px; }
+.chapter-rail-hover-card > div > button { display: block; width: 100%; border: 0; border-radius: var(--radius-sm); padding: 6px 8px; background: transparent; color: var(--muted); font-size: 12px; text-align: left; }
+.chapter-rail-hover-card > div > button:hover, .chapter-rail-hover-card > div > button.active { background: var(--blue-wash); color: var(--blue); }
+
+/* D3 LibraryTree empty preset toggle */
+.library-tree-empty-toggle { margin: var(--space-1) var(--space-2) var(--space-2); padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--faint); font-size: 12px; cursor: pointer; text-align: left; }
+.library-tree-empty-toggle:hover { color: var(--ink); background: var(--paper-sunken); }
+
+/* D3 3-step OnboardingDialog additions */
+.onboarding-memory-toggle { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--muted); }
+.onboarding-connection-body { flex: 1 1 auto; min-width: 0; }
+.onboarding-key-row { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+.onboarding-key-row input { flex: 1 1 auto; min-width: 0; padding: 6px 10px; border: var(--hairline) solid var(--border-strong); border-radius: var(--radius-md); background: var(--paper-soft); color: var(--ink); font-size: 13px; }
+.onboarding-dropzone { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-4); border: var(--hairline) dashed var(--border-strong); border-radius: var(--radius-md); background: var(--paper-soft); text-align: center; color: var(--muted); font-size: 13px; }
+.onboarding-dropzone.is-dragging { border-color: var(--blue); background: var(--blue-wash); color: var(--blue); }

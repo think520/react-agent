@@ -512,3 +512,35 @@ mark.reader-anchor-mark {
   font-size: 13px;
   color: var(--muted);
 }
+
+/* D1 Review collapsible learning plan card */
+.review-plan-card {
+  margin-bottom: var(--space-4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--paper-soft);
+}
+.review-plan-card > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 12px 16px;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  list-style: none;
+}
+.review-plan-card > summary::-webkit-details-marker { display: none; }
+.review-plan-deadline { color: var(--faint); font-size: 12px; font-weight: 400; }
+.review-plan-count { margin-left: auto; color: var(--blue); font-size: 12px; font-weight: 500; }
+.review-plan-body { padding: 0 16px 12px; display: flex; flex-direction: column; gap: var(--space-2); }
+.review-plan-group { display: flex; flex-direction: column; gap: 6px; }
+.review-plan-title { font-size: 13px; color: var(--ink); }
+.review-plan-step { display: flex; flex-direction: column; gap: 4px; }
+.review-plan-day { font-size: 12px; color: var(--muted); font-weight: 600; }
+.review-plan-tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.review-plan-task-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 6px 8px; border-radius: var(--radius-sm); background: var(--paper); }
+.review-plan-task-text { font-size: 13px; color: var(--ink); flex: 1 1 auto; }
+.review-plan-check-btn { flex: 0 0 auto; font-size: 12px; }
+.bank-variant-cta { color: var(--blue); }

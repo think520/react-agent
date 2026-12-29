@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowDown, ArrowUp, BookOpen, Check, ClipboardList, Columns2, Download, Eye,
   FileUp, Image as ImageIcon, Maximize2, Minimize2, Pencil, Pin, Plus,
@@ -10,6 +10,8 @@ import { api } from "../lib/api";
 import { readerLocation } from "../lib/documentLinks";
 import { userMessageFor } from "../lib/errorHints";
 import { MathText } from "../components/MathText";
+
+const MemoNoteMathText = memo(MathText);
 import {
   NoteMarkdownPreview,
   countUnclearMarks,
@@ -232,8 +234,17 @@ export function NotesPage() {
     () => readSavedDraft(noteDraftKey(draftLibraryId, NEW_NOTE_DRAFT_ID)),
   );
   const latestDraftRef = useRef<NoteDraft | null>(draft);
+  const draftMarkdown = draft?.markdown || "";
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedPreviewMarkdown(draftMarkdown);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [draftMarkdown]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>("edit");
+  const [debouncedPreviewMarkdown, setDebouncedPreviewMarkdown] = useState(draft?.markdown || "");
+  const [generatingNoteQuiz, setGeneratingNoteQuiz] = useState(false);
   const [viewingNote, setViewingNote] = useState<PersonalKnowledgeItem | null>(null);
   const [viewerAssetIndex, setViewerAssetIndex] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1244,7 +1255,7 @@ export function NotesPage() {
               )}
               {editorMode !== "edit" && (
                 <article className="note-preview reader-prose" aria-label="笔记实时预览">
-                  <NoteMarkdownPreview markdown={draft.markdown || "*还没有内容。*"} />
+                  <NoteMarkdownPreview markdown={debouncedPreviewMarkdown || "*还没有内容。*"} />
                 </article>
               )}
             </div>
@@ -1278,14 +1289,40 @@ export function NotesPage() {
             <header className="note-reader-header">
               <div>
                 <span>{viewingNote.scope === "global" ? "全局笔记" : "当前资料库笔记"}</span>
-                <h3><MathText text={viewingNote.title} /></h3>
+                <h3><MemoNoteMathText text={viewingNote.title} /></h3>
               </div>
               <div className="note-reader-actions">
                 <button className="quiet-button" type="button" onClick={() => void exportNoteMarkdown(viewingNote)}>
                   <Download size={15} />导出 .md
                 </button>
-                <button className="quiet-button" type="button" onClick={() => practiceFromNote(viewingNote.title, viewingNote.content)}>
-                  <Sparkles size={15} />基于这篇笔记出题
+                <button
+                  className="quiet-button"
+                  type="button"
+                  disabled={generatingNoteQuiz}
+                  onClick={async () => {
+                    if (generatingNoteQuiz) return;
+                    setGeneratingNoteQuiz(true);
+                    setError("");
+                    try {
+                      const result = await api.generateQuizFromNotes({
+                        note_ids: [viewingNote.id],
+                        topic: viewingNote.title,
+                        count: 3,
+                      });
+                      if (result.question_ids?.length) {
+                        const practice = await api.startPractice(undefined, result.question_ids, "practice");
+                        navigate(`/practice/${practice.practice_session_id}`);
+                        return;
+                      }
+                      practiceFromNote(viewingNote.title, viewingNote.content);
+                    } catch {
+                      practiceFromNote(viewingNote.title, viewingNote.content);
+                    } finally {
+                      setGeneratingNoteQuiz(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={15} />{generatingNoteQuiz ? "正在出题…" : "出巩固题"}
                 </button>
                 <button className="quiet-button" type="button" onClick={() => startEdit(viewingNote)}>
                   <Pencil size={15} />编辑笔记

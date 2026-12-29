@@ -7,6 +7,7 @@ capabilities:
   - 多资料对比
   - 章节脉络梳理
 default_enabled: true
+short_description: 系统精读长论文、讲义或多份课件并梳理脉络
 description: 针对整篇论文、长讲义、完整章节或多份课件做系统精读、脉络梳理与横向对比。当用户说"帮我精读这篇论文"、"总结整章讲义"、"梳理这份资料的框架"、"对比这两份课件的区别"、"提取核心论点和公式"时使用。不要用于单个短概念问答（用 course-learning）、不要用于每日学习安排（用 study-loop）或考前错题冲刺（用 exam-prep）。
 ---
 

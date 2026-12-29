@@ -137,6 +137,7 @@ class LearningStore(SQLiteStoreMixin):
         verdict: str = "",
         source: str = "quiz",
         evidence_key: str | None = None,
+        created_at: str | None = None,
     ) -> None:
         """记下**这一次**作答（W1 E6 第一步）。
 
@@ -149,6 +150,7 @@ class LearningStore(SQLiteStoreMixin):
         """
         if not concept:
             return
+        ts = created_at or _now_iso()
         with self._conn() as conn:
             if evidence_key:
                 # 同一条证据以完全相同结果重复提交（如网络重试）时保持幂等、不刷新时间戳，
@@ -170,14 +172,14 @@ class LearningStore(SQLiteStoreMixin):
                     """INSERT OR REPLACE INTO mastery_attempts
                        (concept, is_correct, verdict, source, created_at, evidence_key)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (concept, norm_correct, norm_verdict, source or "quiz", _now_iso(), evidence_key),
+                    (concept, norm_correct, norm_verdict, source or "quiz", ts, evidence_key),
                 )
                 return
             conn.execute(
                 """INSERT INTO mastery_attempts
                    (concept, is_correct, verdict, source, created_at)
                    VALUES (?, ?, ?, ?, ?)""",
-                (concept, 1 if is_correct else 0, (verdict or "").strip().lower(), source or "quiz", _now_iso()),
+                (concept, 1 if is_correct else 0, (verdict or "").strip().lower(), source or "quiz", ts),
             )
 
     def recent_mastery_attempts(self, concept: str, limit: int = 5) -> list[dict]:

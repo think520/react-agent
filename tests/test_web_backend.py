@@ -290,6 +290,7 @@ def test_settings_endpoint_lists_local_skills(backend_client):
     assert response.json()["skills"] == [{
         "name": "study-loop",
         "title": "study-loop",
+        "short_description": "study-loop",
         "category": "learning",
         "description": "帮助整理学习任务。",
         "enabled": True,
@@ -2264,12 +2265,15 @@ def test_session_errors_keep_their_structured_code(backend_client, tmp_path):
 def test_learning_mastery_map_endpoint(backend_client, tmp_path):
     library, root = create_test_library(backend_client, tmp_path)
     headers = {"X-Bobodan-Library-ID": library["library_id"]}
+    from datetime import datetime, timedelta, timezone
     from learning.store import LearningStore
 
+    day1 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc).isoformat()
+    day2 = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc).isoformat()
     lstore = LearningStore(str(root))
-    lstore.record_mastery_attempt("Transformer", is_correct=True, verdict="correct")
-    lstore.record_mastery_attempt("Transformer", is_correct=True, verdict="correct")
-    lstore.record_mastery_attempt("Attention", is_correct=False, verdict="incorrect")
+    lstore.record_mastery_attempt("Transformer", is_correct=True, verdict="correct", created_at=day1)
+    lstore.record_mastery_attempt("Transformer", is_correct=True, verdict="correct", created_at=day2)
+    lstore.record_mastery_attempt("Attention", is_correct=False, verdict="incorrect", created_at=day2)
 
     response = backend_client.get("/api/learning/mastery-map", headers=headers)
     assert response.status_code == 200, response.text

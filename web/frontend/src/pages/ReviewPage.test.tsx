@@ -147,8 +147,8 @@ it("显示引擎给的下一步，并标注推导/存量掌握度", async () => 
   renderPage();
 
   expect(await screen.findByText(/现在该复习「极限」/)).toBeTruthy();
-  expect(screen.getByText("掌握度 0.5（1 次作答记录）")).toBeTruthy();
-  expect(screen.getByText("掌握度 0.7（早期估分，暂无练习记录）")).toBeTruthy();
+  expect(screen.getByText("掌握度 50%（1 次作答记录）")).toBeTruthy();
+  expect(screen.getByText("掌握度 70%（早期估分，暂无练习记录）")).toBeTruthy();
 });
 
 it("renders weak prerequisite pills and hands off clicked prerequisite to /practice", async () => {

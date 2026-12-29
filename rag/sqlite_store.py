@@ -444,11 +444,67 @@ class KBSQLiteStore(SQLiteStoreMixin):
 
     # ── FTS5 search ─────────────────────────────────────────────────────
 
+    def get_document_ids_by_collection(self, collection: str) -> list[str]:
+        """Return document IDs belonging to ``collection`` ('material' or 'wiki')."""
+        clause = _collection_sql_clause(collection, alias="documents")
+        if not clause:
+            return []
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                f"SELECT id FROM documents WHERE {clause}"
+            ).fetchall()
+        return [str(row["id"]) for row in rows]
+
+    def has_wiki_documents(self) -> bool:
+        """Fast check whether any retired wiki documents exist in the index."""
+        clause = _collection_sql_clause("wiki", alias="documents")
+        with self._managed_conn() as conn:
+            row = conn.execute(f"SELECT 1 FROM documents WHERE {clause} LIMIT 1").fetchone()
+        return row is not None
+
+    def search_chunks_exact(
+        self,
+        document_id: str,
+        terms: list[str],
+        *,
+        limit: int = 10,
+    ) -> list[dict]:
+        """Search indexed chunks of a document for literal substrings (PDF/DOCX/PPTX grep)."""
+        cleaned = [t.strip() for t in terms if t and t.strip()]
+        if not document_id or not cleaned:
+            return []
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                """SELECT id, document_id, source, text, heading_text, page_start, page_end,
+                          slide_start, slide_end, char_start, char_end
+                   FROM chunks
+                   WHERE document_id = ?
+                   ORDER BY chunk_index ASC""",
+                (document_id,),
+            ).fetchall()
+        lowered_terms = [t.casefold() for t in cleaned]
+        matches: list[tuple[int, dict]] = []
+        for row in rows:
+            text = str(row["text"] or "")
+            text_cf = text.casefold()
+            hit_count = sum(1 for term in lowered_terms if term in text_cf)
+            if hit_count > 0:
+                matches.append((hit_count, dict(row)))
+        matches.sort(key=lambda item: (-item[0], item[1].get("char_start") or 0))
+        return [item[1] for item in matches[:max(1, int(limit))]]
+
     def search_fts5(
-        self, query: str, top_k: int = 30, course: str | None = None
+        self,
+        query: str,
+        top_k: int = 30,
+        course: str | None = None,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> list[RetrievalHit]:
-        """Full-text search using FTS5 BM25 ranking."""
+        """Full-text search using FTS5 weighted BM25 ranking with filter pushdown."""
         if int(top_k) <= 0:
+            return []
+        if document_ids is not None and len(document_ids) == 0:
             return []
 
         # Build FTS5 query — escape special chars, support multi-word
@@ -456,31 +512,41 @@ class KBSQLiteStore(SQLiteStoreMixin):
         if not fts_query:
             return []
 
+        where_clauses = ["chunks_fts MATCH ?"]
+        params: list[object] = [fts_query]
+
+        if course:
+            where_clauses.append("d.course = ?")
+            params.append(course)
+
+        if document_ids is not None:
+            unique_ids = list(dict.fromkeys(str(doc_id) for doc_id in document_ids if doc_id))
+            if not unique_ids:
+                return []
+            placeholders = ", ".join("?" for _ in unique_ids)
+            where_clauses.append(f"d.id IN ({placeholders})")
+            params.extend(unique_ids)
+
+        collection_clause = _collection_sql_clause(collection, alias="d")
+        if collection_clause:
+            where_clauses.append(collection_clause)
+
+        params.append(int(top_k))
+        where_sql = " AND ".join(where_clauses)
+
+        # Column order in chunks_fts: text, title, heading_text, source, course, search_text
+        # Weight title (4.0) and heading_text (2.5) higher than body text (1.0).
+        sql = f"""SELECT c.*, d.title as doc_title, d.course as doc_course,
+                         bm25(chunks_fts, 1.0, 4.0, 2.5, 0.5, 0.5, 1.0) as bm25_rank
+                  FROM chunks_fts fts
+                  JOIN chunks c ON c.rowid = fts.rowid
+                  JOIN documents d ON c.document_id = d.id
+                  WHERE {where_sql}
+                  ORDER BY bm25_rank
+                  LIMIT ?"""
+
         with self._managed_conn() as conn:
-            if course:
-                rows = conn.execute(
-                    """SELECT c.*, d.title as doc_title, d.course as doc_course,
-                              rank as bm25_rank
-                       FROM chunks_fts fts
-                       JOIN chunks c ON c.rowid = fts.rowid
-                       JOIN documents d ON c.document_id = d.id
-                       WHERE chunks_fts MATCH ? AND d.course = ?
-                       ORDER BY rank
-                       LIMIT ?""",
-                    (fts_query, course, top_k),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """SELECT c.*, d.title as doc_title, d.course as doc_course,
-                              rank as bm25_rank
-                       FROM chunks_fts fts
-                       JOIN chunks c ON c.rowid = fts.rowid
-                       JOIN documents d ON c.document_id = d.id
-                       WHERE chunks_fts MATCH ?
-                       ORDER BY rank
-                       LIMIT ?""",
-                    (fts_query, top_k),
-                ).fetchall()
+            rows = conn.execute(sql, params).fetchall()
 
         hits = []
         for i, row in enumerate(rows):
@@ -499,7 +565,7 @@ class KBSQLiteStore(SQLiteStoreMixin):
                     slide_end=row["slide_end"],
                     char_start=row["char_start"],
                     char_end=row["char_end"],
-                    score=abs(row["bm25_rank"]),  # FTS5 rank is negative (lower = better)
+                    score=abs(row["bm25_rank"]),  # FTS5 bm25 is negative (lower = better)
                     retrievers=["fts5"],
                     debug={"fts_rank": i + 1, "bm25_score": row["bm25_rank"]},
                 )
@@ -736,6 +802,20 @@ class KBSQLiteStore(SQLiteStoreMixin):
 # ── helpers ─────────────────────────────────────────────────────────────
 
 _CJK_RUN_RE = re.compile(r"[\u3400-\u9fff]{2,}")
+
+
+def _collection_sql_clause(collection: str | None, *, alias: str = "d") -> str:
+    """SQL predicate matching ``kb_service._document_classification``."""
+    col = (collection or "").strip().lower()
+    if not col or col == "all":
+        return ""
+    norm = f"lower(replace({alias}.source, char(92), '/'))"
+    is_wiki = f"({norm} LIKE 'obsidian/wiki/%' OR instr({norm}, '/wiki/') > 0)"
+    if col == "wiki":
+        return is_wiki
+    if col == "material":
+        return f"NOT {is_wiki}"
+    return ""
 
 
 def _cjk_bigrams(text: str) -> list[str]:

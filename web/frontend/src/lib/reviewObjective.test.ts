@@ -30,13 +30,13 @@ describe("nextObjectiveText", () => {
 describe("masteryLabel", () => {
   it("marks a derived score and how much evidence it has", () => {
     const label = masteryLabel({ mastery: 0.5, evidence: 1, mastery_source: "history" });
-    expect(label).toContain("0.5");
+    expect(label).toContain("50%");
     expect(label).toContain("1 次");
   });
 
   it("warns that a stored score has no attempt history", () => {
     const label = masteryLabel({ mastery: 0.7, evidence: 0, mastery_source: "stored" });
-    expect(label).toContain("0.7");
+    expect(label).toContain("70%");
     expect(label).toContain("暂无练习记录");
   });
 

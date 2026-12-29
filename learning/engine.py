@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from .schema import (
@@ -19,9 +22,9 @@ from .schema import (
     MASTERY_UNSEEN,
 )
 
-# E6.2：推导算法的版本号。历史可回放，结果要能说明是哪一版算出来的 ——
-# 改权重、改阈值、改三态处理都必须同时改这个字符串。
-MASTERY_ALGORITHM_VERSION = "weighted-window/v1"
+# E6.2 / Wave C3: 推导算法版本号。历史可回放，结果要能说明是哪一版算出来的 ——
+# 改权重、改阈值、改三态处理、加衰减/跨会话门槛/归一化都必须同时改这个字符串。
+MASTERY_ALGORITHM_VERSION = "weighted-window/v2"
 
 # 近 5 次，新 → 旧（越近权重越大）。
 ATTEMPT_WEIGHTS: tuple[float, ...] = (0.4, 0.25, 0.15, 0.12, 0.08)
@@ -30,12 +33,70 @@ ATTEMPT_WEIGHTS: tuple[float, ...] = (0.4, 0.25, 0.15, 0.12, 0.08)
 MASTERED_STREAK = 2
 
 # 置信缩放：证据越少，越不许声称"掌握"。3 次及以上才允许满分。
-# 注意这里是**按比例打折**而不是单纯取上界 —— 若取上界，单次答对与单次"基本正确"
-# 会撞到同一个数值（都是 0.5），把两者的差别抹掉。
 CONFIDENCE_SCALE: dict[int, float] = {0: 0.0, 1: 0.5, 2: 0.8}
 
 # "基本正确"给半分：既不是答对，也不是答错（与 E15 三态口径一致）。
 PARTIAL_CREDIT = 0.5
+
+# Wave C3 (weighted-window/v2): 超期未复习可提取度时间衰减参数。
+OVERDUE_GRACE_DAYS = 1.0
+OVERDUE_HALF_LIFE_DAYS = 30.0
+MIN_OVERDUE_RETENTION = 0.35
+OVERDUE_REVIEW_THRESHOLD_DAYS = 14.0
+
+_EDGE_PUNCT = " \t\r\n.,;:!?，。；：！？、·\"'“”‘’()（）【】[]"
+
+
+def normalize_concept_name(name: str) -> str:
+    """D9 概念名展示归一化：NFKC + 合并连续空白。"""
+    text = unicodedata.normalize("NFKC", str(name or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def concept_match_key(name: str) -> str:
+    """D9 概念名匹配键：NFKC + 空白折叠 + 去首尾标点 + casefold。
+
+    保留内部有意义的符号（如 ``C++``、``C#``、``A*``），避免误合并不同概念。
+    """
+    normalized = normalize_concept_name(name)
+    stripped = normalized.strip(_EDGE_PUNCT)
+    return (stripped or normalized).casefold()
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _overdue_days(next_review: str | None, now: datetime | None = None) -> float:
+    due_dt = _parse_iso_utc(next_review)
+    if due_dt is None:
+        return 0.0
+    ref = now or datetime.now(timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    delta = (ref.astimezone(timezone.utc) - due_dt).total_seconds() / 86400.0
+    return max(0.0, delta)
+
+
+def overdue_decay_factor(next_review: str | None, now: datetime | None = None) -> float:
+    """超期未复习的可提取度衰减因子（0.35..1.0）。宽限期（1 天）内或未超期返回 1.0。"""
+    days = _overdue_days(next_review, now=now)
+    if days <= OVERDUE_GRACE_DAYS:
+        return 1.0
+    return max(MIN_OVERDUE_RETENTION, 0.5 ** ((days - OVERDUE_GRACE_DAYS) / OVERDUE_HALF_LIFE_DAYS))
 
 
 def _credit(attempt: dict[str, Any]) -> float:
@@ -44,11 +105,16 @@ def _credit(attempt: dict[str, Any]) -> float:
     return 1.0 if int(attempt.get("is_correct") or 0) else 0.0
 
 
-def weighted_mastery(attempts: Iterable[dict[str, Any]]) -> float:
+def weighted_mastery(
+    attempts: Iterable[dict[str, Any]],
+    *,
+    next_review: str | None = None,
+    now: datetime | None = None,
+) -> float:
     """由**历史**算掌握度（0..1）。«attempts» 新 → 旧；只看最近 5 次。
 
     置信帽不是装饰：只答对过一次的概念，分数最高 0.5 —— 界面与调度都不该
-    把它当成"已掌握"。
+    把它当成"已掌握"。传入 ``next_review`` 时额外施加超期可提取度时间衰减。
     """
     window = list(attempts)[: len(ATTEMPT_WEIGHTS)]
     if not window:
@@ -59,7 +125,9 @@ def weighted_mastery(attempts: Iterable[dict[str, Any]]) -> float:
         return 0.0
     earned = sum(weight * _credit(row) for row, weight in zip(window, weights))
     score = (earned / total_weight) * CONFIDENCE_SCALE.get(len(window), 1.0)
-    return round(min(1.0, score), 4)
+    if next_review:
+        score *= overdue_decay_factor(next_review, now=now)
+    return round(min(1.0, max(0.0, score)), 4)
 
 
 def _verdict(attempt: dict[str, Any]) -> str:
@@ -83,23 +151,45 @@ def correct_streak(attempts: Iterable[dict[str, Any]]) -> int:
     return streak
 
 
-def derived_status(attempts: Iterable[dict[str, Any]]) -> str:
+def _spans_multiple_days(attempts: list[dict[str, Any]]) -> bool:
+    """判断一组作答是否跨越至少 2 个 UTC 日历日（防同日连答突击伪造掌握）。
+
+    若存在缺失或无法解析的 ``created_at``（旧测试夹具/迁移数据），不误拦，返回 True。
+    """
+    days: set[str] = set()
+    for row in attempts:
+        dt = _parse_iso_utc(row.get("created_at"))
+        if dt is None:
+            return True
+        days.add(dt.date().isoformat())
+    return len(days) >= 2
+
+
+def derived_status(
+    attempts: Iterable[dict[str, Any]],
+    *,
+    next_review: str | None = None,
+    now: datetime | None = None,
+) -> str:
     """由作答历史推导业务状态。«attempts» 新 → 旧，空历史返回 «unseen»。
 
-    规则（与调度无关，只看发生了什么）：
-    - 连续 2 次完全答对 → mastered
+    规则（weighted-window/v2，与调度只看超期遗忘，不读旧 status/score）：
+    - 连续 2 次完全答对且跨越至少 2 个不同日期 → mastered
+      - 若全部发生在同一天（同日连答突击）→ learning
+      - 若超期未复习 ≥ 14 天 → needs_review
     - 最近一次完全答对（连续只有 1 次）→ learning
     - 最近一次 partial → learning（弱证据，不判错）
     - 最近一次答错 → needs_review
-
-    这条规则刻意与旧计数器的语义对齐（consecutive_correct ≥ 2 → 已掌握），
-    区别在于它从事件历史算出来，可回放、可单测，不依赖上一次写入的值。
     """
     rows = list(attempts)
     if not rows:
         return MASTERY_UNSEEN
     streak = correct_streak(rows)
     if streak >= MASTERED_STREAK:
+        if not _spans_multiple_days(rows[:streak]):
+            return MASTERY_LEARNING
+        if next_review and _overdue_days(next_review, now=now) >= OVERDUE_REVIEW_THRESHOLD_DAYS:
+            return MASTERY_NEEDS_REVIEW
         return MASTERY_MASTERED
     if streak >= 1:
         return MASTERY_LEARNING

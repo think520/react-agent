@@ -244,9 +244,33 @@ def _merge_short_chunks(chunks: list[dict], cfg: ChunkingConfig) -> list[dict]:
         buffer_short = len(buffer["text"]) < cfg.min_chars
 
         if same_heading and buffer_short:
-            # Merge into buffer
+            # Merge into buffer and preserve end-unit location metadata
             buffer["text"] = buffer["text"] + "\n\n" + chunk["text"]
             buffer["char_end"] = chunk.get("char_end", buffer["char_end"])
+            if chunk.get("page_start") is not None:
+                if buffer.get("page_start") is None:
+                    buffer["page_start"] = chunk["page_start"]
+                else:
+                    buffer["page_start"] = min(buffer["page_start"], chunk["page_start"])
+            if chunk.get("page_end") is not None:
+                if buffer.get("page_end") is None:
+                    buffer["page_end"] = chunk["page_end"]
+                else:
+                    buffer["page_end"] = max(buffer["page_end"], chunk["page_end"])
+            elif chunk.get("page_start") is not None and buffer.get("page_end") is None:
+                buffer["page_end"] = chunk["page_start"]
+            if chunk.get("slide_start") is not None:
+                if buffer.get("slide_start") is None:
+                    buffer["slide_start"] = chunk["slide_start"]
+                else:
+                    buffer["slide_start"] = min(buffer["slide_start"], chunk["slide_start"])
+            if chunk.get("slide_end") is not None:
+                if buffer.get("slide_end") is None:
+                    buffer["slide_end"] = chunk["slide_end"]
+                else:
+                    buffer["slide_end"] = max(buffer["slide_end"], chunk["slide_end"])
+            elif chunk.get("slide_start") is not None and buffer.get("slide_end") is None:
+                buffer["slide_end"] = chunk["slide_start"]
         else:
             merged.append(buffer)
             buffer = chunk
@@ -258,10 +282,113 @@ def _merge_short_chunks(chunks: list[dict], cfg: ChunkingConfig) -> list[dict]:
 
 
 def _split_paragraphs(text: str) -> list[str]:
-    """Split text into paragraphs on double newline."""
-    import re
-    parts = re.split(r"\n\s*\n", text)
-    return [p.strip() for p in parts if p.strip()]
+    """Split text into paragraphs without breaking fenced code or ``$$...$$`` math blocks.
+
+    Also handles single-newline-delimited documents (e.g. DOCX/PDF exports)
+    by splitting on single ``\\n`` outside protected blocks when no blank-line
+    breaks produce multiple segments.
+    """
+    lines = text.splitlines()
+    blocks: list[str] = []
+    current: list[str] = []
+    in_code = False
+    in_math = False
+    code_fence = ""
+
+    def _flush() -> None:
+        nonlocal current
+        joined = "\n".join(current).strip()
+        if joined:
+            blocks.append(joined)
+        current = []
+
+    for line in lines:
+        stripped = line.strip()
+        if not in_math and (stripped.startswith("```") or stripped.startswith("~~~")):
+            fence = stripped[:3]
+            if not in_code:
+                in_code = True
+                code_fence = fence
+            elif fence == code_fence:
+                in_code = False
+                code_fence = ""
+            current.append(line)
+            continue
+        if not in_code and stripped.startswith("$$"):
+            if stripped == "$$":
+                in_math = not in_math
+            elif stripped.count("$$") % 2 == 1:
+                in_math = not in_math
+            current.append(line)
+            continue
+
+        if in_code or in_math:
+            current.append(line)
+            continue
+
+        if not stripped:
+            _flush()
+        else:
+            current.append(line)
+
+    _flush()
+
+    if len(blocks) == 1 and "\n" in blocks[0]:
+        # Single-newline document fallback: re-split lines while keeping
+        # fenced code blocks and $$...$$ math blocks intact.
+        sub_blocks: list[str] = []
+        buf: list[str] = []
+        in_code = False
+        in_math = False
+        code_fence = ""
+        for line in blocks[0].splitlines():
+            stripped = line.strip()
+            if not in_math and (stripped.startswith("```") or stripped.startswith("~~~")):
+                fence = stripped[:3]
+                if not in_code:
+                    if buf:
+                        sub_blocks.append("\n".join(buf).strip())
+                        buf = []
+                    in_code = True
+                    code_fence = fence
+                    buf.append(line)
+                elif fence == code_fence:
+                    buf.append(line)
+                    sub_blocks.append("\n".join(buf).strip())
+                    buf = []
+                    in_code = False
+                    code_fence = ""
+                else:
+                    buf.append(line)
+                continue
+            if not in_code and stripped.startswith("$$"):
+                if not in_math:
+                    if buf:
+                        sub_blocks.append("\n".join(buf).strip())
+                        buf = []
+                    buf.append(line)
+                    if stripped == "$$" or stripped.count("$$") % 2 == 1:
+                        in_math = True
+                    else:
+                        sub_blocks.append("\n".join(buf).strip())
+                        buf = []
+                else:
+                    buf.append(line)
+                    if stripped == "$$" or stripped.count("$$") % 2 == 1:
+                        in_math = False
+                        sub_blocks.append("\n".join(buf).strip())
+                        buf = []
+                continue
+            if in_code or in_math:
+                buf.append(line)
+            elif stripped:
+                sub_blocks.append(stripped)
+        if buf:
+            sub_blocks.append("\n".join(buf).strip())
+        if sub_blocks:
+            return [b for b in sub_blocks if b]
+
+    return blocks
 
 
 def _build_embedding_text(chunk: dict) -> str:

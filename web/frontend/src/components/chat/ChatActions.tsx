@@ -58,24 +58,30 @@ export function AnswerActions({
         </button>
         {content && onSaveNote && (
           <button
-            className="quiet-button"
+            className={`quiet-button haptic-settle${savedNote ? " mc-copy-sweep" : ""}`}
             type="button"
             disabled={disabled}
             aria-label={savedNote ? "已记到笔记" : "记到笔记"}
             onClick={handleSaveNote}
           >
-            {savedNote ? <Check size={16} /> : <BookmarkPlus size={16} />}
+            <span className="action-icon-slot" data-active={savedNote ? "alt" : "base"}>
+              <BookmarkPlus size={16} className="action-icon-base" />
+              <Check size={16} className="action-icon-alt" />
+            </span>
             {savedNote ? "已记到笔记" : "记到笔记"}
           </button>
         )}
         {content && (
           <button
-            className="quiet-button"
+            className={`quiet-button haptic-settle${copied ? " mc-copy-sweep" : ""}`}
             type="button"
             aria-label={copied ? "已复制回答" : "复制回答"}
             onClick={() => void handleCopy()}
           >
-            {copied ? <Check size={16} /> : <Copy size={16} />}
+            <span className="action-icon-slot" data-active={copied ? "alt" : "base"}>
+              <Copy size={16} className="action-icon-base" />
+              <Check size={16} className="action-icon-alt" />
+            </span>
             {copied ? "已复制" : "复制"}
           </button>
         )}

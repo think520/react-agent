@@ -6,6 +6,7 @@ import {
 
 import { api } from "../lib/api";
 import { readerLocation } from "../lib/documentLinks";
+import { isImeKeyEvent, useCompositionGuard } from "../lib/ime";
 import { readRecentSessions, recordRecentSession } from "../lib/recentSessions";
 import type { ChatSessionSummary, DocumentSummary, PersonalKnowledgeItem } from "../types";
 import { Modal } from "../ui/Modal";
@@ -65,6 +66,7 @@ export function CommandPalette({
   const [notes, setNotes] = useState<PersonalKnowledgeItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const ime = useCompositionGuard();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -225,6 +227,7 @@ export function CommandPalette({
   const safeIndex = items.length ? Math.min(activeIndex, items.length - 1) : 0;
 
   function handleKeyDown(event: React.KeyboardEvent) {
+    if (ime.isComposing(event) || isImeKeyEvent(event)) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (items.length) setActiveIndex((current) => (current + 1) % items.length);
@@ -247,6 +250,7 @@ export function CommandPalette({
           value={rawQuery}
           placeholder="切换最近对话、搜索资料与笔记，或执行学习动作…"
           aria-label="快速切换搜索"
+          {...ime.compositionProps}
           onChange={(event) => { setRawQuery(event.target.value); setActiveIndex(0); }}
           onKeyDown={handleKeyDown}
         />

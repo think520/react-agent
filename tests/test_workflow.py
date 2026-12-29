@@ -353,6 +353,7 @@ def test_today_action_does_not_require_plan_id(tmp_path):
 # --- ProgressTracker integration ---
 
 def test_update_from_quiz_triggers_auto_check(tmp_path):
+    from datetime import datetime, timedelta, timezone
     from learning.progress import ProgressTracker
     from learning.scheduler import ReviewScheduler
 
@@ -368,11 +369,12 @@ def test_update_from_quiz_triggers_auto_check(tmp_path):
     )
     plan.id = store.save_plan(plan)
 
-    # First correct → learning (not mastered, no auto-complete)
-    progress.update_from_quiz(["进程调度"], is_correct=True)
+    # First correct (yesterday) → learning (not mastered, no auto-complete)
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    store.record_mastery_attempt("进程调度", True, "correct", created_at=yesterday)
     assert not store.is_task_done(plan.id, 1, 0)
 
-    # Second correct → mastered (auto-complete kicks in)
+    # Second correct (today, cross-session) → mastered (auto-complete kicks in)
     progress.update_from_quiz(["进程调度"], is_correct=True)
     assert store.is_task_done(plan.id, 1, 0)
 

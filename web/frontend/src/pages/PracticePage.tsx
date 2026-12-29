@@ -188,6 +188,27 @@ export function PracticePage() {
   const [aiStatus, setAiStatus] = useState("");
   const [aiError, setAiError] = useState("");
   const [aiWorking, setAiWorking] = useState(false);
+  const aiAbortRef = useRef<AbortController | null>(null);
+
+  const abortTutorStream = useCallback(() => {
+    if (aiAbortRef.current) {
+      aiAbortRef.current.abort();
+      aiAbortRef.current = null;
+    }
+    aiBufferRef.current?.reset();
+    setAiWorking(false);
+    setAiStatus("");
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (aiAbortRef.current) {
+        aiAbortRef.current.abort();
+        aiAbortRef.current = null;
+      }
+      aiBufferRef.current?.reset();
+    };
+  }, []);
 
   useEffect(() => {
     if (!aiOpen) return;
@@ -269,6 +290,7 @@ export function PracticePage() {
     useHandoffStore.getState().clearPracticeHandoff();
     setAnswer("");
     setResult(null);
+    abortTutorStream();
     setAiOpen(false);
     setAiAnswer("");
     setAiError("");
@@ -282,7 +304,7 @@ export function PracticePage() {
     }
     if (id) void loadSession(id);
     else void api.activePractice().then((value) => setActive(value.sessions)).catch(() => setActive([]));
-  }, [activeLibrary?.library_id, id, loadSession]);
+  }, [abortTutorStream, activeLibrary?.library_id, id, loadSession]);
 
   const currentQuestion = useMemo(() => {
     if (!session) return null;
@@ -365,6 +387,7 @@ export function PracticePage() {
     if (!id) return;
     setAnswer("");
     setResult(null);
+    abortTutorStream();
     setAiOpen(false);
     setAiAnswer("");
     setAiError("");
@@ -401,6 +424,9 @@ export function PracticePage() {
       // W1 E14：辅导会话声明自己的类别，别让它混进主会话列表。
       // 复习来源的练习标成 review（练习记录里本来就带 origin，不用猜）。
       const sessionKind = session?.origin === "review" ? "review" : "practice";
+      aiAbortRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
       await streamChat(prompt, previousSessionId, selectedDocumentIds, { ...profile, sessionKind }, (streamEvent) => {
         if (streamEvent.event === "run_started") {
           nextSessionId = streamEvent.data.chat_session_id;
@@ -414,10 +440,14 @@ export function PracticePage() {
         }
         if (streamEvent.event === "run_failed") throw new Error(streamEvent.data.error.message);
         if (streamEvent.event === "run_completed") { ensureAiBuffer().drain(); setAiStatus(""); }
-      });
+      }, controller.signal);
+      if (aiAbortRef.current === controller) aiAbortRef.current = null;
       await refreshSessions();
       if (!previousSessionId && nextSessionId) void api.generateSessionTitle(nextSessionId).then(refreshSessions).catch(() => undefined);
     } catch (reason) {
+      if (reason instanceof DOMException && reason.name === "AbortError") {
+        return;
+      }
       setAiError(toErrorMessage(reason, "暂时无法获得提示，请稍后重试。"));
       setAiStatus("");
     } finally {

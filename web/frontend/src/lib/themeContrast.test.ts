@@ -89,4 +89,11 @@ describe("主题对比度（WCAG 2.1 AA）", () => {
       hex(darkHigh["--muted"])[0] + hex(darkHigh["--muted"])[1] + hex(darkHigh["--muted"])[2],
     );
   });
+
+  it("橘棕深色徽章 --clay-deep 在浅/暗色底上都 ≥ 4.5:1", () => {
+    expect(ratio(lightNormal["--clay-deep"], lightNormal["--clay-wash"])).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(lightNormal["--clay-deep"], lightNormal["--paper"])).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(darkNormal["--clay-deep"], darkNormal["--clay-wash"])).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(darkNormal["--clay-deep"], darkNormal["--paper"])).toBeGreaterThanOrEqual(4.5);
+  });
 });

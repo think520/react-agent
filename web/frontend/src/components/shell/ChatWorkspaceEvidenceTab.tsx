@@ -20,8 +20,12 @@ export function ChatWorkspaceEvidenceTab({
   onOpenConcept,
   onOpenMap,
 }: ChatWorkspaceEvidenceTabProps) {
-  const sourceGroups = sourceContext ? groupAttributionSources(sourceContext.sources) : [];
-  const hasSources = Boolean(sourceContext && sourceContext.sources.length > 0);
+  const sources = sourceContext?.sources ?? [];
+  const sourceSig = sources
+    .map((src) => `${src.source_id || src.document_id || src.url || ""}:${src.chunk_id || ""}`)
+    .join("|");
+  const sourceGroups = sources.length > 0 ? groupAttributionSources(sources) : [];
+  const hasSources = sources.length > 0;
   const hasKnowledge = Boolean(
     knowledgeContext
     && ((knowledgeContext.relationships?.length ?? 0) > 0 || (knowledgeContext.concepts?.length ?? 0) > 0),
@@ -41,8 +45,8 @@ export function ChatWorkspaceEvidenceTab({
   return (
     <div className="workspace-tab-pane">
       <div className="workspace-scroll">
-        {sourceContext && (
-          <section className="context-section response-sources">
+        {hasSources && (
+          <section className="context-section response-sources" key={sourceSig}>
             <div className="context-heading"><FileText size={15} />本轮回答来源</div>
             <div className="context-source-list">
               {sourceGroups.map((group) => (
@@ -82,9 +86,6 @@ export function ChatWorkspaceEvidenceTab({
                   </div>
                 </details>
               ))}
-              {!sourceContext.sources.length && (
-                <p className="context-empty">资料库中没有找到直接依据。</p>
-              )}
             </div>
           </section>
         )}

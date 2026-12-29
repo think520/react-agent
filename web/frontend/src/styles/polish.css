@@ -521,7 +521,7 @@
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  color: var(--clay);
+  color: var(--clay-deep);
   font-weight: 600;
 }
 
@@ -553,7 +553,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
-  color: var(--clay);
+  color: var(--clay-deep);
   font-size: 12px;
 }
 
@@ -562,4 +562,167 @@
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
+}
+
+/* ── Wave C3: Win32 no-blur modal backdrop & exit presence ── */
+.ui-modal-backdrop {
+  background: var(--scrim-modal);
+  backdrop-filter: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.ui-modal-backdrop[data-phase="entering"],
+.ui-modal-backdrop[data-phase="exiting"] {
+  opacity: 0;
+}
+.ui-modal-panel {
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.ui-modal-panel[data-phase="entering"],
+.ui-modal-panel[data-phase="exiting"] {
+  opacity: 0;
+  transform: translateY(4px) scale(0.99);
+}
+
+/* ── Wave C3: Resize pointer shield & transition suppression ── */
+body.resizing * {
+  transition: none;
+}
+.workspace-resize-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  cursor: col-resize;
+  background: transparent;
+}
+
+/* ── Wave C3: Sticky Markdown code-block header ── */
+.code-block-shell {
+  margin: 0.9em 0;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-soft);
+  overflow: clip;
+}
+.code-block-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 5px 10px;
+  border-bottom: var(--hairline) solid var(--border-subtle);
+  background: var(--paper-sunken);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.code-block-lang {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.code-block-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.code-block-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 2px 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.code-block-btn:hover,
+.code-block-btn.active {
+  background: var(--blue-wash);
+  color: var(--blue);
+}
+.answer-prose .code-block-shell pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.code-block-shell.is-wrapped pre,
+.code-block-shell.is-wrapped pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Wave C3: Streaming tail fade (skips KaTeX & code blocks) ── */
+@keyframes hanaStreamTailIn {
+  from { opacity: 0.72; }
+  to { opacity: 1; }
+}
+.hana-stream-tail-in {
+  animation: hanaStreamTailIn var(--dur-fast) var(--ease-out);
+}
+.hana-stream-tail-in .katex,
+.hana-stream-tail-in .katex-display,
+.hana-stream-tail-in pre,
+.hana-stream-tail-in .code-block-shell {
+  animation: none;
+}
+
+/* ── Wave C3: Monochrome Win32 visual haptics ── */
+@keyframes mcCopySweep {
+  0% { background-color: color-mix(in srgb, var(--ink) 8%, transparent); }
+  100% { background-color: transparent; }
+}
+.mc-copy-sweep {
+  animation: mcCopySweep var(--dur-sweep) var(--ease-out);
+}
+.action-icon-slot {
+  position: relative;
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.action-icon-slot .action-icon-base,
+.action-icon-slot .action-icon-alt {
+  grid-area: 1 / 1;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.action-icon-slot[data-active="base"] .action-icon-base { opacity: 1; transform: scale(1); }
+.action-icon-slot[data-active="base"] .action-icon-alt { opacity: 0; transform: scale(0.82); }
+.action-icon-slot[data-active="alt"] .action-icon-base { opacity: 0; transform: scale(0.82); }
+.action-icon-slot[data-active="alt"] .action-icon-alt { opacity: 1; transform: scale(1); }
+.haptic-settle {
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.haptic-settle:active {
+  transform: translateY(2px);
+}
+.haptic-settle[data-tabular]:active {
+  transform: none;
+}
+.citation-mark:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 var(--hairline) var(--blue);
+  transition: box-shadow var(--dur-ring) var(--ease-out);
+}
+
+[data-motion="reduced"] .hana-stream-tail-in,
+[data-motion="reduced"] .mc-copy-sweep {
+  animation: none;
+}
+[data-motion="reduced"] .haptic-settle:active {
+  transform: none;
+}
+[data-motion="reduced"] .action-icon-slot .action-icon-base,
+[data-motion="reduced"] .action-icon-slot .action-icon-alt,
+[data-motion="reduced"] .ui-modal-backdrop,
+[data-motion="reduced"] .ui-modal-panel {
+  transition: none;
 }

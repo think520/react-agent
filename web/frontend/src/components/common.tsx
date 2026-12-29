@@ -91,14 +91,24 @@ export function EmptyState({
   );
 }
 
-const attributionLabels = {
+const attributionLabels: Record<string, string> = {
   local: "本地资料",
   local_extension: "本地扩展",
+  personal_note: "个人笔记",
   web: "网页来源",
   ai: "AI 补充",
   unverified: "待核实",
   mixed: "混合来源",
 };
+
+export function cleanSourceTitle(title: string): string {
+  const stripped = title
+    .replace(/^(?:raw|course)\/inbox\//iu, "")
+    .replace(/^inbox\//iu, "")
+    .trim();
+  const tail = stripped.split(/[\\/]/).pop() || stripped;
+  return tail || title;
+}
 
 interface WebSourceDetail {
   final_url: string;
@@ -165,7 +175,7 @@ export function AttributionBadges({ attribution, onOpenSources }: { attribution?
       {visibleGroups.length ? visibleGroups.map((group) => {
         const source = group.sources[0];
         const location = source.heading || (source.page ? `第 ${source.page} 页` : source.slide ? `第 ${source.slide} 页` : "");
-        const sourceLabel = source.wiki_type === "note"
+        const sourceLabel = source.wiki_type === "note" || (source as { collection?: string }).collection === "personal_note"
           ? "个人笔记"
           : source.collection === "wiki"
             ? "Wiki"
@@ -176,7 +186,8 @@ export function AttributionBadges({ attribution, onOpenSources }: { attribution?
                 : attributionLabels[attribution.kind] || "本地资料";
         const chipKind = attribution.kind === "mixed" ? (source.source_type === "web" ? "web" : "local") : attribution.kind;
         const sourceDetail = location;
-        const content = <>{source.source_type === "web" ? <ExternalLink size={14} /> : <FileText size={14} />}<span>{sourceLabel} · {group.title}</span>{group.sources.length > 1 && <small>命中 {group.sources.length} 处</small>}</>;
+        const displayTitle = source.source_type === "web" ? group.title : cleanSourceTitle(group.title);
+        const content = <>{source.source_type === "web" ? <ExternalLink size={14} /> : <FileText size={14} />}<span>{sourceLabel} · {displayTitle}</span>{group.sources.length > 1 && <small>命中 {group.sources.length} 处</small>}</>;
         if (source.source_type === "web" && source.snapshot_id) return <WebSourceBadge source={source} label={sourceLabel} key={source.source_id} />;
         if (source.url) return <a className={`source-chip ${chipKind}`} href={source.url} target="_blank" rel="noreferrer" title={sourceDetail} key={source.source_id}>{content}</a>;
         if (source.document_id) {

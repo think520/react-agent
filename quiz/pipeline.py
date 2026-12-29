@@ -84,13 +84,24 @@ def build_plan(
     *,
     llm: Any = None,
     weak_concepts: Iterable[str] | None = None,
+    outline: Iterable[str] | None = None,
+    avoid_stems: Iterable[str] | None = None,
 ) -> tuple[list[PlanItem], str]:
     """Phase 2：返回 (计划, 来源)。来源是 `llm` 或 `fallback`，不猜。"""
     if llm is None:
         return default_plan(topic, count), "fallback"
 
-    weak = [name for name in (weak_concepts or []) if str(name).strip()]
-    extra = f"优先覆盖这些薄弱点：{'、'.join(weak)}\n" if weak else ""
+    extra_lines: list[str] = []
+    outline_items = [str(h).strip() for h in (outline or []) if str(h).strip()][:12]
+    if outline_items:
+        extra_lines.append(f"资料章节大纲：{' / '.join(outline_items)}")
+    weak = [str(name).strip() for name in (weak_concepts or []) if str(name).strip()][:8]
+    if weak:
+        extra_lines.append(f"优先覆盖这些薄弱点：{'、'.join(weak)}")
+    avoid = [str(s).strip() for s in (avoid_stems or []) if str(s).strip()][:10]
+    if avoid:
+        extra_lines.append(f"避开与这些历史题干重复的角度：{'；'.join(avoid)}")
+    extra = ("\n".join(extra_lines) + "\n") if extra_lines else ""
     prompt = PLAN_PROMPT.format(topic=topic, count=count, extra=extra)
     try:
         response = llm.complete([{"role": "user", "content": prompt}])
@@ -115,13 +126,9 @@ def _explore(
     document_ids: list[str] | None,
     course: str | None = None,
     top_k: int = 8,
+    config: dict | None = None,
 ) -> list[dict]:
-    """Phase 1：确认有可出题的资料。检索异常按「没有证据」处理（由调用方如实报错）。
-
-    W1 E5 修正：以前这里直接调 «search_index»，于是**完全忽略 document_ids 与 course** ——
-    用户在界面上选的资料范围对逐题管线无效（可能拿到范围外的证据）。现在走
-    «KBService.search»：它按 document_ids 过滤、按 course 限定，并保住可见性规则。
-    """
+    """Phase 1：确认有可出题的原始资料。透传 config / collection='material' / weak_hit 门禁。"""
     try:
         from service.kb_service import KBService
 
@@ -130,19 +137,21 @@ def _explore(
             course=course,
             top_k=top_k,
             document_ids=list(document_ids) if document_ids else None,
+            collection="material",
+            config=config,
         )
         if not result.get("ok"):
             return []
         found = list(result.get("results") or [])
-        if found:
+        if found and result.get("evidence_status") != "weak_hit":
             return found
-        # 与批量出题保持一致：关键词检索未命中时尝试按选中文档或标题模糊匹配兜底。
+        # 与批量出题保持一致：关键词检索未命中或仅弱命中时尝试按选中文档或标题兜底。
         from quiz.generator import QuestionGenerator
 
-        fallback_chunks, _ = QuestionGenerator(workspace, None)._fallback_documents(
+        fallback_chunks, _ = QuestionGenerator(workspace, None, config=config)._fallback_documents(
             topic, list(document_ids) if document_ids else None,
         )
-        return fallback_chunks
+        return fallback_chunks or found
     except Exception as exc:
         logger.warning("Explore retrieval failed: %s", exc)
         return []
@@ -188,7 +197,11 @@ def run_question_pipeline(
     emit({"event": "pipeline_started", "topic": topic, "count": int(count)})
 
     chunks = _explore(
-        workspace=workspace, topic=topic, document_ids=document_ids, course=course,
+        workspace=workspace,
+        topic=topic,
+        document_ids=document_ids,
+        course=course,
+        config=config,
     )
     if not chunks:
         emit({
@@ -217,7 +230,31 @@ def run_question_pipeline(
             "question_ids": [],
         }
 
-    plan, source = build_plan(topic, count, llm=resolved_llm)
+    from quiz.generator import QuestionGenerator
+    from quiz.store import QuizStore
+
+    store = QuizStore(workspace)
+    historical_stems = store.list_recent_stems(limit=20)
+    outline = list(dict.fromkeys(
+        str((chunk.get("metadata") or {}).get("heading_text") or "").strip()
+        for chunk in chunks
+        if str((chunk.get("metadata") or {}).get("heading_text") or "").strip()
+    ))
+    weak_concepts: list[str] = []
+    try:
+        weakness_items = store.get_weak_concepts(limit=8) if hasattr(store, "get_weak_concepts") else []
+        weak_concepts = [str(w.get("concept") or "") for w in weakness_items if w.get("concept")]
+    except Exception:
+        weak_concepts = []
+
+    plan, source = build_plan(
+        topic,
+        count,
+        llm=resolved_llm,
+        weak_concepts=weak_concepts,
+        outline=outline,
+        avoid_stems=historical_stems,
+    )
     emit({
         "event": "quiz_plan",
         "source": source,
@@ -227,14 +264,123 @@ def run_question_pipeline(
         ],
     })
 
-    from quiz.generator import QuestionGenerator
-    from quiz.store import QuizStore
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    store = QuizStore(workspace)
     question_ids: list[int] = []
-    emitted_stems: list[str] = []
+    emitted_stems: list[str] = list(historical_stems)
+    state_lock = threading.Lock()
     total = len(plan)
-    for index, item in enumerate(plan):
+
+    def _generate_one(index: int, item: PlanItem):
+        if cancel_token is not None and cancel_token.is_cancelled():
+            return index, item, None, "cancelled"
+        try:
+            generator = QuestionGenerator(workspace, resolved_llm, config=config)
+            generator.personalization_context = personalization or ""
+            generator.focus_topic = item.topic
+            generator.preferred_type = item.question_type
+            generator.preferred_difficulty = item.difficulty
+            with state_lock:
+                generator.avoid_questions = list(emitted_stems)
+            generated = generator.generate_from_query(
+                item.topic, course=course, count=1, document_ids=document_ids,
+            )
+            if not generated and generator.failure_kind == "no_evidence" and chunks:
+                # Share the explored document chunks so provider KV cache can hit.
+                generated = generator.generate_from_chunks(chunks, count=1)
+            failure_reason = generator.failure_kind or ""
+            return index, item, (generated[0] if generated else None), failure_reason
+        except Exception as exc:
+            logger.warning("Question %d failed: %s", index, exc)
+            return index, item, None, "internal_error"
+
+    # Run sequentially when cancel_token is present (exact mid-question stop) or
+    # when total <= 2 (so question 2 always receives question 1's stem for dedup).
+    # For larger batches without cancel_token, emit item 0 first to seed stems,
+    # then fan out remaining items in bounded parallel (max_workers=3).
+    max_workers = 1 if (cancel_token is not None or total <= 2) else min(3, total)
+    if max_workers == 1:
+        for index, item in enumerate(plan):
+            if cancel_token is not None and cancel_token.is_cancelled():
+                emit({"event": "pipeline_cancelled", "emitted": len(question_ids), "total": total})
+                return {
+                    "ok": True,
+                    "cancelled": True,
+                    "question_ids": question_ids,
+                    "plan_source": source,
+                }
+            _idx, _item, question, failure_reason = _generate_one(index, item)
+            if failure_reason == "cancelled":
+                emit({"event": "pipeline_cancelled", "emitted": len(question_ids), "total": total})
+                return {
+                    "ok": True,
+                    "cancelled": True,
+                    "question_ids": question_ids,
+                    "plan_source": source,
+                }
+            if question is None:
+                emit({
+                    "event": "quiz_question_failed",
+                    "index": index,
+                    "total": total,
+                    "topic": item.topic,
+                    "reason": failure_reason or "generation_failed",
+                })
+                continue
+            question.id = store.add_question(question)
+            question_ids.append(question.id)
+            emitted_stems.append(question.question)
+            emit({
+                "event": "quiz_question_emitted",
+                "index": index,
+                "total": total,
+                "question_id": question.id,
+                "topic": item.topic,
+                "question": {
+                    "id": question.id,
+                    "type": question.type,
+                    "question": question.question,
+                    "options": list(question.options or []),
+                    "difficulty": getattr(question, "difficulty", "") or "",
+                    "concepts": list(getattr(question, "concepts", None) or []),
+                },
+            })
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(_generate_one, i, item) for i, item in enumerate(plan)]
+            for future in as_completed(futures):
+                index, item, question, failure_reason = future.result()
+                if failure_reason == "cancelled":
+                    continue
+                if question is None:
+                    emit({
+                        "event": "quiz_question_failed",
+                        "index": index,
+                        "total": total,
+                        "topic": item.topic,
+                        "reason": failure_reason or "generation_failed",
+                    })
+                    continue
+                with state_lock:
+                    question.id = store.add_question(question)
+                    question_ids.append(question.id)
+                    emitted_stems.append(question.question)
+                emit({
+                    "event": "quiz_question_emitted",
+                    "index": index,
+                    "total": total,
+                    "question_id": question.id,
+                    "topic": item.topic,
+                    "question": {
+                        "id": question.id,
+                        "type": question.type,
+                        "question": question.question,
+                        "options": list(question.options or []),
+                        "difficulty": getattr(question, "difficulty", "") or "",
+                        "concepts": list(getattr(question, "concepts", None) or []),
+                    },
+                })
         if cancel_token is not None and cancel_token.is_cancelled():
             emit({"event": "pipeline_cancelled", "emitted": len(question_ids), "total": total})
             return {
@@ -243,57 +389,6 @@ def run_question_pipeline(
                 "question_ids": question_ids,
                 "plan_source": source,
             }
-        failure_reason = ""
-        try:
-            generator = QuestionGenerator(workspace, resolved_llm)
-            # W1 E5：个性化只调**讲法与难度偏好**，永远不参与来源绑定
-            # （题目来源仍由检索到的 chunk 决定，见 generate_from_chunks）。
-            generator.personalization_context = personalization or ""
-            generator.focus_topic = item.topic
-            generator.preferred_type = item.question_type
-            generator.preferred_difficulty = item.difficulty
-            generator.avoid_questions = list(emitted_stems)
-            generated = generator.generate_from_query(
-                item.topic, course=course, count=1, document_ids=document_ids,
-            )
-            if not generated and generator.failure_kind == "no_evidence" and chunks:
-                # 阶段 1 已探明可用证据：子主题词检索落空时直接复用阶段 1 证据，避免白白失败。
-                generated = generator.generate_from_chunks(chunks, count=1)
-            failure_reason = generator.failure_kind or ""
-        except Exception as exc:
-            logger.warning("Question %d failed: %s", index, exc)
-            generated = []
-            failure_reason = "internal_error"
-        if not generated:
-            emit({
-                "event": "quiz_question_failed",
-                "index": index,
-                "total": total,
-                "topic": item.topic,
-                "reason": failure_reason or "generation_failed",
-            })
-            continue
-        question = generated[0]
-        question.id = store.add_question(question)
-        question_ids.append(question.id)
-        emitted_stems.append(question.question)
-        # 先落库再发事件：事件到达时题库里已经有这道题（"每题就绪即渲染"）。
-        emit({
-            "event": "quiz_question_emitted",
-            "index": index,
-            "total": total,
-            "question_id": question.id,
-            "topic": item.topic,
-            # W1 E5：实时卡片要用的字段一次给全（只发题干的话界面只能列一行字）。
-            "question": {
-                "id": question.id,
-                "type": question.type,
-                "question": question.question,
-                "options": list(question.options or []),
-                "difficulty": getattr(question, "difficulty", "") or "",
-                "concepts": list(getattr(question, "concepts", None) or []),
-            },
-        })
 
     if not question_ids:
         err_msg = "逐题生成未能产出有效题目，请检查模型配置或换一个更贴近资料的主题后重试。"

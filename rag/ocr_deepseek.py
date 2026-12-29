@@ -399,6 +399,88 @@ def recognize_file_with_deepseek_ocr(
     )
 
 
+def _ocr_cache_path(workspace: str, content_hash: str, purpose: str) -> Path:
+    import hashlib
+    from knowledge.paths import knowledge_dir
+
+    safe_hash = re.sub(r"[^a-fA-F0-9]", "", str(content_hash or ""))[:64]
+    purpose_tag = hashlib.sha256(str(purpose or "").encode("utf-8")).hexdigest()[:8]
+    cache_dir = Path(knowledge_dir(workspace)) / "ocr_cache"
+    return cache_dir / f"{safe_hash}_{purpose_tag}.json"
+
+
+def load_ocr_cache(workspace: str, content_hash: str, purpose: str = "rich_layout_recognition") -> DeepSeekOCRResult | None:
+    """Load cached page-level DeepSeek OCR result for a document hash, if present."""
+    import json
+
+    if not workspace or not content_hash:
+        return None
+    cache_path = _ocr_cache_path(workspace, content_hash, purpose)
+    if not cache_path.is_file():
+        return None
+    try:
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        pages = [
+            OCRPage(
+                index=int(p["index"]),
+                text=str(p.get("text") or ""),
+                finish_reason=str(p.get("finish_reason") or "stop"),
+            )
+            for p in (payload.get("pages") or [])
+            if isinstance(p, dict) and "index" in p
+        ]
+        if not pages:
+            return None
+        return DeepSeekOCRResult(
+            ocr_id=str(payload.get("ocr_id") or f"cache:{content_hash[:12]}"),
+            purpose=str(payload.get("purpose") or purpose),
+            page_count=int(payload.get("page_count") or len(pages)),
+            pages=pages,
+            usage=payload.get("usage") if isinstance(payload.get("usage"), dict) else {},
+            warnings=[str(w) for w in (payload.get("warnings") or [])],
+        )
+    except Exception:
+        return None
+
+
+def save_ocr_cache(
+    workspace: str,
+    content_hash: str,
+    purpose: str,
+    result: DeepSeekOCRResult,
+) -> Path | None:
+    """Persist page-level DeepSeek OCR output under ``.knowledge/ocr_cache/``."""
+    import json
+
+    if not workspace or not content_hash or not result.pages:
+        return None
+    cache_path = _ocr_cache_path(workspace, content_hash, purpose)
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "content_hash": content_hash,
+            "ocr_id": result.ocr_id,
+            "purpose": result.purpose or purpose,
+            "page_count": result.page_count or len(result.pages),
+            "warnings": list(result.warnings),
+            "usage": dict(result.usage or {}),
+            "pages": [
+                {
+                    "index": int(p.index),
+                    "text": str(p.text or ""),
+                    "finish_reason": str(p.finish_reason or "stop"),
+                }
+                for p in result.pages
+            ],
+        }
+        tmp_path = cache_path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, cache_path)
+        return cache_path
+    except Exception:
+        return None
+
+
 def ocr_result_to_sections(
     result: DeepSeekOCRResult,
     *,

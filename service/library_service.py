@@ -375,34 +375,13 @@ class LibraryService:
 
             for relative in (
                 "raw/inbox", "raw/assets", "raw/articles", "raw/papers", "raw/books", "raw/misc",
-                "wiki/templates", "wiki/sources", "wiki/entities", "wiki/concepts", "wiki/analyses", "wiki/questions",
-                ".bobodan/checkpoints", ".bobodan/archive/raw", ".bobodan/archive/wiki",
+                ".bobodan/checkpoints", ".bobodan/archive/raw",
             ):
                 (path / relative).mkdir(parents=True, exist_ok=True)
 
-            schema_path = path / "WIKI_SCHEMA.md"
-            if not schema_path.exists():
-                schema_path.write_text(WIKI_SCHEMA, encoding="utf-8")
             raw_readme = path / "raw" / "README.md"
             if not raw_readme.exists():
                 raw_readme.write_text(RAW_README, encoding="utf-8")
-            index_path = path / "wiki" / "index.md"
-            if not index_path.exists():
-                index_path.write_text("# Wiki Index\n\n", encoding="utf-8")
-            log_path = path / "wiki" / "log.md"
-            if not log_path.exists():
-                log_path.write_text(f"# Wiki Log\n\n## [{_now()}] 初始化 | 创建资料库结构\n\n", encoding="utf-8")
-            for filename, page_type in TEMPLATES.items():
-                template = path / "wiki" / "templates" / filename
-                if not template.exists():
-                    template.write_text(
-                        "---\n"
-                        f"type: {page_type}\n"
-                        "title: \"\"\nsummary: \"\"\nschema_version: 1\ngenerated_by: bobodan\n"
-                        "created: \"\"\nupdated: \"\"\nsources: []\nsource_refs: []\n"
-                        "status: draft\nindexable: true\n---\n\n# 页面标题\n",
-                        encoding="utf-8",
-                    )
             manifest = path / ".bobodan" / "manifest.json"
             if not manifest.exists():
                 _atomic_json(manifest, {"schema_version": 1, "last_sync": None, "sources": []})
@@ -420,15 +399,10 @@ class LibraryService:
         already_initialized = preview["already_initialized"]
         scaffold_files = [
             LIBRARY_DESCRIPTOR,
-            "WIKI_SCHEMA.md",
             "raw/README.md",
-            "wiki/index.md",
-            "wiki/log.md",
-            *(f"wiki/templates/{filename}" for filename in TEMPLATES),
         ]
         scaffold_dirs = [
             "raw/inbox", "raw/assets", "raw/articles", "raw/papers", "raw/books", "raw/misc", "raw",
-            "wiki/templates", "wiki/sources", "wiki/entities", "wiki/concepts", "wiki/analyses", "wiki/questions", "wiki",
         ]
         existed_files = {rel for rel in scaffold_files if (path / rel).exists()}
         existed_dirs = {rel for rel in scaffold_dirs if (path / rel).exists()}

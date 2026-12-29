@@ -154,10 +154,14 @@ export function GraphCanvas({
     // longer tear down WebGL, replay the entrance, and yank the camera.
     const graph = new Graph({ type: "mixed" });
 
+    const computedFontFamily = containerRef.current
+      ? window.getComputedStyle(containerRef.current).fontFamily || "system-ui, sans-serif"
+      : "system-ui, sans-serif";
+
     const settings: Partial<SigmaSettings> = {
       defaultNodeColor: C.paperSoft,
       defaultEdgeColor: C.inkBlueFaint,
-      labelFont: "var(--font-ui, ui-sans-serif, sans-serif)",
+      labelFont: computedFontFamily,
       labelSize: 12,
       labelWeight: "500",
       labelColor: { attribute: "labelColor", color: C.inkBlue },
@@ -222,7 +226,7 @@ export function GraphCanvas({
           hidden: hideForDetails,
           color: connected ? data.color : C.faintEdge,
           size: connected ? 1.2 : 0.65,
-          label: hoveredEdgeRef.current === edge ? data.label : "",
+          label: connected ? data.label : "",
           forceLabel: hoveredEdgeRef.current === edge,
           zIndex: connected ? 1 : 0,
         };

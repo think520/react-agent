@@ -7,6 +7,7 @@ capabilities:
   - 概念关联解析
   - 授权联网补充
 default_enabled: true
+short_description: 基于原文与图谱回答概念定义、公式推导与出处
 description: 基于当前资料库原文与已审查知识地图回答课程学习问题：概念定义、公式推导、原出处定位、概念辨析与前置依赖。当用户问"XX 是什么"、"怎么理解这段"、"资料里哪里讲了 XX"、"A 和 B 有什么区别"、"学 XX 前要先懂什么"时使用。不要用于整篇长论文/多份课件通读梳理（用 deep-reading）、不要用于制定每日学习计划（用 study-loop）、不要用于考前错题冲刺（用 exam-prep）。
 ---
 

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from core.session import Session
-from memory.personal_store import KNOWLEDGE_KINDS, KNOWLEDGE_SCOPES, PersonalKnowledgeStore
+from memory.personal_store import KNOWLEDGE_KINDS, KNOWLEDGE_SCOPES, PersonalKnowledgeStore, content_fingerprint
 from service.agent_service import AgentService
 from service.memory_service import MemoryService
 from service.preference_service import PreferenceService
@@ -190,10 +190,22 @@ class MemoryConsolidationService:
             provider_name=pref_provider.strip() or None,
             model=(pref_model.strip() or None) if sep else None,
         )
-        existing_items = self.store.list_items(limit=20)
+        existing_items = self.store.list_items(limit=200)
+        confirmed_fps = {
+            content_fingerprint(str(item.get("scope") or ""), str(item.get("kind") or ""), str(item.get("content") or ""))
+            for item in existing_items
+        }
+        confirmed_pairs = {
+            (
+                str(item.get("scope") or ""),
+                str(item.get("title") or "").strip().casefold(),
+                str(item.get("content") or "").strip().casefold(),
+            )
+            for item in existing_items
+        }
         existing = "\n".join(
             f"- id={item['id']} [{item['scope']}/{item['kind']}] {item['title']}: {item['content'][:500]}"
-            for item in existing_items
+            for item in existing_items[:20]
         ) or "(none)"
         prompt = _PROMPT.format(existing=existing, conversation="\n\n".join(visible)[-12000:])
         parsed: list[dict] = []
@@ -215,10 +227,16 @@ class MemoryConsolidationService:
             candidate_text = f"{title}\n{content}"
             if not title or not content or self.memory.contains_secret(candidate_text) or self.memory.is_sensitive(candidate_text):
                 continue
+            cand_fp = content_fingerprint(scope, kind, content)
+            cand_pair = (scope, title.casefold(), content.casefold())
+            if operation == "create" and (cand_fp in confirmed_fps or cand_pair in confirmed_pairs):
+                continue
             target = str(raw.get("target_item_id") or "") or None
             if operation == "update" and not (target and self.store.get_item(target)):
                 operation = "create"
                 target = None
+                if cand_fp in confirmed_fps or cand_pair in confirmed_pairs:
+                    continue
             result = self.memory.add_candidate(
                 scope=scope, kind=kind, operation=operation, title=title, content=content,
                 target_item_id=target, confidence=float(raw.get("confidence") or 0.5),

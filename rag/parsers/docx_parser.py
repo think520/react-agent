@@ -90,7 +90,7 @@ def parse(path: str | Path, base_dir: str | Path = ".") -> list[SourceSection]:
             current_heading_path = [h[1] for h in heading_stack]
         else:
             current_image_count += _para_image_count(para)
-            text = para.text.strip()
+            text = _extract_paragraph_text_with_math(para)
             if text:
                 current_text.append(text)
             for box_line in _para_textbox_lines(para):
@@ -114,13 +114,164 @@ def _iter_blocks(doc):
 
 
 def _table_text(table) -> str:
-    """Render a table as one pipe-separated line per row."""
-    rows: list[str] = []
+    """Render a Word table as a valid GitHub Flavored Markdown table."""
+    raw_rows: list[list[str]] = []
     for row in table.rows:
-        cells = [cell.text.strip().replace("\n", " ") for cell in row.cells]
+        cells = [
+            cell.text.strip().replace("\n", " ").replace("|", r"\|")
+            for cell in row.cells
+        ]
         if any(cells):
-            rows.append(" | ".join(cells))
-    return "\n".join(rows)
+            raw_rows.append(cells)
+    if not raw_rows:
+        return ""
+    col_count = max(len(r) for r in raw_rows)
+    padded = [r + [""] * (col_count - len(r)) for r in raw_rows]
+    lines = ["| " + " | ".join(padded[0]) + " |"]
+    lines.append("| " + " | ".join("---" for _ in range(col_count)) + " |")
+    for row in padded[1:]:
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines)
+
+
+def _local_tag(el) -> str:
+    tag = str(getattr(el, "tag", ""))
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _extract_paragraph_text_with_math(paragraph) -> str:
+    """Extract paragraph text while converting OOXML ``<m:oMath>`` to LaTeX."""
+    el = getattr(paragraph, "_element", None)
+    if el is None:
+        return paragraph.text.strip()
+    has_math = any(_local_tag(node) in ("oMath", "oMathPara") for node in el.iter())
+    if not has_math:
+        return paragraph.text.strip()
+
+    parts: list[str] = []
+
+    def _walk(node) -> None:
+        tag = _local_tag(node)
+        if tag == "oMathPara":
+            inner = " ".join(
+                _omath_to_latex(child).strip()
+                for child in node
+                if _local_tag(child) == "oMath"
+            ).strip()
+            if inner:
+                parts.append(f"$${inner}$$")
+            return
+        if tag == "oMath":
+            latex = _omath_to_latex(node).strip()
+            if latex:
+                parts.append(f"${latex}$")
+            return
+        if tag == "t" and str(getattr(node, "tag", "")).endswith("}t"):
+            if node.text:
+                parts.append(node.text)
+            return
+        if tag == "tab":
+            parts.append("\t")
+            return
+        if tag == "br":
+            parts.append("\n")
+            return
+        # Avoid recursing into fallback textboxes already handled separately
+        if tag == "txbxContent":
+            return
+        for child in node:
+            _walk(child)
+
+    _walk(el)
+    return "".join(parts).strip()
+
+
+def _omath_to_latex(node) -> str:
+    """Best-effort recursive OOXML math (m:oMath) to LaTeX converter."""
+    def _children_by_tag(parent, local_name: str) -> list:
+        return [c for c in parent if _local_tag(c) == local_name]
+
+    def _convert(el) -> str:
+        tag = _local_tag(el)
+        if tag == "t":
+            return el.text or ""
+        if tag == "f":
+            num = "".join(_convert(c) for c in _children_by_tag(el, "num"))
+            den = "".join(_convert(c) for c in _children_by_tag(el, "den"))
+            return rf"\frac{{{num}}}{{{den}}}"
+        if tag == "sSup":
+            base = "".join(_convert(c) for c in _children_by_tag(el, "e"))
+            sup = "".join(_convert(c) for c in _children_by_tag(el, "sup"))
+            return f"{base}^{{{sup}}}"
+        if tag == "sSub":
+            base = "".join(_convert(c) for c in _children_by_tag(el, "e"))
+            sub = "".join(_convert(c) for c in _children_by_tag(el, "sub"))
+            return f"{base}_{{{sub}}}"
+        if tag == "sSubSup":
+            base = "".join(_convert(c) for c in _children_by_tag(el, "e"))
+            sub = "".join(_convert(c) for c in _children_by_tag(el, "sub"))
+            sup = "".join(_convert(c) for c in _children_by_tag(el, "sup"))
+            return f"{base}_{{{sub}}}^{{{sup}}}"
+        if tag == "rad":
+            deg = "".join(_convert(c) for c in _children_by_tag(el, "deg")).strip()
+            body = "".join(_convert(c) for c in _children_by_tag(el, "e"))
+            return rf"\sqrt[{deg}]{{{body}}}" if deg else rf"\sqrt{{{body}}}"
+        if tag == "nary":
+            op = r"\int"
+            for pr in _children_by_tag(el, "naryPr"):
+                for chr_el in _children_by_tag(pr, "chr"):
+                    val = ""
+                    for k, v in chr_el.attrib.items():
+                        if k.endswith("}val") or k == "val":
+                            val = v
+                            break
+                    if val == "∑":
+                        op = r"\sum"
+                    elif val == "∏":
+                        op = r"\prod"
+                    elif val == "∫":
+                        op = r"\int"
+                    elif val:
+                        op = val
+            sub = "".join(_convert(c) for c in _children_by_tag(el, "sub")).strip()
+            sup = "".join(_convert(c) for c in _children_by_tag(el, "sup")).strip()
+            body = "".join(_convert(c) for c in _children_by_tag(el, "e"))
+            limits = ""
+            if sub:
+                limits += f"_{{{sub}}}"
+            if sup:
+                limits += f"^{{{sup}}}"
+            return f"{op}{limits} {body}".strip()
+        if tag == "d":
+            beg_chr, end_chr = "(", ")"
+            for pr in _children_by_tag(el, "dPr"):
+                for bc in _children_by_tag(pr, "begChr"):
+                    for k, v in bc.attrib.items():
+                        if k.endswith("}val") or k == "val":
+                            beg_chr = v
+                for ec in _children_by_tag(pr, "endChr"):
+                    for k, v in ec.attrib.items():
+                        if k.endswith("}val") or k == "val":
+                            end_chr = v
+            body = ", ".join(_convert(c) for c in _children_by_tag(el, "e"))
+            return f"{beg_chr}{body}{end_chr}"
+        if tag == "bar":
+            body = "".join(_convert(c) for c in _children_by_tag(el, "e"))
+            return rf"\bar{{{body}}}"
+        if tag == "acc":
+            body = "".join(_convert(c) for c in _children_by_tag(el, "e"))
+            return rf"\hat{{{body}}}"
+        if tag == "m":
+            rows = []
+            for mr in _children_by_tag(el, "mr"):
+                cells = ["".join(_convert(c) for c in _children_by_tag(me, "e") or [me]) for me in _children_by_tag(mr, "e")]
+                rows.append(" & ".join(cells))
+            return r"\begin{matrix} " + r" \\ ".join(rows) + r" \end{matrix}"
+        if tag in ("rPr", "oMathPr", "ctrlPr", "fPr", "radPr", "sSupPr", "sSubPr", "sSubSupPr"):
+            return ""
+        return "".join(_convert(c) for c in el)
+
+    return _convert(node)
 
 
 def _para_textbox_lines(paragraph) -> list[str]:

@@ -46,6 +46,8 @@ class RetrievalOrchestrator:
         mode: str = "auto",
         top_k: int = 5,
         course: str | None = None,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> RetrievalResult:
         """Run retrieval with the specified mode.
 
@@ -54,6 +56,8 @@ class RetrievalOrchestrator:
             mode: "auto" | "hybrid" | "directory" | "directory_grep"
             top_k: Number of results to return.
             course: Optional course filter.
+            document_ids: Optional document ID allowlist pushed down to stores.
+            collection: Optional collection filter ("all" | "material" | "wiki").
 
         Returns:
             RetrievalResult with hits, mode, confidence, etc.
@@ -69,23 +73,51 @@ class RetrievalOrchestrator:
 
         # Dispatch
         if resolved_mode == "hybrid":
-            return self._search_hybrid(query, top_k, course, mode)
+            return self._search_hybrid(query, top_k, course, mode, document_ids=document_ids, collection=collection)
 
         if resolved_mode == "directory":
-            return self._search_directory(query, top_k, course)
+            return self._search_directory(query, top_k, course, document_ids=document_ids, collection=collection)
 
         if resolved_mode == "directory_grep":
-            return self._search_directory_grep(query, top_k, course)
+            return self._search_directory_grep(query, top_k, course, document_ids=document_ids, collection=collection)
 
         # Unknown mode — fallback to hybrid
         logger.warning("Unknown retrieval mode %r, falling back to hybrid", mode)
-        return self._search_hybrid(query, top_k, course, mode)
+        return self._search_hybrid(query, top_k, course, mode, document_ids=document_ids, collection=collection)
+
+    def _call_hybrid(
+        self,
+        query: str,
+        *,
+        top_k: int,
+        candidate_k: int | None = None,
+        course: str | None = None,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
+    ) -> HybridResult:
+        kwargs: dict = {"top_k": top_k, "course": course}
+        if candidate_k is not None:
+            kwargs["candidate_k"] = candidate_k
+        if document_ids is not None:
+            kwargs["document_ids"] = document_ids
+        if collection:
+            kwargs["collection"] = collection
+        return self.hybrid.search(query, **kwargs)
 
     def _search_hybrid(
-        self, query: str, top_k: int, course: str | None, original_mode: str
+        self,
+        query: str,
+        top_k: int,
+        course: str | None,
+        original_mode: str,
+        *,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> RetrievalResult:
         """Hybrid search: vector + FTS5 → RRF → top_k."""
-        result = self.hybrid.search(query, top_k=top_k, course=course)
+        result = self._call_hybrid(
+            query, top_k=top_k, course=course, document_ids=document_ids, collection=collection
+        )
 
         retrieval_result = RetrievalResult(
             hits=result.top_chunks,
@@ -103,18 +135,33 @@ class RetrievalOrchestrator:
         # Auto mode: if hybrid returns nothing, fallback to directory_grep
         if not result.top_chunks and original_mode == "auto":
             logger.info("Hybrid empty, falling back to directory_grep")
-            fallback = self._search_directory_grep(query, top_k, course)
+            fallback = self._search_directory_grep(
+                query, top_k, course, document_ids=document_ids, collection=collection
+            )
             fallback.fallback_from = "hybrid"
             return fallback
 
         return retrieval_result
 
     def _search_directory(
-        self, query: str, top_k: int, course: str | None
+        self,
+        query: str,
+        top_k: int,
+        course: str | None,
+        *,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> RetrievalResult:
         """Directory search: hybrid broad → document aggregation."""
         # Run hybrid with broader candidate_k for better aggregation
-        hybrid_result = self.hybrid.search(query, top_k=top_k, candidate_k=50, course=course)
+        hybrid_result = self._call_hybrid(
+            query,
+            top_k=top_k,
+            candidate_k=50,
+            course=course,
+            document_ids=document_ids,
+            collection=collection,
+        )
 
         # Pass chunk hits to directory
         doc_hits = self.directory.search(
@@ -123,6 +170,9 @@ class RetrievalOrchestrator:
             top_k=self.default_top_k,
             course=course,
         )
+        if document_ids is not None:
+            allowed = set(document_ids)
+            doc_hits = [d for d in doc_hits if d.document_id in allowed]
 
         return RetrievalResult(
             hits=[],  # directory mode doesn't return chunk-level hits directly
@@ -138,41 +188,73 @@ class RetrievalOrchestrator:
         )
 
     def _search_directory_grep(
-        self, query: str, top_k: int, course: str | None
+        self,
+        query: str,
+        top_k: int,
+        course: str | None,
+        *,
+        document_ids: list[str] | None = None,
+        collection: str | None = None,
     ) -> RetrievalResult:
-        """Directory + Grep: hybrid broad → document routing → grep evidence."""
-        # Run hybrid with broader candidate_k
-        hybrid_result = self.hybrid.search(query, top_k=top_k, candidate_k=50, course=course)
+        """Directory + Grep: hybrid broad → document routing → grep evidence.
 
-        # Directory routing
+        When grep produces no hits (e.g. paraphrased query or unreadable binary
+        without matching literal phrase), fall back to hybrid results instead of
+        discarding them and returning zero hits.
+        """
+        hybrid_result = self._call_hybrid(
+            query,
+            top_k=top_k,
+            candidate_k=50,
+            course=course,
+            document_ids=document_ids,
+            collection=collection,
+        )
+
         doc_hits = self.directory.search(
             query,
             chunk_hits=hybrid_result.all_chunk_hits,
             top_k=self.default_top_k,
             course=course,
         )
+        if document_ids is not None:
+            allowed = set(document_ids)
+            doc_hits = [d for d in doc_hits if d.document_id in allowed]
 
-        # Grep evidence search
         grep_stats: dict = {}
         grep_hits = self.grep.search(query, documents=doc_hits, stats=grep_stats)
 
-        # Determine confidence from grep results
-        confidence = "low"
         if grep_hits:
             debug_info = grep_hits[0].debug if grep_hits[0].debug else {}
             confidence = debug_info.get("confidence", "low")
+            return RetrievalResult(
+                hits=grep_hits[:max(1, int(top_k))],
+                mode="directory_grep",
+                confidence=confidence,
+                debug={
+                    "vector_available": hybrid_result.vector_available,
+                    "vector_error": hybrid_result.vector_error,
+                    "hybrid_candidates": len(hybrid_result.all_chunk_hits),
+                    "documents_checked": len(doc_hits),
+                    "grep_matches": len(grep_hits),
+                    "grep_unreadable": grep_stats.get("binary_skipped", 0),
+                    "grep_unreadable_sources": grep_stats.get("binary_sources", []),
+                },
+            )
 
+        # Fallback: do NOT discard hybrid results when grep misses.
+        fallback_hits = list(hybrid_result.top_chunks or hybrid_result.all_chunk_hits[:max(0, int(top_k))])
         return RetrievalResult(
-            hits=grep_hits,
-            mode="directory_grep",
-            confidence=confidence,
+            hits=fallback_hits,
+            mode="hybrid" if fallback_hits else "directory_grep",
+            fallback_from="directory_grep" if fallback_hits else None,
+            confidence="medium" if fallback_hits else "low",
             debug={
                 "vector_available": hybrid_result.vector_available,
                 "vector_error": hybrid_result.vector_error,
                 "hybrid_candidates": len(hybrid_result.all_chunk_hits),
                 "documents_checked": len(doc_hits),
-                "grep_matches": len(grep_hits),
-                # P1-22: documents grep could not read (PDF/Word/PowerPoint).
+                "grep_matches": 0,
                 "grep_unreadable": grep_stats.get("binary_skipped", 0),
                 "grep_unreadable_sources": grep_stats.get("binary_sources", []),
             },

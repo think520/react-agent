@@ -43,21 +43,21 @@ describe("ProjectSwitcher", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: /当前学习项目：机器学习/ });
+    const trigger = screen.getByRole("button", { name: /当前资料库：机器学习/ });
     fireEvent.click(trigger);
 
-    expect(screen.getByRole("dialog", { name: "切换学习项目" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "切换资料库" })).toBeTruthy();
     expect(screen.getByRole("option", { name: /离线目录/ })).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText("搜索学习项目"), { target: { value: "操作" } });
+    fireEvent.change(screen.getByLabelText("搜索资料库"), { target: { value: "操作" } });
     expect(screen.queryByRole("option", { name: /机器学习/ })).toBeNull();
     fireEvent.click(screen.getByRole("option", { name: /操作系统/ }));
 
     expect(onSwitch).toHaveBeenCalledWith("lib-b");
-    expect(screen.queryByRole("dialog", { name: "切换学习项目" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "切换资料库" })).toBeNull();
 
     fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("button", { name: /新建学习项目 \/ 打开本地文件夹/ }));
+    fireEvent.click(screen.getByRole("button", { name: /新建资料库 \/ 打开本地文件夹/ }));
     expect(onOpenSetup).toHaveBeenCalledWith({ initialMode: "create" });
   });
 });
@@ -153,7 +153,7 @@ describe("AppShell project switch guards & cross-page reset", () => {
     await waitFor(() => expect(screen.getByTestId("page-probe").textContent).toBe("/chat/s1|lib-a"));
     act(() => setHasUnsentDraft(true));
 
-    fireEvent.click(screen.getByRole("button", { name: /切换学习项目（当前：机器学习）/ }));
+    fireEvent.click(screen.getByRole("button", { name: /切换资料库（当前：机器学习）/ }));
     fireEvent.click(screen.getByRole("option", { name: /操作系统/ }));
 
     expect(await screen.findByText("切换到「操作系统」？")).toBeTruthy();
@@ -164,7 +164,7 @@ describe("AppShell project switch guards & cross-page reset", () => {
     expect(screen.getByTestId("page-probe").textContent).toBe("/chat/s1|lib-a");
 
     // Now confirm switching
-    fireEvent.click(screen.getByRole("button", { name: /切换学习项目（当前：机器学习）/ }));
+    fireEvent.click(screen.getByRole("button", { name: /切换资料库（当前：机器学习）/ }));
     fireEvent.click(screen.getByRole("option", { name: /操作系统/ }));
     fireEvent.click(await screen.findByRole("button", { name: "切换并开启新对话" }));
 
@@ -188,7 +188,7 @@ describe("AppShell project switch guards & cross-page reset", () => {
     await waitFor(() => expect(screen.getByTestId("km-probe").textContent).toContain("lib-a"));
     const mountsBefore = mountCount;
 
-    fireEvent.click(screen.getByRole("button", { name: /切换学习项目（当前：机器学习）/ }));
+    fireEvent.click(screen.getByRole("button", { name: /切换资料库（当前：机器学习）/ }));
     fireEvent.click(screen.getByRole("option", { name: /操作系统/ }));
 
     await waitFor(() => expect(screen.getByTestId("km-probe").textContent).toContain("lib-b"));

@@ -446,12 +446,16 @@ def test_due_concept_carries_the_last_wrong_attempt_for_variants(store, svc):
 # --- W1-GRAPH-01 / W1-GRAPH-02 ---
 
 def test_get_mastery_map_returns_contract_states(store, svc):
+    from datetime import datetime, timedelta, timezone
+
+    day1 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    day2 = day1 + timedelta(days=1)
     # Stale snapshot says mastered=0.9, but attempts show wrong -> contract derives needs_review.
     store.upsert_mastery(Mastery(concept="Dijkstra", status="mastered", score=0.9))
-    store.record_mastery_attempt("Dijkstra", is_correct=False, verdict="incorrect")
+    store.record_mastery_attempt("Dijkstra", is_correct=False, verdict="incorrect", created_at=day2.isoformat())
     store.upsert_mastery(Mastery(concept="BFS", status="unseen", score=0.0))
-    store.record_mastery_attempt("BFS", is_correct=True, verdict="correct")
-    store.record_mastery_attempt("BFS", is_correct=True, verdict="correct")
+    store.record_mastery_attempt("BFS", is_correct=True, verdict="correct", created_at=day1.isoformat())
+    store.record_mastery_attempt("BFS", is_correct=True, verdict="correct", created_at=day2.isoformat())
 
     result = svc.get_mastery_map()
     assert result["ok"] is True
@@ -476,9 +480,11 @@ def test_review_queue_attaches_weak_prerequisites_and_skips_mastered(store, svc)
     concept_svc.add_relationship(from_id=c_base["concept_id"], to_id=c_mid["concept_id"], rel_type="前置知识")
     concept_svc.add_relationship(from_id=c_mid["concept_id"], to_id=c_pca["concept_id"], rel_type="前置知识")
 
-    # 基础矩阵 is mastered -> must NOT appear in weak_prerequisites.
-    store.record_mastery_attempt("基础矩阵", is_correct=True, verdict="correct")
-    store.record_mastery_attempt("基础矩阵", is_correct=True, verdict="correct")
+    # 基础矩阵 is mastered (cross-day evidence) -> must NOT appear in weak_prerequisites.
+    day1 = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    day2 = datetime.now(timezone.utc).isoformat()
+    store.record_mastery_attempt("基础矩阵", is_correct=True, verdict="correct", created_at=day1)
+    store.record_mastery_attempt("基础矩阵", is_correct=True, verdict="correct", created_at=day2)
     # 特征值 needs review -> MUST appear as weak prerequisite.
     store.record_mastery_attempt("特征值", is_correct=False, verdict="incorrect")
     # 主成分分析 is due and has a wrong answer in quiz.

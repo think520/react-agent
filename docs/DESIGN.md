@@ -280,6 +280,7 @@ Chat 用对话主骨架，但视觉像阅读器和笔记本：中央对话、项
   --sage: #7a9b76;
   --sage-wash: #e7ede3;
   --clay: #b86f4b;
+  --clay-deep: #7d4327;
   --clay-wash: #f3e1d5;
   --petal-wash: #f6e6e2;
   --danger: #934d43;
@@ -323,6 +324,8 @@ Chat 用对话主骨架，但视觉像阅读器和笔记本：中央对话、项
   --dur-fast: 120ms;
   --dur-base: 160ms;
   --dur-slow: 220ms;
+  --dur-sweep: 420ms;
+  --dur-ring: 45ms;
   --spring-micro: linear(0, 0.52 14%, 0.94 36%, 1);
   --spring-base: linear(0, 0.26 11%, 0.72 31%, 1.01 54%, 1);
   --spring-macro: linear(0, 0.16 8%, 0.5 24%, 0.85 44%, 1.01 68%, 1);
@@ -336,6 +339,8 @@ Chat 用对话主骨架，但视觉像阅读器和笔记本：中央对话、项
   --surface-3: var(--paper-soft);
   --hairline: 1px;
   --ring: color-mix(in srgb, var(--ink) 12%, transparent);
+  --scrim-modal: rgba(46, 43, 39, 0.34);
+  --scrim-light: rgba(46, 43, 39, 0.16);
   --radius-xs: 2px;
   --radius-control: 10px;
   --radius-panel: 18px;

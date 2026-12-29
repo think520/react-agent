@@ -112,6 +112,8 @@ export function DocumentReader({
   const [originalLoaded, setOriginalLoaded] = useState(false);
   const [originalError, setOriginalError] = useState("");
   const [railOpen, setRailOpen] = useState(false);
+  const [tickHoverOpen, setTickHoverOpen] = useState(false);
+  const [generatingAnchorQuiz, setGeneratingAnchorQuiz] = useState(false);
   const [activeChunkId, setActiveChunkId] = useState<string | null>(null);
   const railListRef = useRef<HTMLDivElement | null>(null);
   const readingOpenedRef = useRef(false);
@@ -398,9 +400,19 @@ export function DocumentReader({
     window.getSelection()?.removeAllRanges();
   }
 
+  function extractVisibleSelectionText(selection: Selection | null): string {
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return "";
+    const range = selection.getRangeAt(0);
+    const fragment = range.cloneContents();
+    if (fragment.querySelectorAll) {
+      fragment.querySelectorAll(".katex-mathml").forEach((node) => node.remove());
+    }
+    return (fragment.textContent || selection.toString() || "").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
   function captureSelection() {
     const selection = window.getSelection();
-    const text = selection?.toString().trim() || "";
+    const text = extractVisibleSelectionText(selection);
     setSelectionQuote(text.slice(0, 1200));
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed || !text) {
       selectionRangeRef.current = null;
@@ -749,9 +761,33 @@ export function DocumentReader({
     }
   }
 
+  async function generateQuizFromAnchors() {
+    if (!selected || !readerAnchors.length || generatingAnchorQuiz) return;
+    setGeneratingAnchorQuiz(true);
+    setAnchorError("");
+    try {
+      const result = await api.generateQuizFromNotes({
+        anchor_ids: readerAnchors.map((anchor) => anchor.anchor_id),
+        document_id: selected.document_id,
+        topic: selected.title || selected.source,
+        count: Math.min(5, Math.max(2, readerAnchors.length)),
+      });
+      if (!result.question_ids?.length) {
+        notifyInfo("暂未能从当前划线生成巩固题，请稍后再试。");
+        return;
+      }
+      const practice = await api.startPractice(undefined, result.question_ids, "practice");
+      navigate(`/practice/${practice.practice_session_id}`);
+    } catch (reason) {
+      setAnchorError(reason instanceof Error ? reason.message : "暂时无法基于划线生成巩固题。");
+    } finally {
+      setGeneratingAnchorQuiz(false);
+    }
+  }
+
   return (
     <>
-      <article className="reader-article">
+      <article className={`reader-article${railOpen ? " has-pinned-toc" : ""}`}>
         {(canShowOriginal || readerView.offerSystemOpen || sections.length > 0 || ocrRecommended) && (
           <div className="reader-view-row">
             {canShowOriginal && (
@@ -929,7 +965,9 @@ export function DocumentReader({
                 onDelete={(anchor) => void removeAnchor(anchor)}
                 onSaveToNote={saveAnchorToNote}
                 onSaveAllToNote={saveAllAnchorsToNote}
+                onGenerateQuiz={() => void generateQuizFromAnchors()}
                 savingNote={savingNote}
+                generatingQuiz={generatingAnchorQuiz}
                 noteActionSlot={readerAnchors.length > 0 ? anchorNotePicker : undefined}
               />
               {readerAnchors.length === 0 && anchorNotePicker}
@@ -1087,39 +1125,87 @@ export function DocumentReader({
           会以那一层为准定位（实测整体偏下 68px、滚动时还会跟着走），portal 到 body
           才真正贴住视口。 */}
       {createPortal(
-        railOpen && (
-          <aside className="chapter-rail" aria-label="章节目录">
-            <header>
-              <span>章节</span>
-              <button className="icon-button" aria-label="关闭目录" onClick={() => closeRail()}><X size={14} /></button>
-            </header>
-            <div ref={railListRef}>
-              {sections.filter((section) => section.heading).map((section) => {
-                const rawHeading = (section.heading || "").trim();
-                const docTitle = (selected?.title || "").trim();
-                let shortHeading = rawHeading;
-                if (docTitle && shortHeading.startsWith(`${docTitle} > `)) {
-                  shortHeading = shortHeading.slice(docTitle.length + 3).trim();
-                } else if (shortHeading.includes(" > ")) {
-                  const parts = shortHeading.split(" > ").map((p) => p.trim()).filter(Boolean);
-                  if (parts.length > 1) shortHeading = parts.slice(1).join(" · ");
-                }
-                return (
-                  <button
+        (() => {
+          const headingSections = sections.filter((section) => section.heading);
+          const renderHeadingItems = () => headingSections.map((section) => {
+            const rawHeading = (section.heading || "").trim();
+            const docTitle = (selected?.title || "").trim();
+            let shortHeading = rawHeading;
+            if (docTitle && shortHeading.startsWith(`${docTitle} > `)) {
+              shortHeading = shortHeading.slice(docTitle.length + 3).trim();
+            } else if (shortHeading.includes(" > ")) {
+              const parts = shortHeading.split(" > ").map((p) => p.trim()).filter(Boolean);
+              if (parts.length > 1) shortHeading = parts.slice(1).join(" · ");
+            }
+            return (
+              <button
+                key={section.chunk_id}
+                data-rail-chunk={section.chunk_id}
+                title={rawHeading}
+                className={activeChunkId === section.chunk_id ? "active" : ""}
+                onClick={() => {
+                  jumpToChunk(section.chunk_id);
+                  setTickHoverOpen(false);
+                }}
+              >
+                <MathText text={shortHeading || rawHeading} />
+              </button>
+            );
+          });
+
+          if (railOpen) {
+            return (
+              <aside className="chapter-rail is-pinned" aria-label="章节目录">
+                <header>
+                  <span>章节</span>
+                  <button className="icon-button" aria-label="关闭目录" onClick={() => closeRail()}><X size={14} /></button>
+                </header>
+                <div ref={railListRef}>
+                  {headingSections.length ? renderHeadingItems() : <p className="text-faint">暂无章节标题。</p>}
+                </div>
+              </aside>
+            );
+          }
+
+          if (!headingSections.length) return null;
+          return (
+            <div
+              className={`chapter-tick-rail${tickHoverOpen ? " is-hovered" : ""}`}
+              onMouseEnter={() => {
+                setActiveChunkId(currentSectionChunkId());
+                setTickHoverOpen(true);
+              }}
+              onMouseLeave={() => setTickHoverOpen(false)}
+            >
+              <div className="chapter-tick-marks" aria-hidden="true">
+                {headingSections.slice(0, 24).map((section) => (
+                  <span
                     key={section.chunk_id}
-                    data-rail-chunk={section.chunk_id}
-                    title={rawHeading}
-                    className={activeChunkId === section.chunk_id ? "active" : ""}
-                    onClick={() => jumpToChunk(section.chunk_id)}
-                  >
-                    <MathText text={shortHeading || rawHeading} />
-                  </button>
-                );
-              })}
-              {!sections.some((section) => section.heading) && <p className="text-faint">暂无章节标题。</p>}
+                    className={`chapter-tick-mark${activeChunkId === section.chunk_id ? " active" : ""}`}
+                  />
+                ))}
+              </div>
+              {tickHoverOpen && (
+                <aside className="chapter-rail-hover-card" aria-label="快速章节目录">
+                  <header>
+                    <span>章节</span>
+                    <button
+                      className="text-link"
+                      type="button"
+                      onClick={() => {
+                        setTickHoverOpen(false);
+                        openRailPanel();
+                      }}
+                    >
+                      固定目录
+                    </button>
+                  </header>
+                  <div>{renderHeadingItems()}</div>
+                </aside>
+              )}
             </div>
-          </aside>
-        ),
+          );
+        })(),
         document.body,
       )}
     </>

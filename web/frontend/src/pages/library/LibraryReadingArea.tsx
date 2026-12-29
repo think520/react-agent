@@ -13,6 +13,30 @@ import type { createLibraryMaterialActions } from "./libraryActions";
 
 type MaterialActions = ReturnType<typeof createLibraryMaterialActions>;
 
+const DOCUMENT_KIND_LABELS: Record<string, string> = {
+  course_document: "课程资料",
+  course_note: "课程笔记",
+  markdown: "Markdown 文档",
+  pdf: "PDF 文档",
+  docx: "Word 文档",
+  pptx: "PPT 课件",
+  txt: "文本文档",
+  web_snapshot: "网页快照",
+};
+
+function localizeDocumentKind(kind?: string): string {
+  if (!kind) return "本地资料";
+  return DOCUMENT_KIND_LABELS[kind] || DOCUMENT_KIND_LABELS[kind.toLowerCase()] || kind;
+}
+
+function isFakeTruncatedSummary(summary: string | undefined, sections: DocumentSection[]): boolean {
+  const trimmed = (summary || "").replace(/…$|\.{3}$/, "").trim();
+  if (!trimmed || trimmed.length < 16 || !sections.length) return false;
+  const firstBody = (sections[0].text || "").replace(/\s+/g, " ").trim();
+  const normSummary = trimmed.replace(/\s+/g, " ");
+  return firstBody.startsWith(normSummary.slice(0, Math.min(normSummary.length, 40)));
+}
+
 export interface LibraryReadingAreaProps {
   retryFailedSections: MaterialActions["retryFailedSections"];
   searchParams: URLSearchParams;
@@ -134,7 +158,7 @@ export function LibraryReadingArea(props: LibraryReadingAreaProps) {
               )}
               {selected && (
                 <header>
-                  <span>{selected.kind || "本地资料"}{selected.course ? ` · ${selected.course}` : ""}</span>
+                  <span>{localizeDocumentKind(selected.kind)}{selected.course ? ` · ${selected.course}` : ""}</span>
                   <h2>{selected.title || selected.source}</h2>
                   <div className="reader-actions">
                     {effectiveExtractionStatus(selected) === "not_started" && (
@@ -178,7 +202,9 @@ export function LibraryReadingArea(props: LibraryReadingAreaProps) {
                       </details>
                     )}
                   </div>
-                  {selected.summary && <p><MathText text={selected.summary} /></p>}
+                  {selected.summary && !isFakeTruncatedSummary(selected.summary, sections) && (
+                    <p><MathText text={selected.summary} /></p>
+                  )}
                 </header>
               )}
               {selected && (

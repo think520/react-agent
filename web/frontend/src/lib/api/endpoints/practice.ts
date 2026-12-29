@@ -1,5 +1,5 @@
 /** practice 域的 API 方法（2026-10-17 从 lib/api.ts 逐块搬出，行为不变）。 */
-import { json, request } from "../http";
+import { ApiError, applyApiHeadersAsync, json, request } from "../http";
 import { } from "../transport";
 import type {
   Attribution,
@@ -10,14 +10,10 @@ import type {
   QuestionSetSummary,
   ReviewQueue,
   PersonalizationRef,
-
-
-
-
-
-
-
-
+  LearningPlanSummary,
+  TodayTasksResponse,
+  StudyGuideExportResponse,
+  GenerateNoteQuizResponse,
 } from "../../../types";
 import type { } from "../../chatStreamEvents";
 import type {
@@ -247,5 +243,56 @@ export const practiceApi = {
   }>(
     "/api/quiz/wrong/variant",
     json({ attempt_id: attemptId }),
+  ),
+  learningPlans: (limit = 10) => request<{ plans: LearningPlanSummary[] }>(
+    `/api/learning/plans?limit=${limit}`,
+  ),
+  todayTasks: () => request<TodayTasksResponse>("/api/learning/today"),
+  completePlanTask: (planId: number, day: number, taskIndex: number) => request<{ ok?: boolean; completed?: boolean }>(
+    "/api/learning/plans/complete-task",
+    json({ plan_id: planId, day, task_index: taskIndex }),
+  ),
+  exportStudyGuide: async (course?: string): Promise<StudyGuideExportResponse> => {
+    const query = course ? `?course=${encodeURIComponent(course)}` : "";
+    const exportUrl = `/api/learning/study-guide/export${query}`;
+    const headers = await applyApiHeadersAsync(exportUrl);
+    const response = await fetch(exportUrl, { headers });
+    if (!response.ok) {
+      throw new ApiError(`导出考前复习手册失败 (${response.status})`, "study_guide_export_failed", response.status);
+    }
+    const contentType = (response.headers.get("Content-Type") || "").toLowerCase();
+    if (contentType.includes("application/json")) {
+      return (await response.json()) as StudyGuideExportResponse;
+    }
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    const plainMatch = disposition.match(/filename="([^"]+)"/i);
+    let filename = "bobodan-study-guide.md";
+    if (utf8Match?.[1]) {
+      try {
+        filename = decodeURIComponent(utf8Match[1]);
+      } catch {
+        filename = utf8Match[1];
+      }
+    } else if (plainMatch?.[1]) {
+      filename = plainMatch[1];
+    }
+    return { markdown: await response.text(), filename };
+  },
+  generateQuizFromNotes: (body: {
+    note_ids?: string[];
+    anchor_ids?: string[];
+    document_id?: string;
+    topic?: string;
+    count?: number;
+  }) => request<GenerateNoteQuizResponse>(
+    "/api/quiz/from-notes",
+    json({
+      note_ids: body.note_ids || [],
+      anchor_ids: body.anchor_ids || [],
+      document_id: body.document_id || null,
+      topic: body.topic || null,
+      count: body.count ?? 3,
+    }),
   ),
 };

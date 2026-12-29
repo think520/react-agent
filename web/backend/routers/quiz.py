@@ -465,6 +465,27 @@ def weakness(request: Request) -> dict:
     return unwrap_service_result(_service(request).get_weakness_analysis())
 
 
+class NotesQuizRequest(BaseModel):
+    note_ids: list[str] = Field(default_factory=list)
+    notes: list[dict] = Field(default_factory=list)
+    anchor_ids: list[str] = Field(default_factory=list)
+    document_id: str | None = None
+    count: int = Field(default=3, ge=1, le=10)
+    topic: str | None = ""
+
+
+@router.post("/from-notes")
+def generate_from_notes(body: NotesQuizRequest, request: Request) -> dict:
+    return unwrap_service_result(_service(request).generate_from_notes(
+        note_ids=body.note_ids,
+        notes=body.notes,
+        anchor_ids=body.anchor_ids,
+        document_id=body.document_id,
+        count=body.count,
+        topic=body.topic or "",
+    ))
+
+
 @router.get("/stats")
 def stats(request: Request) -> dict:
     return unwrap_service_result(_service(request).get_stats())

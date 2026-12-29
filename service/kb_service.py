@@ -619,8 +619,10 @@ class KBService(LibraryFilesMixin):
         from rag.ocr_deepseek import (
             LIBRARY_OCR_EXTENSIONS,
             OCRError,
+            load_ocr_cache,
             ocr_result_to_sections,
             recognize_file_with_deepseek_ocr,
+            save_ocr_cache,
         )
         from rag.sqlite_store import KBSQLiteStore
 
@@ -665,17 +667,29 @@ class KBService(LibraryFilesMixin):
                 page_buckets.setdefault(unit_num, []).append(text)
         existing_page_texts = {num: "\n\n".join(parts) for num, parts in page_buckets.items()}
 
-        try:
-            ocr_result = recognize_file_with_deepseek_ocr(
-                resolved,
-                purpose=purpose,
-                config=config,
-                cancel_token=cancel_token,
-            )
-        except RunCancelled:
-            return _err("已取消本次 OCR 识别，原有索引保持不变。", code="ocr_cancelled")
-        except OCRError as exc:
-            return _err(exc.message, code=exc.code)
+        doc_hash = str(document.get("content_hash") or "").strip()
+        if not doc_hash:
+            try:
+                with open(resolved, "rb") as _fh:
+                    doc_hash = hashlib.sha256(_fh.read()).hexdigest()
+            except OSError:
+                doc_hash = ""
+
+        ocr_result = load_ocr_cache(self.workspace, doc_hash, purpose=purpose) if doc_hash else None
+        if ocr_result is None:
+            try:
+                ocr_result = recognize_file_with_deepseek_ocr(
+                    resolved,
+                    purpose=purpose,
+                    config=config,
+                    cancel_token=cancel_token,
+                )
+            except RunCancelled:
+                return _err("已取消本次 OCR 识别，原有索引保持不变。", code="ocr_cancelled")
+            except OCRError as exc:
+                return _err(exc.message, code=exc.code)
+            if doc_hash:
+                save_ocr_cache(self.workspace, doc_hash, purpose, ocr_result)
 
         sections, report_obj = ocr_result_to_sections(
             ocr_result,
@@ -1144,7 +1158,7 @@ class KBService(LibraryFilesMixin):
             return _ok(results=[], **retrieval_status)
 
         requested_top_k = max(1, min(top_k, 20))
-        candidate_top_k = 20 if document_ids or preferred_document_ids else requested_top_k
+        candidate_top_k = 20 if preferred_document_ids and not document_ids else requested_top_k
         results, retrieval_status = search_index_with_status(
             self.workspace,
             query=query.strip(),
@@ -1152,6 +1166,8 @@ class KBService(LibraryFilesMixin):
             top_k=candidate_top_k,
             config=config or {},
             mode=mode,
+            document_ids=list(document_ids) if document_ids else None,
+            collection=collection if collection != "all" else None,
         )
         source_documents = self._visible_documents_for_sources(
             [str(item.get("source") or "") for item in results]
@@ -1182,11 +1198,6 @@ class KBService(LibraryFilesMixin):
                 0 if item.get("document_id") in preferred_ids else 1,
                 -float(item.get("score") or item.get("similarity") or 0),
             ))
-        if not allowed_document_ids:
-            wiki_results = [item for item in merged if item.get("collection") == "wiki"]
-            material_results = [item for item in merged if item.get("collection") == "material"]
-            if wiki_results and material_results:
-                merged = wiki_results[:2] + material_results + wiki_results[2:]
         final_results = merged[:requested_top_k]
         evidence_status = "found" if final_results else "no_hit"
         evidence_reason = ""

@@ -126,10 +126,10 @@ export function ChatWorkspaceFilesTab({
       if (added || changed || removed) {
         notifyInfo(`同步完成：新增 ${added} 份，更新 ${changed} 份，移除 ${removed} 份。`);
       } else {
-        notifyInfo("当前项目文件已是最新，无需更新索引。");
+        notifyInfo("当前资料库文件已是最新，无需更新索引。");
       }
     } catch (reason) {
-      notifyError(reason instanceof Error ? reason.message : "同步项目文件失败，请稍后重试。");
+      notifyError(reason instanceof Error ? reason.message : "同步资料库文件失败，请稍后重试。");
     } finally {
       setSyncing(false);
     }
@@ -210,7 +210,7 @@ export function ChatWorkspaceFilesTab({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="筛选文件…"
-            aria-label="筛选项目文件"
+            aria-label="筛选资料库文件"
           />
           {query && (
             <button type="button" className="workspace-search-clear" aria-label="清空筛选" onClick={() => setQuery("")}>
@@ -224,7 +224,7 @@ export function ChatWorkspaceFilesTab({
             className={`workspace-mini-btn${pendingChanges > 0 ? " has-updates" : ""}`}
             disabled={!activeLibrary || syncing}
             title={syncTooltip}
-            aria-label={pendingChanges > 0 ? `同步（检测到 ${pendingChanges} 份外部变动）` : "同步项目文件"}
+            aria-label={pendingChanges > 0 ? `同步（检测到 ${pendingChanges} 份外部变动）` : "同步资料库文件"}
             onClick={() => void handleSync()}
           >
             <RefreshCw size={13} className={syncing ? "is-spinning" : ""} />
@@ -235,7 +235,7 @@ export function ChatWorkspaceFilesTab({
             type="button"
             className="workspace-mini-btn"
             disabled={documentImporting}
-            title="导入本地文件到当前学习项目"
+            title="导入本地文件到当前资料库"
             onClick={onStartImport}
           >
             <Upload size={13} />
@@ -263,11 +263,11 @@ export function ChatWorkspaceFilesTab({
       <div className="workspace-scroll">
         {!activeLibrary ? (
           <div className="workspace-empty">
-            <p>先在左下角选择或新建一个学习项目文件夹。</p>
+            <p>先在左下角选择或新建一个资料库文件夹。</p>
           </div>
         ) : loading && !tree ? (
           <div className="workspace-empty">
-            <p>正在读取项目目录…</p>
+            <p>正在读取资料库目录…</p>
           </div>
         ) : hasFiles && tree ? (
           <LibraryTree
@@ -286,7 +286,7 @@ export function ChatWorkspaceFilesTab({
           />
         ) : (
           <div className="workspace-empty">
-            <p>当前项目文件夹里还没有资料。把文件拖到这里、点上方「导入」，或直接放到电脑文件夹后点「同步」。</p>
+            <p>当前资料库文件夹里还没有资料。把文件拖到这里、点上方「导入」，或直接放到电脑文件夹后点「同步」。</p>
             <button type="button" className="quiet-button" onClick={onStartImport}>
               <Upload size={14} />导入第一份资料
             </button>
@@ -296,7 +296,7 @@ export function ChatWorkspaceFilesTab({
 
       {dragging && (
         <div className="workspace-drop-hint" aria-hidden="true">
-          松开即可导入到当前学习项目
+          松开即可导入到当前资料库
         </div>
       )}
     </div>

@@ -14,11 +14,10 @@ from typing import Sequence
 
 from core.token_budget import estimate_tokens  # P0-7: one shared estimator
 
-DEFAULT_OUTPUT_RESERVE = 16384
-#: Conservative window used when a run does not configure one. P0-8 was that
-#: nothing configured one at all, so compaction never ran and long Chinese
-#: sessions hit the provider limit instead.
-DEFAULT_CONTEXT_WINDOW = 32000
+DEFAULT_OUTPUT_RESERVE = 8192
+#: Safe default window when a run does not configure one. Raised from 32k/16k
+#: reserve so 3-4 short Chinese turns with RAG seed do not prematurely compact.
+DEFAULT_CONTEXT_WINDOW = 64000
 DEFAULT_TAIL_MESSAGES = 12
 
 CHECKPOINT_MARKER = "<!-- bobodan:checkpoint -->"
@@ -208,30 +207,51 @@ def _tail_start(messages: Sequence[dict], tail: int) -> int:
 
 
 def structural_checkpoint(dropped: Sequence[dict]) -> Checkpoint:
-    """Extract a checkpoint from the dropped messages by rule, not by model.
+    """Extract a rich fact-preserving checkpoint from dropped messages by rule.
 
-    Asking the model to summarize a context that just exceeded its window needs
-    the very budget that ran out, so the middle is replaced by facts we can
-    read off the transcript: the last stated goal, the tools that were used and
-    how many tool results failed.
+    Preserves stated goals, established assistant conclusions/facts (concise
+    key lines and cited ``[Sxxxxxx]`` tags), tools used, and tool errors so
+    important decisions never evaporate during compaction.
     """
+    import re
+
     goal = ""
     next_steps = ""
     tools: list[str] = []
+    facts: list[str] = []
     failures = 0
     for message in dropped:
         role = message.get("role")
         content = message.get("content")
         if role == "user" and isinstance(content, str) and content.strip():
-            goal = content.strip().splitlines()[0][:160]
+            first_line = content.strip().splitlines()[0][:160]
+            goal = first_line
         if role == "assistant":
             for call in message.get("tool_calls") or []:
                 name = (call.get("function") or {}).get("name") or call.get("name")
                 if name and name not in tools:
                     tools.append(str(name))
+            if isinstance(content, str) and content.strip():
+                # Preserve concise conclusion lines (prefer sentences with facts/citations/conclusions).
+                lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+                candidate = ""
+                for ln in lines:
+                    if ln.startswith(("#", "```", "|")):
+                        continue
+                    if any(marker in ln for marker in ("结论", "因此", "总结", "要点", "答案", "定义", "[S")):
+                        candidate = ln[:140]
+                        break
+                if not candidate:
+                    for ln in lines:
+                        if not ln.startswith(("#", "```", "|")) and len(ln) >= 8:
+                            candidate = ln[:140]
+                            break
+                if candidate:
+                    # Strip heavy markdown markers to keep checkpoint compact.
+                    candidate = re.sub(r"[*_`]+", "", candidate).strip()
+                    if candidate and candidate not in facts:
+                        facts.append(candidate)
         if role == "tool" and isinstance(content, str):
-            # Pi compaction lesson: sample both head and tail so trailing errors
-            # in long tool outputs are not silently missed.
             head = content[:200].casefold()
             tail = content[-300:].casefold() if len(content) > 200 else ""
             if (
@@ -243,12 +263,44 @@ def structural_checkpoint(dropped: Sequence[dict]) -> Checkpoint:
                 or "失败" in tail
             ):
                 failures += 1
-    separator = "、"
-    progress = "已使用工具：" + separator.join(tools) if tools else ""
+
+    progress_parts: list[str] = []
+    if facts:
+        progress_parts.append("已确认结论：" + "；".join(facts[-4:]))
+    if tools:
+        progress_parts.append("已使用工具：" + "、".join(tools))
+    progress = " | ".join(progress_parts)
     blockers = f"{failures} 条工具结果异常" if failures else ""
     if goal:
-        next_steps = "继续当前目标；被省略的中段对话已不可见"
+        next_steps = "继续当前目标；已保留关键结论供参考"
     return Checkpoint(goal=goal, progress=progress, blockers=blockers, next_steps=next_steps)
+
+
+def summarize_checkpoint(dropped: Sequence[dict], llm=None) -> Checkpoint:
+    """Summarize dropped messages with ``SUMMARIZER_PROMPT`` when an LLM is available,
+    falling back deterministically to ``structural_checkpoint``."""
+    if not dropped:
+        return Checkpoint()
+    if llm is None:
+        return structural_checkpoint(dropped)
+    lines: list[str] = []
+    for msg in dropped[-16:]:
+        role = str(msg.get("role") or "")
+        content = msg.get("content")
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            lines.append(f"{role}: {content.strip()[:500]}")
+    if not lines:
+        return structural_checkpoint(dropped)
+    prompt = SUMMARIZER_PROMPT + "\n\n---\n" + "\n".join(lines)
+    try:
+        resp = llm.complete([{"role": "user", "content": prompt}])
+        raw = resp.content if hasattr(resp, "content") else str(resp)
+        cp = Checkpoint.from_summary(raw)
+        if not cp.is_empty():
+            return cp
+    except Exception:
+        pass
+    return structural_checkpoint(dropped)
 
 
 def project_context(

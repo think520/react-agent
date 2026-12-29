@@ -21,11 +21,11 @@ def test_initialize_creates_self_contained_portable_library(tmp_path):
     descriptor = yaml.safe_load((root / "BOBODAN_LIBRARY.yaml").read_text(encoding="utf-8"))
     assert descriptor["library_id"] == library["library_id"]
     assert descriptor["name"] == "Algorithms"
-    assert (root / "WIKI_SCHEMA.md").is_file()
     assert (root / "raw" / "inbox").is_dir()
-    assert (root / "wiki" / "templates" / "analysis.md").is_file()
-    assert (root / "wiki" / "questions").is_dir()
     assert (root / ".bobodan" / "manifest.json").is_file()
+    # Wave C3: retired wiki/ and WIKI_SCHEMA.md are no longer created on init.
+    assert not (root / "WIKI_SCHEMA.md").exists()
+    assert not (root / "wiki").exists()
     assert "path" not in library
 
 
@@ -34,12 +34,12 @@ def test_initialize_is_idempotent_and_registry_can_switch_libraries(tmp_path):
     first_root = tmp_path / "first"
     second_root = tmp_path / "second"
     first = service.initialize(str(first_root), name="First")
-    original_schema = (first_root / "WIKI_SCHEMA.md").read_text(encoding="utf-8")
+    original_readme = (first_root / "raw" / "README.md").read_text(encoding="utf-8")
     again = service.initialize(str(first_root), name="Changed")
     second = service.initialize(str(second_root), name="Second")
 
     assert again["library_id"] == first["library_id"]
-    assert (first_root / "WIKI_SCHEMA.md").read_text(encoding="utf-8") == original_schema
+    assert (first_root / "raw" / "README.md").read_text(encoding="utf-8") == original_readme
     assert service.list_libraries()["active_library_id"] == second["library_id"]
     activated = service.activate(first["library_id"])
     assert activated["active"] is True

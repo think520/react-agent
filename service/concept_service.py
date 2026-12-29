@@ -232,6 +232,135 @@ class ConceptService:
         except Exception as exc:
             return _err(str(exc))
 
+    def suggest_cross_document_prerequisites(
+        self,
+        *,
+        max_suggestions: int = 12,
+    ) -> dict[str, Any]:
+        """Suggest lightweight cross-document prerequisite *candidates* only.
+
+        Strictly read-only: NEVER writes into the confirmed concept graph or
+        bypasses user review. Looks for reviewed concepts whose name appears
+        inside another document's reviewed concept definition/excerpt without
+        an existing prerequisite edge.
+        """
+        try:
+            cap = max(1, min(int(max_suggestions), 50))
+            concepts = self._store.list_concepts(limit=1000)
+            relationships = self._store.list_relationships()
+            if len(concepts) < 2:
+                return _ok(suggestions=[], count=0, requires_review=True)
+
+            existing_prereq_pairs = {
+                (str(r.get("from_id") or ""), str(r.get("to_id") or ""))
+                for r in relationships
+                if r.get("rel_type") == "前置知识"
+            }
+
+            # Map concept name/id -> set of source document IDs from real schema
+            # (confirmed candidates + relationship evidence + any inline doc fields).
+            doc_ids_by_concept: dict[str, set[str]] = {}
+            for c in concepts:
+                cid = str(c.get("concept_id") or "")
+                inline_doc = str(
+                    c.get("document_id")
+                    or c.get("source_doc_id")
+                    or c.get("source_document_id")
+                    or c.get("source_path")
+                    or c.get("document_path")
+                    or ""
+                ).strip()
+                if cid and inline_doc:
+                    doc_ids_by_concept.setdefault(cid, set()).add(inline_doc)
+
+            id_by_folded_name = {
+                str(c.get("name") or "").strip().casefold(): str(c.get("concept_id") or "")
+                for c in concepts
+                if c.get("name") and c.get("concept_id")
+            }
+            if hasattr(self._store, "list_candidates"):
+                try:
+                    for cand in self._store.list_candidates(status="confirmed"):
+                        src_doc = str(cand.get("source_doc_id") or "").strip()
+                        cname = str(cand.get("name") or "").strip().casefold()
+                        cid = id_by_folded_name.get(cname, "")
+                        if cid and src_doc:
+                            doc_ids_by_concept.setdefault(cid, set()).add(src_doc)
+                except Exception:
+                    pass
+
+            for rel in relationships:
+                for ev in (rel.get("evidence") or []):
+                    ev_doc = str(ev.get("document_id") or "").strip()
+                    if not ev_doc:
+                        continue
+                    for key in ("from_id", "to_id"):
+                        cid = str(rel.get(key) or "")
+                        if cid:
+                            doc_ids_by_concept.setdefault(cid, set()).add(ev_doc)
+
+            suggestions: list[dict[str, Any]] = []
+            seen_pairs: set[tuple[str, str]] = set()
+            for source_c in concepts:
+                src_id = str(source_c.get("concept_id") or "")
+                src_name = str(source_c.get("name") or "").strip()
+                src_docs = doc_ids_by_concept.get(src_id, set())
+                if not src_id or len(src_name) < 2 or not src_docs:
+                    continue
+                is_ascii = src_name.isascii()
+                pattern = (
+                    re.compile(rf"(?<![A-Za-z0-9_]){re.escape(src_name)}(?![A-Za-z0-9_])", re.IGNORECASE)
+                    if is_ascii
+                    else None
+                )
+                src_folded = src_name.casefold()
+                for target_c in concepts:
+                    tgt_id = str(target_c.get("concept_id") or "")
+                    tgt_docs = doc_ids_by_concept.get(tgt_id, set())
+                    if not tgt_id or tgt_id == src_id or not tgt_docs or (src_docs & tgt_docs):
+                        continue
+                    src_doc = next(iter(sorted(src_docs)))
+                    tgt_doc = next(iter(sorted(tgt_docs)))
+                    pair = (src_id, tgt_id)
+                    if pair in existing_prereq_pairs or (tgt_id, src_id) in existing_prereq_pairs or pair in seen_pairs:
+                        continue
+                    evidence_text = " ".join(
+                        str(target_c.get(field) or "")
+                        for field in ("definition", "summary", "excerpt")
+                    ).strip()
+                    if not evidence_text:
+                        continue
+                    matched = (
+                        bool(pattern.search(evidence_text))
+                        if pattern is not None
+                        else src_folded in evidence_text.casefold()
+                    )
+                    if not matched:
+                        continue
+                    seen_pairs.add(pair)
+                    suggestions.append({
+                        "from_id": src_id,
+                        "from_name": src_name,
+                        "from_document": src_doc,
+                        "to_id": tgt_id,
+                        "to_name": str(target_c.get("name") or "").strip(),
+                        "to_document": tgt_doc,
+                        "rel_type": "前置知识",
+                        "excerpt": evidence_text[:160],
+                        "status": "candidate",
+                        "requires_review": True,
+                        "source": "cross_document_suggestion",
+                    })
+                    if len(suggestions) >= cap:
+                        return _ok(
+                            suggestions=suggestions,
+                            count=len(suggestions),
+                            requires_review=True,
+                        )
+            return _ok(suggestions=suggestions, count=len(suggestions), requires_review=True)
+        except Exception as exc:
+            return _err(str(exc))
+
     def neighbors(
         self,
         *,

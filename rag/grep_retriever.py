@@ -34,8 +34,9 @@ class GrepMatch:
 class GrepRetriever:
     """Exact text search with intent-aware evidence evaluation."""
 
-    def __init__(self, workspace: str, config: dict | None = None):
+    def __init__(self, workspace: str, config: dict | None = None, sqlite_store=None):
         self.workspace = Path(workspace)
+        self.sqlite_store = sqlite_store
 
         rag_cfg = (config or {}).get("rag", {})
         ret_cfg = rag_cfg.get("retrieval", {})
@@ -114,12 +115,12 @@ class GrepRetriever:
                 file_path = Path(doc.path)
             else:
                 file_path = self.workspace / doc.source
-            if not file_path.exists():
-                continue
-            if _looks_binary(file_path):
-                if stats is not None:
-                    # Count documents, not attempts: the expansion ladder below
-                    # scans the same candidates three times.
+            if not file_path.exists() or _looks_binary(file_path):
+                chunk_matches = self._grep_indexed_chunks(query, doc, window_chars)
+                if chunk_matches:
+                    matches.extend(chunk_matches)
+                    continue
+                if stats is not None and file_path.exists() and _looks_binary(file_path):
                     sources = stats.setdefault("binary_sources", [])
                     if doc.source not in sources:
                         sources.append(doc.source)
@@ -137,12 +138,81 @@ class GrepRetriever:
 
         return matches
 
+    def _grep_indexed_chunks(
+        self,
+        query: str,
+        doc: DocumentHit,
+        window_chars: int,
+    ) -> list[GrepMatch]:
+        """Search indexed SQLite chunks for binary (PDF/DOCX/PPTX) or virtual docs."""
+        store = self.sqlite_store
+        if store is None or not hasattr(store, "search_chunks_exact"):
+            return []
+        terms = _extract_grep_terms(query)
+        if not terms:
+            return []
+        rows = store.search_chunks_exact(doc.document_id, terms, limit=10)
+        if not rows:
+            return []
+        query_lower = query.casefold().strip()
+        results: list[GrepMatch] = []
+        for row in rows:
+            text = str(row.get("text") or "")
+            if not text:
+                continue
+            text_lower = text.casefold()
+            if query_lower and query_lower in text_lower:
+                match_type = "exact_phrase"
+                pos = text_lower.find(query_lower)
+                ctx_start = max(0, pos - window_chars)
+                ctx_end = min(len(text), pos + len(query_lower) + window_chars)
+                context = text[ctx_start:ctx_end]
+            else:
+                found = [t for t in terms if t.casefold() in text_lower]
+                if not found:
+                    continue
+                match_type = "all_terms" if len(found) == len(terms) else "partial"
+                context = text[: window_chars * 2]
+            results.append(GrepMatch(
+                document_id=doc.document_id,
+                source=doc.source,
+                text=text[: max(200, len(query) + 120)],
+                match_context=context,
+                match_type=match_type,
+                context_chars=len(context),
+                heading_text=str(row.get("heading_text") or ""),
+            ))
+        return results
+
 
 #: Bytes inspected when deciding whether a file is text. PDF, DOCX and PPTX
 #: all carry NUL bytes this early; ripgrep uses the same rule, but it returns
 #: "no matches" rather than "cannot read", which is what made the failure
 #: invisible (P1-22).
 _BINARY_SNIFF_BYTES = 4096
+
+
+def _extract_grep_terms(query: str) -> list[str]:
+    """Extract literal search terms for chunk grep fallback."""
+    q = str(query or "").strip()
+    if not q:
+        return []
+    terms: list[str] = []
+    # Keep ASCII words / symbols
+    for word in re.findall(r"[A-Za-z0-9_+#.-]{2,}", q):
+        if word.casefold() not in {"where", "from", "what", "does", "with", "about", "quote", "source", "mention", "mentioned"}:
+            terms.append(word)
+    # Keep CJK segments (3+ chars preferred, else 2-grams)
+    for run in re.findall(r"[\u3400-\u9fff]{2,}", q):
+        if run in {"在哪里", "哪里提到", "原文怎么说", "什么意思", "怎么说", "出处", "提到", "原文"}:
+            continue
+        if len(run) <= 6:
+            terms.append(run)
+        else:
+            terms.extend(run[i : i + 2] for i in range(0, min(len(run) - 1, 10)))
+    if not terms:
+        terms = [q]
+    return list(dict.fromkeys(terms))[:8]
 
 
 def _looks_binary(path: Path) -> bool:

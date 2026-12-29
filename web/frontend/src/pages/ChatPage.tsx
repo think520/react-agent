@@ -47,6 +47,7 @@ import type { WelcomePrimaryAction } from "../lib/welcomeAction";
 import type { SlashItem } from "./chat/chatPrimitives";
 import { WEB_COMMANDS } from "./chat/chatPrimitives";
 import { useCompositionGuard, isImeKeyEvent } from "../lib/ime";
+import { getSkillShortDescription } from "../lib/skillLabels";
 
 export function ChatPage() {
   const { sessionId } = useParams();
@@ -471,7 +472,7 @@ export function ChatPage() {
     ...(settings?.skills || []).filter((skill) => skill.enabled).map((skill) => ({
       value: `/skill ${skill.name} `,
       label: `/skill ${skill.name}`,
-      description: skill.description,
+      description: getSkillShortDescription(skill),
       kind: "skill" as const,
     })),
   ], [settings?.skills]);
@@ -584,6 +585,30 @@ export function ChatPage() {
     setPaletteIndex(0);
     requestAnimationFrame(() => inputRef.current?.focus());
   }
+
+  // Sync latest assistant attribution into 「本轮依据」 via stable sig so evidence tab never stays empty.
+  const latestAttributionSigRef = useRef("");
+  useEffect(() => {
+    let latestAttr = null as (typeof messages)[number]["attribution"] | null;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const msg = messages[i];
+      if (msg.role === "assistant" && msg.attribution?.sources?.length) {
+        latestAttr = msg.attribution;
+        break;
+      }
+    }
+    if (!latestAttr) {
+      latestAttributionSigRef.current = "";
+      return;
+    }
+    const sig = latestAttr.sources
+      .map((src) => `${src.source_id || src.document_id || src.url || ""}:${src.chunk_id || ""}`)
+      .join("|");
+    if (sig !== latestAttributionSigRef.current) {
+      latestAttributionSigRef.current = sig;
+      useUiStore.getState().setSourceContext(latestAttr);
+    }
+  }, [messages]);
 
   useEffect(() => {
     if (!addMenuOpen) return;
@@ -1058,6 +1083,11 @@ export function ChatPage() {
               setPaletteDismissed(true);
               return;
             }
+            if (addMenuOpen && event.key === "Escape") {
+              event.preventDefault();
+              setAddMenuOpen(false);
+              return;
+            }
             if (mentionOpen && event.key === "ArrowDown" && mentionItems.length > 0) {
               event.preventDefault();
               setMentionIndex((current) => (current + 1) % mentionItems.length);
@@ -1082,6 +1112,11 @@ export function ChatPage() {
             if (mentionOpen && event.key === "Escape") {
               event.preventDefault();
               setMentionDismissed(true);
+              return;
+            }
+            if (pendingOcrTarget && !chatOcrRunning && event.key === "Escape") {
+              event.preventDefault();
+              setPendingOcrTarget(null);
               return;
             }
             if (event.key === "Escape" && sending && !useUiStore.getState().workspacePreview) {

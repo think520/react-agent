@@ -7,6 +7,8 @@ import { DropdownSelect } from "../components/DropdownSelect";
 import { MathText } from "../components/MathText";
 import { api } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
+import { isImeKeyEvent, useCompositionGuard } from "../lib/ime";
+import { wrongAnswerFallbackNotice } from "../lib/wrongAnswerMode";
 import { useHandoffStore } from "../stores/handoffStore";
 import { notifyInfo } from "../stores/noticeStore";
 import { DesktopMenu, SearchField } from "../ui";
@@ -16,7 +18,7 @@ import type { QuestionBank, QuestionBankItem, QuestionSetSummary } from "../type
 
 import {
   BULK_NOUNS, DIFFICULTY_OPTIONS, FILTERS, PAGE_SIZE, TYPE_OPTIONS,
-  download, filterCount, materialLabel, stateLabel, todayStamp,
+  download, filterCount, formatBankAnswer, materialLabel, stateLabel, todayStamp,
 } from "./bank/bankMeta";
 export function QuestionBankPage() {
   const navigate = useNavigate();
@@ -43,6 +45,7 @@ export function QuestionBankPage() {
   // null = follow the data (open as soon as a set exists); explicit after a toggle.
   const [setsOpen, setSetsOpen] = useState<boolean | null>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
+  const renameIme = useCompositionGuard();
   const { confirm, confirmElement } = useConfirm();
 
   useEffect(() => {
@@ -351,6 +354,23 @@ export function QuestionBankPage() {
     }
   }
 
+  async function startVariantPractice(item: QuestionBankItem) {
+    const attemptId = item.last_attempt?.attempt_id;
+    if (!attemptId) return;
+    setStarting(`variant-${item.id}`);
+    setError("");
+    try {
+      const variant = await api.generateWrongAnswerVariant(attemptId);
+      const fallbackReason = wrongAnswerFallbackNotice(variant.mode, variant.reason);
+      if (fallbackReason) notifyInfo(fallbackReason);
+      const created = await api.startPractice(undefined, [variant.question_id], "review");
+      navigate(`/practice/${created.practice_session_id}`);
+    } catch (reason) {
+      setError(toErrorMessage(reason, "无法生成变式题。"));
+      setStarting("");
+    }
+  }
+
   async function deleteQuestion(item: QuestionBankItem) {
     const ok = await confirm({
       title: `删除题库第 ${item.id} 题？`,
@@ -490,8 +510,10 @@ export function QuestionBankPage() {
                     <input
                       value={renameDraft}
                       aria-label="新的练习集名称"
+                      {...renameIme.compositionProps}
                       onChange={(event) => setRenameDraft(event.target.value)}
                       onKeyDown={(event) => {
+                        if (renameIme.isComposing(event) || isImeKeyEvent(event)) return;
                         if (event.key === "Enter") void saveRename(item);
                         if (event.key === "Escape") setRenamingId(0);
                       }}
@@ -599,11 +621,11 @@ export function QuestionBankPage() {
                       <div className="bank-answer-grid">
                         <div>
                           <span className="bank-answer-label">你的答案</span>
-                          <p className="bank-answer-value">{item.last_attempt?.user_answer || "（空）"}</p>
+                          <p className="bank-answer-value">{formatBankAnswer(item.last_attempt?.user_answer)}</p>
                         </div>
                         <div>
                           <span className="bank-answer-label">参考答案</span>
-                          <p className="bank-answer-value"><MathText text={item.answer} /></p>
+                          <p className="bank-answer-value"><MathText text={formatBankAnswer(item.answer)} /></p>
                         </div>
                       </div>
                     </div>
@@ -614,7 +636,7 @@ export function QuestionBankPage() {
                 <div className="bank-footer">
                   <div className="bank-row-meta">
                     {item.last_attempt && (
-                      <span className="bank-mine">你的答案：<strong>{item.last_attempt.user_answer || "（空）"}</strong></span>
+                      <span className="bank-mine">你的答案：<strong>{formatBankAnswer(item.last_attempt.user_answer)}</strong></span>
                     )}
                     <span>{formatRelativeDate(item.created_at)}</span>
                   </div>
@@ -649,7 +671,17 @@ export function QuestionBankPage() {
                     <button className="icon-button" type="button" aria-label={`删除第 ${item.id} 题`} title="删除此题" disabled={busyId === item.id} onClick={() => void deleteQuestion(item)}>
                       <Trash2 size={15} />
                     </button>
-                    <button className="quiet-button bank-practice-cta" type="button" disabled={starting === `question-${item.id}`} onClick={() => void startPractice(item)}>
+                    {item.state === "incorrect" && item.last_attempt?.attempt_id ? (
+                      <button
+                        className="quiet-button bank-variant-cta"
+                        type="button"
+                        disabled={Boolean(starting)}
+                        onClick={() => void startVariantPractice(item)}
+                      >
+                        <RefreshCw size={14} />{starting === `variant-${item.id}` ? "正在生成…" : "变式重练"}
+                      </button>
+                    ) : null}
+                    <button className="quiet-button bank-practice-cta" type="button" disabled={Boolean(starting)} onClick={() => void startPractice(item)}>
                       {starting === `question-${item.id}` ? "正在准备" : "练这题"}<ArrowRight size={15} />
                     </button>
                   </div>

@@ -13,11 +13,11 @@ import re
 # Patterns for directory_grep mode (exact source/context lookup)
 _DIRECTORY_GREP_PATTERNS = [
     r"在哪里提到", r"哪里提到", r"在哪.*提到",
-    r"原文怎么说", r"原文.*说", r"引用.*原文",
-    r"出处", r"来源", r"引用",
+    r"原文怎么说", r"原文.*说", r"引用.*原文", r"原文引用", r"引用出处", r"引用自",
+    r"出处", r"文档来源", r"资料来源", r"信息来源", r"来源是", r"来源在哪", r"来自哪",
     r"包含.*上下文", r"包含.*原文", r"查找.*出现",
-    r"where.*mentioned", r"original.*text", r"quote",
-    r"source.*of", r"reference",
+    r"where.*mentioned", r"original.*text", r"\bquote\s+(?:from|the)\b",
+    r"source.*of", r"\bcite\b", r"\bcitation\b", r"\breference\s+(?:in|from)\b",
 ]
 
 # Patterns for directory mode (document-level routing)

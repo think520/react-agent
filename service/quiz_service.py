@@ -451,6 +451,9 @@ class QuizService:
         session_state = self.get_session_state(session_id)
         progress = session_state.get("progress", {}) if session_state.get("ok") else {}
 
+        resolved_wrong_question_id = (
+            question.variant_of if (is_correct and question.variant_of) else None
+        )
         return _ok(
             is_correct=is_correct,
             verdict=verdict,
@@ -462,6 +465,7 @@ class QuizService:
             mastery_changes=mastery_changes,
             progress=progress,
             session_completed=session_completed,
+            resolved_wrong_question_id=resolved_wrong_question_id,
         )
 
     def get_session_state(self, session_id: int) -> dict[str, Any]:
@@ -616,12 +620,14 @@ class QuizService:
                     chunks,
                 )
                 if variant:
+                    variant.variant_of = original.id
                     variant.id = store.add_question(variant)
                     return _ok(
                         question_id=variant.id,
                         question=self._question_for_practice(variant),
                         mode="variant",
                         reason="evidence_used",
+                        variant_of=original.id,
                     )
             except Exception as exc:
                 logger.warning("Could not generate wrong-answer variant: %s", exc)
@@ -665,6 +671,7 @@ class QuizService:
                         )
                 if fallback:
                     question = fallback[0]
+                    question.variant_of = original.id
                     question.id = store.add_question(question)
                     return _ok(
                         question_id=question.id,
@@ -672,6 +679,7 @@ class QuizService:
                         mode="concept_fallback",
                         # 有证据却降级 = 生成失败；没证据 = 证据缺失。两种归因不能混。
                         reason="variant_failed" if chunks else "evidence_missing",
+                        variant_of=original.id,
                     )
             except Exception as exc:
                 logger.warning("Could not generate concept fallback question: %s", exc)
@@ -682,6 +690,113 @@ class QuizService:
             question=self._question_for_practice(original),
             mode="replay",
             reason="generation_failed" if (chunks or concepts) else "no_evidence",
+        )
+
+    def generate_from_notes(
+        self,
+        *,
+        note_ids: list[str] | None = None,
+        notes: list[dict[str, Any]] | None = None,
+        anchor_ids: list[str] | None = None,
+        document_id: str | None = None,
+        count: int = 3,
+        topic: str | None = "",
+        config: dict | None = None,
+    ) -> dict[str, Any]:
+        """Generate consolidation questions from personal notes/highlights.
+
+        Generated questions are explicitly tagged ``attribution_kind="personal_note"``
+        and never masquerade as original material evidence.
+        """
+        topic_text = str(topic or "").strip()
+        note_items: list[dict[str, Any]] = []
+        for item in (notes or []):
+            if isinstance(item, dict) and str(item.get("text") or "").strip():
+                note_items.append({
+                    "id": item.get("id") or "",
+                    "title": str(item.get("title") or topic_text or "个人笔记"),
+                    "text": str(item.get("text") or ""),
+                    "source": str(item.get("source") or "personal_note"),
+                    "document_id": item.get("document_id") or document_id or "",
+                    "anchor_id": item.get("anchor_id") or "",
+                })
+
+        if note_ids or anchor_ids or (document_id and not note_items):
+            try:
+                from memory.personal_store import PersonalKnowledgeStore
+
+                pks = PersonalKnowledgeStore(self.workspace)
+                for nid in (note_ids or []):
+                    item = pks.get_item(str(nid))
+                    if not item:
+                        continue
+                    text = str(item.get("content") or item.get("text") or "").strip()
+                    if not text:
+                        continue
+                    note_items.append({
+                        "id": str(item.get("id") or nid),
+                        "title": str(item.get("title") or topic_text or "个人笔记"),
+                        "text": text,
+                        "source": f"personal_note:{nid}",
+                        "document_id": str(item.get("document_id") or document_id or ""),
+                        "anchor_id": "",
+                    })
+
+                loaded_anchors: list[dict[str, Any]] = []
+                if anchor_ids:
+                    for aid in anchor_ids:
+                        anchor = pks.get_document_anchor(str(aid))
+                        if anchor:
+                            loaded_anchors.append(anchor)
+                elif document_id:
+                    loaded_anchors = list(pks.list_document_anchors(str(document_id), limit=20) or [])
+
+                for anchor in loaded_anchors:
+                    anchor_doc_id = str(anchor.get("document_id") or "")
+                    if document_id and anchor_doc_id and anchor_doc_id != str(document_id):
+                        continue
+                    quote = str(anchor.get("quote") or "").strip()
+                    note_text = str(anchor.get("note") or "").strip()
+                    combined = "\n".join(p for p in (quote, note_text) if p)
+                    if not combined:
+                        continue
+                    aid = str(anchor.get("anchor_id") or anchor.get("id") or "")
+                    note_items.append({
+                        "id": aid,
+                        "title": str(anchor.get("title") or topic_text or "划线笔记"),
+                        "text": combined,
+                        "source": f"anchor:{aid}",
+                        "document_id": anchor_doc_id or str(document_id or ""),
+                        "anchor_id": aid,
+                    })
+            except Exception as exc:
+                logger.warning("Could not load notes/anchors for note quiz: %s", exc)
+
+        if not note_items:
+            return _err("没有找到可用于巩固出题的笔记或划线内容。", code="no_evidence")
+
+        llm = _get_llm_provider(config or self.config)
+        if llm is None:
+            return _err("未配置可用的 AI 模型，无法从笔记生成巩固题。", code="provider_unavailable")
+
+        store = QuizStore(self.workspace)
+        generator = QuestionGenerator(self.workspace, llm, config=config or self.config)
+        generator.avoid_questions = store.list_recent_stems(limit=20)
+        questions = generator.generate_from_notes(note_items, count=max(1, min(int(count), 10)))
+        if not questions:
+            return _err("未能从所选笔记生成有效巩固题。", code="generation_failed")
+
+        saved_ids: list[int] = []
+        for q in questions:
+            q.attribution_kind = "personal_note"
+            q.id = store.add_question(q)
+            saved_ids.append(q.id)
+
+        return _ok(
+            question_ids=saved_ids,
+            questions=[self._question_for_practice(q) for q in questions],
+            attribution_kind="personal_note",
+            count=len(saved_ids),
         )
 
     def get_weakness_analysis(self) -> dict[str, Any]:

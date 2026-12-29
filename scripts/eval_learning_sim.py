@@ -140,6 +140,10 @@ class _SimDatetime:
             return cls.current.astimezone(tz)
         return cls.current
 
+    @staticmethod
+    def fromisoformat(date_string: str) -> datetime:
+        return datetime.fromisoformat(date_string)
+
 
 @contextmanager
 def _simulated_clock(current_dt: datetime) -> Iterator[None]:

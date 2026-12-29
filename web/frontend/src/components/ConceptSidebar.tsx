@@ -17,6 +17,7 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { MathText } from "./MathText";
 import { errorCodeOf } from "../lib/errorHints";
+import { useCompositionGuard } from "../lib/ime";
 import { useHandoffStore } from "../stores/handoffStore";
 import { useConfirm } from "../ui/Modal";
 import type { ConceptDetail, ConceptNode, RelationshipEdge } from "../types";
@@ -71,6 +72,7 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
     unavailable?: boolean;
   } | null>(null);
   const sidebarRef = useRef<HTMLElement>(null);
+  const ime = useCompositionGuard();
   const navigate = useNavigate();
 
   const conceptName = detail?.concept.name;
@@ -135,10 +137,13 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
   // Esc key to close
   useEffect(() => {
     if (!conceptId) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const handler = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || ime.isComposing(e)) return;
+      if (e.key === "Escape") onClose();
+    };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [conceptId, onClose]);
+  }, [conceptId, onClose, ime]);
 
   // Focus trap: move focus into sidebar when it opens
   useEffect(() => {
@@ -276,10 +281,10 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
           {/* Edit concept form */}
           {editingConcept && (
             <div className="sidebar-edit-form">
-              <label><span>名称</span><input value={editName} onChange={(e) => setEditName(e.target.value)} /></label>
-              <label><span>定义</span><textarea value={editDefinition} onChange={(e) => setEditDefinition(e.target.value)} rows={3} /></label>
-              <label><span>别名（逗号分隔）</span><input value={editAliases} onChange={(e) => setEditAliases(e.target.value)} /></label>
-              <label><span>笔记</span><textarea value={editNote} onChange={(e) => setEditNote(e.target.value)} rows={2} /></label>
+              <label><span>名称</span><input value={editName} {...ime.compositionProps} onChange={(e) => setEditName(e.target.value)} /></label>
+              <label><span>定义</span><textarea value={editDefinition} {...ime.compositionProps} onChange={(e) => setEditDefinition(e.target.value)} rows={3} /></label>
+              <label><span>别名（逗号分隔）</span><input value={editAliases} {...ime.compositionProps} onChange={(e) => setEditAliases(e.target.value)} /></label>
+              <label><span>笔记</span><textarea value={editNote} {...ime.compositionProps} onChange={(e) => setEditNote(e.target.value)} rows={2} /></label>
               <div className="sidebar-edit-actions">
                 <button className="btn-sm" disabled={busy} onClick={() => void saveConceptEdit()}>保存</button>
                 <button className="btn-sm btn-ghost" onClick={() => setEditingConcept(false)}>取消</button>
@@ -317,6 +322,7 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
                 <input
                   autoFocus
                   value={relTargetQuery}
+                  {...ime.compositionProps}
                   onChange={(e) => setRelTargetQuery(e.target.value)}
                   placeholder="搜索目标概念…"
                 />
@@ -326,7 +332,7 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
                 {relType === "前置知识" && (
                   <p className="sidebar-rel-hint">方向：{detail.concept.name} → 目标概念（先学当前概念，再学目标概念）</p>
                 )}
-                <input value={relNote} onChange={(e) => setRelNote(e.target.value)} placeholder="备注（可选）" />
+                <input value={relNote} {...ime.compositionProps} onChange={(e) => setRelNote(e.target.value)} placeholder="备注（可选）" />
                 <div className="sidebar-rel-candidates">
                   {matchingTargets.map((c) => (
                     <button key={c.concept_id} disabled={busy} onClick={() => void saveAddRelation(c.concept_id)}>
@@ -372,7 +378,7 @@ export function ConceptSidebar({ conceptId, onClose, onConceptUpdated, onNavigat
             </div>
             {editingNote ? (
               <div className="sidebar-note-editor">
-                <textarea autoFocus value={noteValue} onChange={(e) => setNoteValue(e.target.value)} placeholder="记录你的理解、联想或问题…" rows={4} />
+                <textarea autoFocus value={noteValue} {...ime.compositionProps} onChange={(e) => setNoteValue(e.target.value)} placeholder="记录你的理解、联想或问题…" rows={4} />
                 <div className="sidebar-note-actions">
                   <button className="btn-sm" onClick={() => void saveNote()}>保存</button>
                   <button className="btn-sm btn-ghost" onClick={() => { setEditingNote(false); setNoteValue(detail.concept.note || ""); }}>取消</button>

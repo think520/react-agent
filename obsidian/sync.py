@@ -361,10 +361,13 @@ def _scan_library_root(
 
 def _vector_payload(chunk: dict, *, document_id: str, source: str, title: str, course: str) -> dict:
     """Qdrant payload for one chunk; shared by the sync pass and the backfill."""
+    normalized_source = source.replace("\\", "/").casefold()
+    is_wiki = normalized_source.startswith("obsidian/wiki/") or "/wiki/" in normalized_source
     return {
         "chunk_id": chunk["id"],
         "document_id": document_id,
         "source": source,
+        "collection": "wiki" if is_wiki else "material",
         "title": title,
         "course": course or "",
         "heading_path": chunk.get("heading_path", []),
@@ -650,6 +653,26 @@ def sync_sources(
                     new_state.pop(pending_source, None)
             break
         try:
+            # Preserve paid DeepSeek OCR chunks during mode="full" sync when content_hash is unchanged.
+            existing_rows = sqlite.get_documents_by_sources([source]) if mode == "full" else []
+            existing_doc = existing_rows[0] if existing_rows else None
+            if (
+                existing_doc is not None
+                and str(existing_doc.get("extraction_parser") or "") == "deepseek_ocr"
+                and str(existing_doc.get("content_hash") or "") == content_hash
+            ):
+                extraction_counts["complete"] += 1
+                doc_records.append(DocumentRecord(
+                    source=source,
+                    kind=kind,
+                    title=str(existing_doc.get("title") or ""),
+                    course=existing_doc.get("course"),
+                    content_hash=content_hash,
+                    summary=str(existing_doc.get("summary") or ""),
+                    chunk_count=int(existing_doc.get("chunk_count") or 0),
+                ))
+                continue
+
             # Parse document into sections + extraction report
             sections, extraction_report_obj = parse_document(abs_path, workspace)
             extraction_report = extraction_report_obj.to_dict()

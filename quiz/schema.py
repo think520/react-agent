@@ -20,6 +20,8 @@ class Question:
     created_at: str = ""
     # E18: non-empty ISO timestamp means the learner bookmarked this question.
     bookmarked_at: str = ""
+    # Wave C3: parent wrong question id when this question was generated as a variant.
+    variant_of: int | None = None
 
 
 @dataclass

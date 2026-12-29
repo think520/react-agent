@@ -200,8 +200,7 @@ class ConceptExtractor:
             return _error_result(document_id, document_title, error)
 
         _notify(progress, "merging_concepts", section_count=len(section_items))
-        core = _dedupe_concepts([item for result in section_results for item in result["core_concepts"]])
-        detail = _dedupe_concepts([item for result in section_results for item in result["detail_concepts"]], excluded={item["name"].casefold() for item in core})
+        core, detail = _apply_section_quotas(section_results)
 
         _notify(progress, "analyzing_local_relationships", section_count=len(section_items))
         relationships: list[dict[str, Any]] = []
@@ -379,7 +378,89 @@ def _normalise_sections(
     return chunks
 
 
-def _dedupe_concepts(items: list[dict[str, Any]], *, excluded: set[str] | None = None) -> list[dict[str, Any]]:
+def _concept_rank_key(item: dict[str, Any]) -> tuple[int, int, int, str]:
+    conf_rank = {"high": 0, "medium": 1, "low": 2}.get(str(item.get("confidence") or "medium"), 1)
+    has_excerpt = 0 if str(item.get("excerpt") or "").strip() else 1
+    has_def = 0 if str(item.get("definition") or "").strip() else 1
+    return (conf_rank, has_excerpt, has_def, str(item.get("name") or "").casefold())
+
+
+def _select_with_section_quotas(
+    section_lists: list[list[dict[str, Any]]],
+    *,
+    max_total: int,
+    excluded: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Select up to ``max_total`` concepts fairly across sections by rank (round-robin).
+
+    Ensures later chapters/sections keep representation instead of being starved
+    by a hard post-hoc slice after burning relation-extraction calls.
+    """
+    seen = set(excluded or set())
+    ranked_buckets = [sorted(items, key=_concept_rank_key) for items in section_lists]
+    selected: list[dict[str, Any]] = []
+    indices = [0] * len(ranked_buckets)
+    while len(selected) < max_total:
+        progressed = False
+        for bucket_idx, bucket in enumerate(ranked_buckets):
+            while indices[bucket_idx] < len(bucket):
+                candidate = bucket[indices[bucket_idx]]
+                indices[bucket_idx] += 1
+                key = str(candidate.get("name") or "").strip().casefold()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                selected.append(candidate)
+                progressed = True
+                break
+            if len(selected) >= max_total:
+                break
+        if not progressed:
+            break
+    return selected
+
+
+def _apply_section_quotas(
+    section_results: list[dict[str, Any]],
+    *,
+    max_core: int = 12,
+    max_detail: int = 12,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Rank and filter core/detail concepts across sections BEFORE relation calls.
+
+    Mutates each section result's ``core_concepts`` / ``detail_concepts`` in place
+    so subsequent relation extraction only sees retained concepts (saving paid calls).
+    """
+    core = _select_with_section_quotas(
+        [result["core_concepts"] for result in section_results],
+        max_total=max_core,
+    )
+    core_keys = {item["name"].casefold() for item in core}
+    detail = _select_with_section_quotas(
+        [result["detail_concepts"] for result in section_results],
+        max_total=max_detail,
+        excluded=core_keys,
+    )
+    retained_core = core_keys
+    retained_detail = {item["name"].casefold() for item in detail}
+    for result in section_results:
+        result["core_concepts"] = [
+            item for item in result["core_concepts"]
+            if item["name"].casefold() in retained_core
+        ]
+        result["detail_concepts"] = [
+            item for item in result["detail_concepts"]
+            if item["name"].casefold() in retained_detail
+        ]
+    return core, detail
+
+
+def _dedupe_concepts(
+    items: list[dict[str, Any]],
+    *,
+    excluded: set[str] | None = None,
+    limit: int | None = 12,
+) -> list[dict[str, Any]]:
     seen = set(excluded or set())
     result = []
     for item in items:
@@ -388,7 +469,7 @@ def _dedupe_concepts(items: list[dict[str, Any]], *, excluded: set[str] | None =
             continue
         seen.add(key)
         result.append(item)
-    return result[:12]
+    return result[:limit] if limit is not None else result
 
 
 def _dedupe_relationships(items: list[dict[str, Any]]) -> list[dict[str, Any]]:

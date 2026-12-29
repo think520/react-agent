@@ -7,6 +7,7 @@ capabilities:
   - 错题筛选复盘
   - 靶向出题冲刺
 default_enabled: true
+short_description: 诊断薄弱点与错题，生成靶向考前冲刺练习
 description: 考前复习、错题复盘与薄弱点集中训练模式：优先诊断 needs_review 与高频错题，先补前置短板再出靶向练习卡。当用户说"考前复习"、"我要考试了"、"冲刺一下"、"错题复盘"、"重做错题"、"薄弱点训练"、"来不及了"时使用。不要用于长期新课路线（用 study-loop）、单纯概念解释（用 course-learning）或长文通读（用 deep-reading）。
 ---
 

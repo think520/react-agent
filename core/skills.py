@@ -21,6 +21,7 @@ class Skill:
     file_path: str   # absolute path to SKILL.md
     base_dir: str     # skill directory
     title: str = ""
+    short_description: str = ""
     category: str = "learning"  # "learning" | "persona"
     capabilities: tuple[str, ...] = ()
     default_enabled: bool = True
@@ -88,6 +89,7 @@ def load_skills_from_dir(skills_dir: str | None) -> list[Skill]:
             continue
 
         raw_title = str(frontmatter.get("title") or "").strip()
+        raw_short_description = str(frontmatter.get("short_description") or "").strip()
         raw_category = str(frontmatter.get("category") or "learning").strip().lower()
         category = raw_category if raw_category in {"learning", "persona"} else "learning"
         raw_caps = frontmatter.get("capabilities")
@@ -105,6 +107,7 @@ def load_skills_from_dir(skills_dir: str | None) -> list[Skill]:
             file_path=os.path.abspath(skill_md),
             base_dir=os.path.abspath(entry_path),
             title=raw_title,
+            short_description=raw_short_description,
             category=category,
             capabilities=capabilities,
             default_enabled=default_enabled,

@@ -74,7 +74,7 @@ export function KnowledgeMapPage() {
   const { highlighted, highlight } = useTemporaryHighlight(4000);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [showAllNodes, setShowAllNodes] = useState(false);
+  const [showAllNodes, setShowAllNodes] = useState(true);
   const [focusDegree, setFocusDegree] = useState(1);
   const [forceParams, setForceParams] = useState<ForceParams>({ center: 0.6, repel: 10, link: 2 });
   const [showCandidates, setShowCandidates] = useState(initialExtraction !== null);
