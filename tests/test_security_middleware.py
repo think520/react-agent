@@ -345,3 +345,21 @@ def test_masked_sentinel_preserves_existing_secrets_on_put_providers_and_rag(sec
     assert rag2.status_code == 200
     assert catalog.get_embedding_config()["api_key"] == "sk-real-rag-secret"
     assert catalog.get_embedding_config()["saved_custom"]["api_key"] == "sk-real-rag-secret"
+
+
+def test_html_csp_connect_src_uses_valid_chromium_tokens():
+    from web.backend.security import HTML_CSP
+
+    directives = {}
+    for part in HTML_CSP.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        tokens = part.split()
+        directives[tokens[0]] = tokens[1:]
+
+    connect_src = directives["connect-src"]
+    assert "'self'" in connect_src
+    assert all("[" not in tok and "]" not in tok for tok in connect_src), connect_src
+    assert "http://127.0.0.1:*" in connect_src
+    assert "http://localhost:*" in connect_src

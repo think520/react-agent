@@ -28,7 +28,7 @@ HTML_CSP = (
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; "
     "font-src 'self' data: blob:; "
-    "connect-src 'self' http://127.0.0.1:* http://localhost:* http://[::1]:*; "
+    "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; "
     "frame-src 'self' blob:; "
     "object-src 'none'; "
     "base-uri 'self'; "

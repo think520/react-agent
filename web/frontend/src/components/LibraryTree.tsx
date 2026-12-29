@@ -6,7 +6,32 @@ import { isImeKeyEvent, useCompositionGuard } from "../lib/ime";
 import { DesktopMenu, type DesktopMenuItem } from "../ui";
 import { LibraryFileIcon } from "./icons/BobodanIcons";
 
-const PRESET_EMPTY_FOLDERS = new Set(["raw", "raw/inbox", "inbox", "course", "course/inbox", "notes", "materials"]);
+const PRESET_EMPTY_FOLDERS = new Set([
+  "raw",
+  "raw/inbox",
+  "raw/articles",
+  "raw/assets",
+  "raw/books",
+  "raw/misc",
+  "raw/papers",
+  "raw/course",
+  "raw/notes",
+  "raw/slides",
+  "raw/exams",
+  "raw/materials",
+  "inbox",
+  "articles",
+  "assets",
+  "books",
+  "misc",
+  "papers",
+  "course",
+  "course/inbox",
+  "notes",
+  "slides",
+  "exams",
+  "materials",
+]);
 
 export function folderDisplayName(folder: KnowledgeTreeFolder): string {
   const normalized = (folder.path || folder.name || "").replace(/\\/g, "/").toLowerCase();
@@ -17,6 +42,15 @@ export function folderDisplayName(folder: KnowledgeTreeFolder): string {
 function isHiddenEmptyPresetFolder(folder: KnowledgeTreeFolder): boolean {
   const normalized = (folder.path || "").replace(/\\/g, "/").toLowerCase();
   return folder.material_count === 0 && folder.files.length === 0 && folder.children.length === 0 && PRESET_EMPTY_FOLDERS.has(normalized);
+}
+
+function countHiddenEmptyPresetFolders(folder: KnowledgeTreeFolder): number {
+  let count = 0;
+  for (const child of folder.children) {
+    if (isHiddenEmptyPresetFolder(child)) count += 1;
+    else count += countHiddenEmptyPresetFolders(child);
+  }
+  return count;
 }
 
 /**
@@ -183,11 +217,10 @@ export function LibraryTree({
     });
   }, []);
 
+  const queryActive = Boolean(query.trim());
   const visible = filterTree(tree, query) ?? { ...tree, children: [], files: [] };
-  const hiddenEmptyCount = query.trim()
-    ? 0
-    : visible.children.filter(isHiddenEmptyPresetFolder).length;
-  const visibleChildren = showEmptyPresets || query.trim()
+  const hiddenEmptyCount = queryActive ? 0 : countHiddenEmptyPresetFolders(visible);
+  const visibleChildren = showEmptyPresets || queryActive
     ? visible.children
     : visible.children.filter((folder) => !isHiddenEmptyPresetFolder(folder));
   const allFolders = collectFolders(tree);
@@ -227,6 +260,7 @@ export function LibraryTree({
             selectedFolder={selectedFolder}
             onSelectFolder={onSelectFolder}
             activeDocumentId={activeDocumentId}
+            showEmptyPresets={showEmptyPresets || queryActive}
             onOpenDocument={onOpenDocument}
             onMoveDocument={onMoveDocument}
             onArchiveDocument={onArchiveDocument}
@@ -277,6 +311,7 @@ function TreeFolder({
   selectedFolder,
   onSelectFolder,
   activeDocumentId,
+  showEmptyPresets,
   onOpenDocument,
   onMoveDocument,
   onArchiveDocument,
@@ -295,6 +330,7 @@ function TreeFolder({
   selectedFolder: string;
   onSelectFolder: (path: string) => void;
   activeDocumentId?: string | null;
+  showEmptyPresets: boolean;
   onOpenDocument: (documentId: string) => void;
 } & TreeActions) {
   const open = expanded.has(folder.path);
@@ -414,7 +450,10 @@ function TreeFolder({
           )}
           {(folder.children.length > 0 || folder.files.length > 0) && (
             <ul role="group">
-              {folder.children.map((child) => (
+              {(showEmptyPresets
+                ? folder.children
+                : folder.children.filter((child) => !isHiddenEmptyPresetFolder(child))
+              ).map((child) => (
                 <TreeFolder
                   key={child.path}
                   folder={child}
@@ -426,6 +465,7 @@ function TreeFolder({
                   selectedFolder={selectedFolder}
                   onSelectFolder={onSelectFolder}
                   activeDocumentId={activeDocumentId}
+                  showEmptyPresets={showEmptyPresets}
                   onOpenDocument={onOpenDocument}
                   onMoveDocument={onMoveDocument}
                   onArchiveDocument={onArchiveDocument}

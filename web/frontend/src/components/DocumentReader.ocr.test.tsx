@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DocumentReader } from "./DocumentReader";
+import { DocumentReader, computeReaderRailTop } from "./DocumentReader";
 import { api } from "../lib/api";
 import type { DocumentSummary } from "../types";
 
@@ -66,6 +66,19 @@ describe("DocumentReader capability-aware DeepSeek OCR confirmation flow", () =>
     });
     vi.spyOn(api, "documentAnchors").mockResolvedValue({ anchors: [], count: 0 });
     vi.spyOn(api, "knowledgeByDocument").mockResolvedValue({ items: [] });
+  });
+
+  it("computeReaderRailTop clears sticky .reader-topbar and .reader-tabs inside scroller", () => {
+    const scroller = document.createElement("div");
+    scroller.getBoundingClientRect = () => ({ top: 128, bottom: 800, left: 0, right: 1200, width: 1200, height: 672, x: 0, y: 128, toJSON: () => ({}) });
+
+    const tabs = document.createElement("div");
+    tabs.className = "reader-tabs";
+    tabs.getBoundingClientRect = () => ({ top: 128, bottom: 172, left: 0, right: 1200, width: 1200, height: 44, x: 0, y: 128, toJSON: () => ({}) });
+    scroller.appendChild(tabs);
+
+    expect(computeReaderRailTop(scroller)).toBe(184);
+    expect(computeReaderRailTop(null)).toBe(88);
   });
 
   it("opens explicit confirmation card before calling OCR and renders extracted sections after confirm", async () => {

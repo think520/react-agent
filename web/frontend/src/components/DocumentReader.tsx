@@ -60,6 +60,22 @@ export interface DocumentReaderProps {
   reloadToken?: number;
 }
 
+export function computeReaderRailTop(scroller: HTMLElement | null): number {
+  if (!scroller) return 88;
+  const scrollerTop = scroller.getBoundingClientRect().top;
+  let floorTop = scrollerTop;
+  for (const bar of scroller.querySelectorAll<HTMLElement>(".reader-topbar, .reader-tabs")) {
+    const rect = bar.getBoundingClientRect();
+    if (rect.height > 0 && rect.bottom > floorTop && rect.top <= scrollerTop + 140) {
+      floorTop = Math.max(floorTop, rect.bottom);
+    }
+  }
+  if (floorTop > 0) {
+    return Math.max(64, Math.round(floorTop) + 12);
+  }
+  return 88;
+}
+
 export function DocumentReader({
   documentId,
   collection,
@@ -113,6 +129,7 @@ export function DocumentReader({
   const [originalError, setOriginalError] = useState("");
   const [railOpen, setRailOpen] = useState(false);
   const [tickHoverOpen, setTickHoverOpen] = useState(false);
+  const [railTop, setRailTop] = useState(88);
   const [generatingAnchorQuiz, setGeneratingAnchorQuiz] = useState(false);
   const [activeChunkId, setActiveChunkId] = useState<string | null>(null);
   const railListRef = useRef<HTMLDivElement | null>(null);
@@ -164,6 +181,25 @@ export function DocumentReader({
     const button = railListRef.current?.querySelector<HTMLElement>(`[data-rail-chunk="${activeChunkId}"]`);
     button?.scrollIntoView?.({ block: "nearest" });
   }, [railOpen, activeChunkId]);
+
+  useEffect(() => {
+    const scroller = scrollRef?.current ?? null;
+    const measure = () => {
+      if (!scroller) return;
+      // Keep the fixed TOC panel & tick rail cleanly below any page toolbar/sticky tab strip above the reader body.
+      setRailTop(computeReaderRailTop(scroller));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver !== "undefined" && scroller?.parentElement
+      ? new ResizeObserver(measure)
+      : null;
+    if (observer && scroller?.parentElement) observer.observe(scroller.parentElement);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  }, [scrollRef, railOpen, tickHoverOpen, documentId]);
 
   // selectedId / selected 沿用外壳里的名字，搬过来的调用点一行都不用改。
   const selectedId = documentId;
@@ -1155,7 +1191,11 @@ export function DocumentReader({
 
           if (railOpen) {
             return (
-              <aside className="chapter-rail is-pinned" aria-label="章节目录">
+              <aside
+                className="chapter-rail is-pinned"
+                aria-label="章节目录"
+                style={{ top: railTop, maxHeight: `calc(100vh - ${railTop + 16}px)` }}
+              >
                 <header>
                   <span>章节</span>
                   <button className="icon-button" aria-label="关闭目录" onClick={() => closeRail()}><X size={14} /></button>
@@ -1171,6 +1211,7 @@ export function DocumentReader({
           return (
             <div
               className={`chapter-tick-rail${tickHoverOpen ? " is-hovered" : ""}`}
+              style={{ top: railTop, maxHeight: `calc(100vh - ${railTop + 40}px)` }}
               onMouseEnter={() => {
                 setActiveChunkId(currentSectionChunkId());
                 setTickHoverOpen(true);

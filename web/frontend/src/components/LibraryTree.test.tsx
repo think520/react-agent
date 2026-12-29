@@ -120,6 +120,62 @@ describe("资料库文件夹树", () => {
     expect(screen.getByText("仓库元文件")).toBeTruthy();
   });
 
+  it("默认隐藏 raw/ 下的空预设子目录，点击切换后才显示", () => {
+    const emptyPreset = (name: string): KnowledgeTreeFolder => ({
+      type: "folder",
+      name,
+      path: `raw/${name}`,
+      material_count: 0,
+      indexed_count: 0,
+      ignored_count: 0,
+      ignored_here: [],
+      children: [],
+      files: [],
+    });
+    const presetTree: KnowledgeTreeFolder = {
+      type: "folder",
+      name: "vault",
+      path: "",
+      material_count: 1,
+      indexed_count: 1,
+      ignored_count: 0,
+      ignored_here: [],
+      children: [
+        {
+          type: "folder",
+          name: "raw",
+          path: "raw",
+          material_count: 1,
+          indexed_count: 1,
+          ignored_count: 0,
+          ignored_here: [],
+          children: [
+            emptyPreset("articles"),
+            emptyPreset("assets"),
+            emptyPreset("books"),
+            emptyPreset("misc"),
+            emptyPreset("papers"),
+          ],
+          files: [file({ name: "intro.md", path: "raw/intro.md", document_id: "doc-intro" })],
+        },
+      ],
+      files: [],
+    };
+    render(<LibraryTree tree={presetTree} selectedFolder="" onSelectFolder={() => {}} onOpenDocument={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /展开 raw/ }));
+
+    expect(screen.getByText("intro.md")).toBeTruthy();
+    for (const name of ["articles", "assets", "books", "misc", "papers"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+
+    const toggle = screen.getByRole("button", { name: /显示 5 个空预设目录/ });
+    fireEvent.click(toggle);
+    for (const name of ["articles", "assets", "books", "misc", "papers"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+  });
+
   it("选中文件夹时该行处于选中态", () => {
     render(
       <LibraryTree
