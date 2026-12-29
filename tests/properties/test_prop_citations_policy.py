@@ -111,7 +111,7 @@ def test_policies_handle_null_data_and_per_policy_retry_budgets():
         {"name": "rag_search", "ok": True, "data": None},
         {"name": "concept_map_query", "ok": True, "data": None},
     ]
-    assert LocalEvidencePolicy.is_satisfied(null_history) is False
+    assert LocalEvidencePolicy().is_satisfied(null_history) is False
     assert LocalEvidencePolicy._has_no_hit(null_history) is False
     assert ConceptMapPolicy("neighbors")._is_satisfied(null_history) is False
 

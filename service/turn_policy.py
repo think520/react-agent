@@ -172,7 +172,12 @@ def kb_seed_for(
     return build_kb_seed_block(result.get("results") or [])
 
 
-def build_response_policies(message: str, *, has_document_scope: bool) -> list:
+def build_response_policies(
+    message: str,
+    *,
+    has_document_scope: bool,
+    has_kb_seed: bool = False,
+) -> list:
     """组装这一轮要挂的响应策略（W1 E13）。
 
     - 本地证据 / 概念地图策略仍按语义触发（它们问的是"这一轮该不该用资料或图谱"）。
@@ -182,7 +187,7 @@ def build_response_policies(message: str, *, has_document_scope: bool) -> list:
     """
     policies: list = []
     if requires_local_evidence(message, has_document_scope=has_document_scope):
-        policies.append(LocalEvidencePolicy())
+        policies.append(LocalEvidencePolicy(has_kb_seed=has_kb_seed))
     policies.append(InlineQuestionPolicy(strict=not requests_practice(message)))
     operation = required_concept_map_operation(message)
     if operation:
@@ -223,15 +228,20 @@ def required_concept_map_operation(message: str) -> str | None:
 
 
 def paused_turn_evidence(messages: list[dict]) -> str:
-    """续跑（E4 ask_user 恢复）时，暂停前那半轮已经拿到的工具结果文本。
+    """续跑（E4 ask_user 恢复）时，暂停前那半轮已经拿到的工具结果文本与预检索块。
 
-    续跑在 AgentLoop 里是一次新的 run，``tool_history`` 从空开始；而暂停前的 rag_search
-    结果仍在会话里、模型也看得见。不把它算进本轮证据，引用门禁就会把这些真实标签当成
-    伪造的剥掉（2026-11-11 合并前审查）。只取最后一条用户消息之后的工具消息：那是同一轮。
+    续跑在 AgentLoop 里是一次新的 run，``tool_history`` 从空开始；而暂停前的 kb_seed
+    与 rag_search 结果仍在会话里、模型也看得见。不把它们算进本轮证据，引用门禁就会把
+    这些真实标签当成伪造的剥掉（2026-11-11 合并前审查 + Wave C1 补全 kb_seed）。
+    只取最后一条用户消息及其之后的工具消息：那是同一轮；绝不收入知识地图块。
     """
+    from core.prompt_blocks import extract_kb_seed
+
     turn_messages: list[dict] = []
+    turn_user_message: dict | None = None
     for message in reversed(messages or []):
         if message.get("role") == "user":
+            turn_user_message = message
             break
         turn_messages.append(message)
     turn_messages.reverse()
@@ -247,6 +257,11 @@ def paused_turn_evidence(messages: list[dict]) -> str:
                     call_names[cid] = cname
 
     tail: list[str] = []
+    if turn_user_message is not None:
+        for field_name in ("turn_context", "content"):
+            seed_part = extract_kb_seed(str(turn_user_message.get(field_name) or ""))
+            if seed_part:
+                tail.append(seed_part)
     for message in turn_messages:
         if message.get("role") != "tool":
             continue
@@ -298,12 +313,22 @@ def concept_map_seed_for(
 
 @dataclass(frozen=True)
 class TurnPolicy:
-    """一轮对话进入 AgentLoop 前要准备好的两样东西。"""
+    """一轮对话进入 AgentLoop 前要准备好的策略与预检索上下文。"""
 
     kb_seed: str
     response_guard: CombinedResponsePolicy
     concept_map_seed: str = ""
     concept_map_context: dict[str, Any] | None = None
+    local_index_unavailable: bool = False
+
+
+def _is_local_index_unavailable(workspace: str) -> bool:
+    import os
+    from knowledge.paths import knowledge_path
+
+    if not workspace:
+        return True
+    return not os.path.exists(knowledge_path(workspace, "knowledge.db"))
 
 
 def prepare_turn(
@@ -321,14 +346,19 @@ def prepare_turn(
     其中的引用标签与预检索块一起算作本轮允许引用的证据。
     """
     has_document_scope = bool(document_ids or preferred_document_ids)
-    policies = build_response_policies(message, has_document_scope=has_document_scope)
-    kb_seed = kb_seed_for(
+    local_index_unavailable = _is_local_index_unavailable(workspace)
+    kb_seed = "" if local_index_unavailable else kb_seed_for(
         message,
         workspace=workspace,
         config=config,
         has_document_scope=has_document_scope,
         document_ids=document_ids,
         preferred_document_ids=preferred_document_ids,
+    )
+    policies = build_response_policies(
+        message,
+        has_document_scope=has_document_scope,
+        has_kb_seed=bool(kb_seed and kb_seed.strip()),
     )
     concept_map_seed, concept_map_context = concept_map_seed_for(
         message,
@@ -342,4 +372,5 @@ def prepare_turn(
         response_guard=CombinedResponsePolicy(*policies),
         concept_map_seed=concept_map_seed,
         concept_map_context=concept_map_context,
+        local_index_unavailable=local_index_unavailable,
     )

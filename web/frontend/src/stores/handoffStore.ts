@@ -19,6 +19,7 @@ interface HandoffState {
   clearPracticeHandoff: () => void;
   setChatDraft: (draft: string) => void;
   consumeChatDraft: () => string | null;
+  reset: () => void;
 }
 
 function readLegacy<T>(key: string, parse: (raw: string) => T): T | null {
@@ -47,6 +48,7 @@ export const useHandoffStore = create<HandoffState>()(
         if (draft !== null) set({ chatDraft: null });
         return draft;
       },
+      reset: () => set({ practiceTopic: null, practiceWebResearchId: null, chatDraft: null }),
     }),
     {
       name: "bobodan:handoff",

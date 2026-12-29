@@ -9,7 +9,21 @@ import type { ChatStreamEvent } from "./types";
 
 export const RESUME_DELAYS_MS = [300, 900, 2000];
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  if (signal?.aborted) {
+    reject(new DOMException("Aborted", "AbortError"));
+    return;
+  }
+  const onAbort = () => {
+    clearTimeout(timer);
+    reject(new DOMException("Aborted", "AbortError"));
+  };
+  const timer = setTimeout(() => {
+    signal?.removeEventListener("abort", onAbort);
+    resolve();
+  }, ms);
+  signal?.addEventListener("abort", onAbort, { once: true });
+});
 
 /**
  * Asset URL for an image referenced by a document (relative markdown paths).
@@ -266,6 +280,9 @@ export async function streamChat(
   onEvent: (event: ChatStreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  // Wave C1: snapshot library scope once per stream so reconnect/replay never
+  // drifts across libraries if the user switches library mid-run.
+  const libraryId = getActiveLibraryId();
   const response = await fetch("/api/chat/runs", {
     ...json({
       message,
@@ -285,9 +302,9 @@ export async function streamChat(
       attachments: preferences.attachments || [],
       save: true,
     }),
-    headers: getActiveLibraryId() ? {
+    headers: libraryId ? {
       "Content-Type": "application/json",
-      "X-Bobodan-Library-ID": getActiveLibraryId(),
+      "X-Bobodan-Library-ID": libraryId,
     } : { "Content-Type": "application/json" },
     signal,
   });
@@ -348,37 +365,47 @@ export async function streamChat(
     const decoder = new TextDecoder();
     let buffer = "";
     let frames = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      const parts = buffer.split(/\r?\n\r?\n/);
-      buffer = parts.pop() || "";
-      for (const frame of parts) {
-        const parsed = parseFrame(frame);
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || "";
+        for (const frame of parts) {
+          const parsed = parseFrame(frame);
+          if (parsed) {
+            frames += 1;
+            dispatch(parsed);
+          }
+        }
+        if (done) break;
+      }
+      if (buffer.trim()) {
+        const parsed = parseFrame(buffer);
         if (parsed) {
           frames += 1;
           dispatch(parsed);
         }
       }
-      if (done) break;
-    }
-    if (buffer.trim()) {
-      const parsed = parseFrame(buffer);
-      if (parsed) {
-        frames += 1;
-        dispatch(parsed);
+      return frames;
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore if already released
       }
     }
-    return frames;
   };
   const openResume = async (
     id: string,
     after: number,
   ): Promise<ReadableStream<Uint8Array> | null> => {
     try {
+      const headers: Record<string, string> = { "Last-Event-ID": String(after) };
+      if (libraryId) headers["X-Bobodan-Library-ID"] = libraryId;
       const resumed = await fetch(
         "/api/chat/streams/" + encodeURIComponent(id) + "/replay?after_seq=" + after,
-        { headers: { "Last-Event-ID": String(after) }, signal },
+        { headers, signal },
       );
       return resumed.ok && resumed.body ? resumed.body : null;
     } catch (error) {
@@ -407,8 +434,8 @@ export async function streamChat(
       );
     }
     for (const delay of RESUME_DELAYS_MS) {
-      if (terminal) break;
-      await sleep(delay);
+      if (terminal || signal?.aborted) break;
+      await sleep(delay, signal);
       const body = await openResume(streamId, lastSeq);
       if (!body) continue;
       try {

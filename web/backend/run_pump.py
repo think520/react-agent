@@ -82,7 +82,19 @@ class RunPump:
             self._error = exc
             logger.exception("Run pump for stream %s died", self.stream_id)
         finally:
+            try:
+                flush_fn = getattr(self.store, "flush", None)
+                if callable(flush_fn):
+                    flush_fn(self.stream_id)
+            except Exception:
+                logger.exception("Could not flush stream log for %s", self.stream_id)
             self._done.set()
+            try:
+                notify_fn = getattr(self.store, "notify_stream", None)
+                if callable(notify_fn):
+                    notify_fn(self.stream_id)
+            except Exception:
+                pass
             try:
                 self.registry.finish(self.stream_id)
             except Exception:
@@ -90,27 +102,42 @@ class RunPump:
             unregister_pump(self)
 
     def tail(self, after_seq: int = 0) -> Iterator[str]:
-        """Yield persisted frames until the producer stops emitting.
+        """Yield live frames via Condition wakeup until the producer finishes.
 
         The response is a reader, not the driver: closing this generator never
         touches the producer. It returns only once the pump has finished and
         the log has been drained up to its last frame.
         """
         cursor = after_seq
+        wait_fn = getattr(self.store, "wait_for_frames", None)
         while True:
-            for frame in self.store.replay(self.stream_id, cursor):
-                cursor = frame.get("seq", cursor)
-                yield encode_sse(
-                    frame["event"],
-                    {**frame["data"], "seq": cursor, "stream_id": self.stream_id},
-                )
-            if self._done.is_set():
-                # One more look so a frame emitted just before the flag is not
-                # dropped; then this reader is genuinely at the end.
-                if not self.store.replay(self.stream_id, cursor):
-                    return
+            frames = (
+                wait_fn(self.stream_id, cursor, timeout=0.25, done_event=self._done)
+                if callable(wait_fn)
+                else self.store.replay(self.stream_id, cursor)
+            )
+            if frames:
+                for frame in frames:
+                    cursor = frame.get("seq", cursor)
+                    yield encode_sse(
+                        frame["event"],
+                        {**frame["data"], "seq": cursor, "stream_id": self.stream_id},
+                    )
                 continue
-            time.sleep(TAIL_POLL_SECONDS)
+            if self._done.is_set():
+                # Final drain check after _done is set so no tail frame is dropped.
+                trailing = self.store.replay(self.stream_id, cursor)
+                if not trailing:
+                    return
+                for frame in trailing:
+                    cursor = frame.get("seq", cursor)
+                    yield encode_sse(
+                        frame["event"],
+                        {**frame["data"], "seq": cursor, "stream_id": self.stream_id},
+                    )
+                continue
+            if not callable(wait_fn):
+                time.sleep(TAIL_POLL_SECONDS)
 
 
 _LIVE_PUMPS: dict[str, RunPump] = {}

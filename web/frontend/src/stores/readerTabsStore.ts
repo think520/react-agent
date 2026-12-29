@@ -14,6 +14,7 @@ interface ReaderTabsState {
   close: (id: string) => void;
   setScroll: (id: string, top: number) => void;
   scrollFor: (id: string) => number;
+  reset: () => void;
 }
 
 export const useReaderTabsStore = create<ReaderTabsState>()(
@@ -32,6 +33,7 @@ export const useReaderTabsStore = create<ReaderTabsState>()(
       }),
       setScroll: (id, top) => set((state) => ({ scrolls: { ...state.scrolls, [id]: top } })),
       scrollFor: (id) => get().scrolls[id] || 0,
+      reset: () => set({ openIds: [], scrolls: {} }),
     }),
     { name: "bobodan:reader-tabs" },
   ),

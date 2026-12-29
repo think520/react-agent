@@ -2,6 +2,7 @@
 import { ApiError, getActiveLibraryId, json, request } from "../http";
 import { } from "../transport";
 import type {
+  CustomFontItem,
   SettingsSummary,
   RuntimeStatus,
   SettingsChangeArtifact,
@@ -37,6 +38,16 @@ export const workspaceApi = {
   patchPreferences: (revision: number, patch: Record<string, unknown>) => request<{ preferences: UserPreferences }>(
     "/api/settings/preferences",
     { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision, patch }) },
+  ),
+  customFonts: () => request<{ fonts: CustomFontItem[] }>("/api/settings/fonts"),
+  uploadCustomFont: (file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<{ font: CustomFontItem }>("/api/settings/fonts", { method: "POST", body });
+  },
+  deleteCustomFont: (fontId: string) => request<{ ok: boolean; id: string }>(
+    `/api/settings/fonts/${encodeURIComponent(fontId)}`,
+    { method: "DELETE" },
   ),
   providerTest: (provider: string) => request<{ provider: string; model: string; latency_ms: number; response_received: boolean }>(
     `/api/settings/providers/${encodeURIComponent(provider)}/test`,

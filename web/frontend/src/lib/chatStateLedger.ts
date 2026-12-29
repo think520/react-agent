@@ -28,6 +28,9 @@ export interface ReconcileOptions {
   requestedAt: number;
   lastLiveWriteAt: number;
   sending: boolean;
+  /** Optional session entry fence: stale snapshots from an older fence are dropped. */
+  entryFence?: number;
+  currentFence?: number;
 }
 
 /**
@@ -38,7 +41,15 @@ export function reconcileSessionSnapshot(
   snapshot: ChatMessage[],
   opts: ReconcileOptions,
 ): ChatMessage[] {
-  const { requestedAt, lastLiveWriteAt, sending } = opts;
+  const { requestedAt, lastLiveWriteAt, sending, entryFence, currentFence } = opts;
+
+  if (
+    typeof entryFence === "number"
+    && typeof currentFence === "number"
+    && entryFence !== currentFence
+  ) {
+    return current;
+  }
 
   // Never let an older fetch overwrite live writes that occurred after the request began.
   const hasLivePending = current.some((msg) => msg.pending);

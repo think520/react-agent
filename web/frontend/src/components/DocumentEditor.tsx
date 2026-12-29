@@ -33,6 +33,7 @@ export function DocumentEditor({ documentId, title, onClose, onSaved }: Document
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
@@ -48,15 +49,23 @@ export function DocumentEditor({ documentId, title, onClose, onSaved }: Document
 
   useEffect(() => {
     let cancelled = false;
+    setLoadFailed(false);
     void api.documentContent(documentId)
       .then((result) => {
         if (cancelled) return;
+        if (result.editable === false) {
+          setLoadFailed(true);
+          setError("该文档为只读格式（PDF / Word / PPT），仅支持阅读与标注，不支持直接编辑。");
+          setLoading(false);
+          return;
+        }
         setContent(result.content);
         setExpectedHash(result.content_hash);
         setLoading(false);
       })
       .catch((reason) => {
         if (cancelled) return;
+        setLoadFailed(true);
         setError(reason instanceof Error ? reason.message : "无法加载文档内容。");
         setLoading(false);
       });
@@ -259,7 +268,7 @@ export function DocumentEditor({ documentId, title, onClose, onSaved }: Document
           <button
             className="quiet-button"
             type="button"
-            disabled={saving || loading || syncing}
+            disabled={saving || loading || loadFailed || syncing}
             onClick={() => void syncHighlights()}
           >
             <Quote size={14} />{syncing ? "正在汇总划线…" : "插入划线汇总"}
@@ -267,7 +276,7 @@ export function DocumentEditor({ documentId, title, onClose, onSaved }: Document
           <button className="quiet-button" type="button" onClick={() => void loadVersions()}><History size={14} />历史版本</button>
           <div>
             <button className="quiet-button" type="button" disabled={saving || loading} onClick={onClose}>取消</button>
-            <button className="primary-button" type="button" disabled={saving || loading || conflict} onClick={() => void save("overwrite")}><Save size={15} />保存</button>
+            <button className="primary-button" type="button" disabled={saving || loading || loadFailed || conflict} onClick={() => void save("overwrite")}><Save size={15} />保存</button>
           </div>
         </footer>
       </>

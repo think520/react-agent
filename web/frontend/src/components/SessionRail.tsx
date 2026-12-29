@@ -3,7 +3,9 @@ import { Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { api } from "../lib/api";
+import { isImeKeyEvent, useCompositionGuard } from "../lib/ime";
 import { sessionGroup, SESSION_GROUP_LABELS } from "../lib/sessionGroup";
+import { clearSessionUnread, useChatUiStore } from "../stores/chatStore";
 import { SearchField } from "../ui";
 import { useConfirm } from "../ui/Modal";
 import type { ChatSessionSummary } from "../types";
@@ -21,6 +23,8 @@ export function SessionRail({ sessions, loading, activeSessionId, refreshSession
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [sessionQuery, setSessionQuery] = useState("");
+  const unreadSessionIds = useChatUiStore((state) => state.unreadSessionIds);
+  const ime = useCompositionGuard();
   const { confirm, confirmElement } = useConfirm();
 
   const groupedSessions = useMemo(() => {
@@ -76,11 +80,37 @@ export function SessionRail({ sessions, loading, activeSessionId, refreshSession
           <div className={`session-row ${activeSessionId === session.chat_session_id ? "active" : ""}`} key={session.chat_session_id}>
             {editingId === session.chat_session_id ? (
               <form onSubmit={(event) => { event.preventDefault(); void saveRename(session.chat_session_id); }}>
-                <input autoFocus value={editingName} maxLength={120} onChange={(event) => setEditingName(event.target.value)} onBlur={() => void saveRename(session.chat_session_id)} />
+                <input
+                  autoFocus
+                  value={editingName}
+                  maxLength={120}
+                  {...ime.compositionProps}
+                  onKeyDown={(event) => {
+                    if (ime.isComposing(event) || isImeKeyEvent(event)) return;
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setEditingId(null);
+                    }
+                  }}
+                  onChange={(event) => setEditingName(event.target.value)}
+                  onBlur={() => void saveRename(session.chat_session_id)}
+                />
               </form>
             ) : (
-              <button className="session-main" onClick={() => navigate(`/chat/${session.chat_session_id}`)}>
-                <span>{session.name || "未命名会话"}</span><small>{formatSessionTime(session.last_active)}</small>
+              <button
+                className="session-main"
+                onClick={() => {
+                  clearSessionUnread(session.chat_session_id);
+                  navigate(`/chat/${session.chat_session_id}`);
+                }}
+              >
+                <span>
+                  {unreadSessionIds[session.chat_session_id] && activeSessionId !== session.chat_session_id && (
+                    <i className="session-unread-dot" aria-label="有新回复" title="后台回答已完成" />
+                  )}
+                  {session.name || "未命名会话"}
+                </span>
+                <small>{formatSessionTime(session.last_active)}</small>
               </button>
             )}
             <div className="session-actions">

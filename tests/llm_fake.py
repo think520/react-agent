@@ -9,6 +9,7 @@ assert on prompts and tool schemas, and supports scripted turns:
 - `{"tool": name, "args": {}}`  → tool call (optionally with `content`)
 - `Exception` instance          → raised when the turn is reached
 - `LLMResponse`                 → returned verbatim (complete only)
+- `callable(messages, tools)`   → dynamic response or chunk iterator
 
 Usage records are emitted in both modes so downstream usage accounting is
 exercised the same way as with real providers.
@@ -66,6 +67,9 @@ class ScriptedProvider:
         cancel_token=None,
     ) -> LLMResponse:
         turn = self._record_and_take(messages, tools)
+        if callable(turn):
+            result = turn(messages, tools)
+            return self._with_identity(result) if isinstance(result, LLMResponse) else result
         if isinstance(turn, Exception):
             raise turn
         if isinstance(turn, LLMResponse):
@@ -93,6 +97,9 @@ class ScriptedProvider:
         cancel_token=None,
     ) -> Iterator[LLMStreamChunk]:
         turn = self._record_and_take(messages, tools)
+        if callable(turn):
+            yield from turn(messages, tools)
+            return
         if isinstance(turn, Exception):
             raise turn
         tool_spec: dict | None = turn if isinstance(turn, dict) and "tool" in turn else None

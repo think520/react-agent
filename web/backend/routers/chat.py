@@ -271,12 +271,27 @@ def _public_interaction(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _session_detail(session: Session, workspace: str | None = None) -> dict[str, Any]:
+    from core.prompt_blocks import strip_kb_seed
+
+    interactions_by_id: dict[str, dict[str, Any]] = {}
+    interactions_by_call_id: dict[str, dict[str, Any]] = {}
+    if workspace:
+        interactions_svc = _interaction_service(workspace)
+        for rec in interactions_svc.list_for_session(session.session_id):
+            iid = str(rec.get("interaction_id") or "")
+            if iid:
+                interactions_by_id[iid] = rec
+            cid = str(rec.get("tool_call_id") or "")
+            if cid:
+                interactions_by_call_id[cid] = rec
+
     messages = []
     for message in session.messages:
         role = message.get("role")
         content = message.get("content") or ""
         if role == "user":
-            item = {"role": "user", "content": content}
+            clean_content = strip_kb_seed(str(content))
+            item = {"role": "user", "content": clean_content}
             if isinstance(message.get("references"), list):
                 item["references"] = message["references"]
             public_attachments = _public_attachments(message.get("attachments"))
@@ -285,7 +300,31 @@ def _session_detail(session: Session, workspace: str | None = None) -> dict[str,
             if isinstance(message.get("artifacts"), list):
                 item["artifacts"] = message["artifacts"]
             messages.append(item)
-        elif role == "assistant" and not message.get("tool_calls") and content:
+        elif role == "assistant":
+            tool_calls = message.get("tool_calls") or []
+            raw_artifacts = [
+                dict(a) for a in (message.get("artifacts") or []) if isinstance(a, dict)
+            ]
+            # 兼容修复前已落盘的暂停 ask_user 会话：按 tool_call_id 从交互表补回卡片。
+            if tool_calls and interactions_by_call_id:
+                existing_ids = {str(a.get("artifact_id") or "") for a in raw_artifacts}
+                for tc in tool_calls:
+                    if not isinstance(tc, dict):
+                        continue
+                    tc_id = str(tc.get("id") or "")
+                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    tc_name = str(tc.get("name") or fn.get("name") or "")
+                    if tc_name == "ask_user" and tc_id in interactions_by_call_id:
+                        rec = interactions_by_call_id[tc_id]
+                        if str(rec.get("interaction_id") or "") not in existing_ids:
+                            raw_artifacts.append(_public_interaction(rec))
+                            existing_ids.add(str(rec.get("interaction_id") or ""))
+
+            if tool_calls and not raw_artifacts:
+                continue
+            if not tool_calls and not content and not raw_artifacts:
+                continue
+
             item = {"role": "assistant", "content": content}
             # F06：失败标记必须一起出去，否则刷新后这一轮看起来像正常回答过。
             for flag in ("failed", "stopped"):
@@ -296,8 +335,8 @@ def _session_detail(session: Session, workspace: str | None = None) -> dict[str,
             attribution = _public_attribution(message.get("attribution"))
             if attribution:
                 item["attribution"] = attribution
-            if isinstance(message.get("artifacts"), list):
-                item["artifacts"] = message["artifacts"]
+            if raw_artifacts:
+                item["artifacts"] = raw_artifacts
             if isinstance(message.get("personalization"), list):
                 item["personalization"] = message["personalization"]
             messages.append(item)
@@ -308,7 +347,8 @@ def _session_detail(session: Session, workspace: str | None = None) -> dict[str,
         for message in messages:
             for artifact in message.get("artifacts") or []:
                 if artifact.get("type") == "ask_user":
-                    record = interactions.get(str(artifact.get("artifact_id") or ""))
+                    aid = str(artifact.get("artifact_id") or "")
+                    record = interactions_by_id.get(aid) or interactions.get(aid)
                     if record:
                         artifact.update(_public_interaction(record))
     return {
@@ -435,25 +475,48 @@ def _merge_attribution(current: Any, incoming: Any) -> Any:
     return merged
 
 
+def _current_turn_assistant_target(session: Session, *, require_content: bool = False) -> dict[str, Any] | None:
+    """Locate the current turn's assistant message without crossing into earlier turns.
+
+    Prefers a final (non-tool-call) assistant message; falls back to a paused
+    tool-call assistant message (e.g. ask_user) in the same turn so its card and
+    attribution survive reload instead of being dropped or mis-attached to a prior turn.
+    """
+    fallback_tool_call_msg: dict[str, Any] | None = None
+    for message in reversed(session.messages):
+        role = message.get("role")
+        if role == "user":
+            break
+        if role != "assistant":
+            continue
+        if not message.get("tool_calls"):
+            if not require_content or message.get("content"):
+                return message
+        elif fallback_tool_call_msg is None:
+            fallback_tool_call_msg = message
+    return fallback_tool_call_msg
+
+
 def _attach_attribution(session: Session, attribution: dict[str, Any] | None) -> None:
     public = _public_attribution(attribution)
     if not public:
         return
-    for message in reversed(session.messages):
-        if message.get("role") == "assistant" and not message.get("tool_calls") and message.get("content"):
-            message["attribution"] = public
-            return
+    target = _current_turn_assistant_target(session, require_content=True)
+    if target is None:
+        target = _current_turn_assistant_target(session, require_content=False)
+    if target is not None:
+        target["attribution"] = public
 
 
 def _attach_artifacts(session: Session, artifacts: list[dict[str, Any]]) -> None:
     if not artifacts:
         return
-    for message in reversed(session.messages):
-        if message.get("role") == "assistant" and not message.get("tool_calls"):
-            current = message.setdefault("artifacts", [])
-            known = {item.get("artifact_id") for item in current if isinstance(item, dict)}
-            current.extend(item for item in artifacts if item.get("artifact_id") not in known)
-            return
+    target = _current_turn_assistant_target(session, require_content=False)
+    if target is None:
+        return
+    current = target.setdefault("artifacts", [])
+    known = {item.get("artifact_id") for item in current if isinstance(item, dict)}
+    current.extend(item for item in artifacts if item.get("artifact_id") not in known)
 
 
 def _run_summary_operation(event: dict[str, Any], user_message: str) -> dict[str, Any]:
@@ -478,10 +541,9 @@ def _run_summary_operation(event: dict[str, Any], user_message: str) -> dict[str
 def _attach_personalization(session: Session, references: list[dict[str, Any]]) -> None:
     if not references:
         return
-    for message in reversed(session.messages):
-        if message.get("role") == "assistant" and not message.get("tool_calls") and message.get("content"):
-            message["personalization"] = references
-            return
+    target = _current_turn_assistant_target(session, require_content=True)
+    if target is not None:
+        target["personalization"] = references
 
 
 def _find_artifact(session: Session, artifact_id: str) -> dict[str, Any] | None:
@@ -575,11 +637,14 @@ def _session_reference_prompt(
         session = result["session"]
         if session.library_id and session.library_id != library_id:
             continue
+        from core.prompt_blocks import strip_kb_seed
+
         visible = []
         for message in session.messages:
             if message.get("role") not in {"user", "assistant"} or message.get("tool_calls"):
                 continue
-            content = str(message.get("content") or "").strip()
+            raw_content = str(message.get("content") or "")
+            content = (strip_kb_seed(raw_content) if message.get("role") == "user" else raw_content).strip()
             if content:
                 visible.append(f"{message['role']}: {content}")
         excerpt = "\n".join(visible[-8:])[-3000:]
@@ -825,28 +890,39 @@ def _slash_command_prompt(
 
 
 def _first_visible_turn(session: Session) -> tuple[str, str]:
+    from core.prompt_blocks import strip_kb_seed
+
     user_text = ""
     assistant_text = ""
     for message in session.messages:
         role = message.get("role")
-        content = str(message.get("content") or "").strip()
+        raw = str(message.get("content") or "")
+        content = (strip_kb_seed(raw) if role == "user" else raw).strip()
         if role == "user" and content and not user_text:
             user_text = content
-        elif role == "assistant" and content and not message.get("tool_calls") and not assistant_text:
+        elif role == "assistant" and content and not message.get("tool_calls") and not message.get("failed") and not assistant_text:
             assistant_text = content
         if user_text and assistant_text:
             break
     return user_text, assistant_text
 
 
+def _strip_markdown_for_title(text: str) -> str:
+    cleaned = re.sub(r"[*_`#]+", "", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
 def _fallback_title(text: str) -> str:
-    compact = re.sub(r"\s+", " ", text).strip()
+    from core.prompt_blocks import strip_kb_seed
+
+    compact = _strip_markdown_for_title(strip_kb_seed(text or ""))
     return compact[:30].rstrip("，。！？,.!?；;：:") or "新对话"
 
 
 def _clean_generated_title(text: str) -> str:
-    title = re.sub(r"\s+", " ", text).strip()
-    title = title.strip("`#*\"'“”‘’《》")
+    title = _strip_markdown_for_title(text or "")
+    title = title.strip("\"'“”‘’《》")
     title = re.sub(r"^(标题|会话标题)\s*[:：]\s*", "", title, flags=re.I)
     return title[:30].rstrip("，。！？,.!?；;：:")
 
@@ -1197,14 +1273,18 @@ def replay_stream(stream_id: str, request: Request, after_seq: int = 0) -> Strea
         cursor = max(cursor, int(header_cursor.strip()))
 
     def frames():
-        # P0-1: reconnecting inside the grace window must keep the run alive.
-        # While the pump is live this reader follows the rest of the run; if
-        # the timer already expired the token is cancelled and the run will
-        # stop at its next checkpoint, so the replay still drains and ends.
+        # P0-1 + Wave C1: reconnecting inside the grace window increments the
+        # active reader refcount, and disconnecting decrements it in `finally`
+        # so abandoned replay streams cannot pin a zombie run forever.
         live = get_live_pump(stream_id)
         if live is not None:
-            get_run_registry().note_reconnect(stream_id)
-            yield from live.tail(cursor)
+            registry = get_run_registry()
+            registry.note_reconnect(stream_id)
+            try:
+                yield from live.tail(cursor)
+            finally:
+                if not live.finished:
+                    registry.note_disconnect(stream_id)
             return
         for frame in store.replay(stream_id, cursor):
             yield encode_sse(
@@ -1415,15 +1495,6 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
         and config.get("memory", {}).get("enabled", True)
         and preferences.get("memory", {}).get("enabled", True)
     )
-    personalization = {"content": "", "references": []}
-    memory_injector = None
-    if memory_enabled:
-        # Memory injection moves to the before_turn lifecycle (AG-3.1) with a
-        # token budget; references are kept here for the personalization chip.
-        injector = MemoryInjector(workspace)
-        content, references = injector.retrieve(body.message)
-        personalization = {"content": content, "references": references}
-        memory_injector = injector
     # P1-16: register delegate_* before the schema snapshot is taken, otherwise
     # the browser still cannot reach the specialists even though the allowlist
     # lists them.
@@ -1464,29 +1535,23 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
     )
     run_id = str(uuid.uuid4())
     stream_id = str(uuid.uuid4())
-    # P1-17: a workspace-bound store persists frames, so a reconnect - even
-    # after the run ended or the server restarted - can still replay them.
+    # P1-17 + Wave C1: open the SSE stream immediately (<50ms) and emit run_started
+    # BEFORE running prune / MemoryInjector / prepare_turn (which may do embedding I/O).
     stream_store = get_stream_store(workspace)
-    # Retention replaces the old clear-on-finish, but it must never age out a
-    # run that is still producing: the log is that run's transport now.
-    stream_store.prune(exempt=live_stream_ids())
     emitter = StreamEmitter(stream_store, stream_id)
     preset_evidence_text = "\n".join([
         (web_evidence or {}).get("content", ""),
         # 续跑 ask_user：暂停前那半轮的检索结果也是本轮证据。
         paused_turn_evidence(session.messages) if resume_record else "",
     ])
-    turn = prepare_turn(
-        body.message,
-        workspace=workspace,
-        config=config,
-        document_ids=document_ids,
-        preferred_document_ids=preferred_document_ids,
-        preset_evidence=preset_evidence_text,
-    )
-    kb_seed = turn.kb_seed
-    response_guard = turn.response_guard
-    request_prompt = attach_concept_map_seed(request_prompt, turn.concept_map_seed)
+    if resume_record and initial_attribution is None:
+        # 续跑 ask_user 时继承暂停前半轮已检索到的来源，避免续跑回答丢来源卡片。
+        for msg in reversed(session.messages):
+            if msg.get("role") == "user":
+                break
+            if msg.get("role") == "assistant" and isinstance(msg.get("attribution"), dict):
+                initial_attribution = msg["attribution"]
+                break
 
     def event_stream():
         run_started_at = time.monotonic()
@@ -1496,6 +1561,33 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
             "chat_session_id": session.session_id,
             "provider": provider_name,
         })
+        stream_store.prune(exempt=live_stream_ids())
+        personalization = {"content": "", "references": []}
+        memory_injector = None
+        if memory_enabled:
+            injector = MemoryInjector(workspace)
+            mem_content, mem_references = injector.retrieve(body.message)
+            personalization = {"content": mem_content, "references": mem_references}
+            memory_injector = injector
+
+        if not resume_record and _wants_kb_seed(body.message, has_document_scope=bool(document_ids or preferred_document_ids)):
+            yield emitter.emit("status", {
+                "run_id": run_id,
+                "phase": "running",
+                "message": "正在查找你的资料",
+            })
+        turn = prepare_turn(
+            body.message,
+            workspace=workspace,
+            config=config,
+            document_ids=document_ids,
+            preferred_document_ids=preferred_document_ids,
+            preset_evidence=preset_evidence_text,
+        )
+        kb_seed = turn.kb_seed
+        response_guard = turn.response_guard
+        turn_request_prompt = attach_concept_map_seed(request_prompt, turn.concept_map_seed)
+
         latest_attribution = initial_attribution
         pending_artifacts: list[dict[str, Any]] = []
         persisted = False
@@ -1537,6 +1629,49 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                     "run_id": run_id,
                     "references": personalization["references"],
                 })
+            # Wave C1: unavailable 无索引快路径 (<0.5s)，避免无索引时空转 20s 才拒答。
+            if (
+                not resume_record
+                and turn.local_index_unavailable
+                and not document_ids
+                and _requires_local_evidence(
+                    body.message,
+                    has_document_scope=bool(document_ids or preferred_document_ids),
+                )
+                and not preset_evidence_text.strip()
+                and not body.web_research_id
+            ):
+                fast_reply = (
+                    "资料库中未找到直接依据：当前资料库尚未建立可检索索引（`unavailable`）。"
+                    "请先在「资料库」导入或同步学习资料后再基于资料提问，或明确要求使用通用知识回答。"
+                )
+                session.add_message("user", effective_message, attachments=sanitized_attachments or None)
+                session.add_message("assistant", fast_reply)
+                yield emitter.emit("message_delta", {"run_id": run_id, "content": fast_reply, "call_role": "finish"})
+                run_summary = {
+                    "artifact_id": f"run-summary-{uuid.uuid4().hex[:12]}",
+                    "type": "run_summary",
+                    "status": "completed",
+                    "total_elapsed": round(time.monotonic() - run_started_at, 3),
+                    "operations": [],
+                }
+                pending_artifacts.append(run_summary)
+                yield emitter.emit("chat_artifact", {"run_id": run_id, "artifact": run_summary})
+                if body.save:
+                    save_result = persist_session()
+                    if not save_result["ok"]:
+                        yield emitter.emit("run_failed", {
+                            "run_id": run_id,
+                            "error": {"code": "session_save_failed", "message": "The conversation could not be saved."},
+                        })
+                        return
+                yield emitter.emit("run_completed", {
+                    "run_id": run_id,
+                    "chat_session_id": session.session_id,
+                    "termination_reason": "final_answer",
+                })
+                return
+
             events = AgentService.run_stream(
                 session=session,
                 user_input=effective_message if not body.resume_interaction_id else body.message,
@@ -1545,7 +1680,7 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                 trace_writer=runtime.create_trace(session.session_id),
                 tools_schema=frozen_tools_schema,
                 allowed_tool_names=allowed_tool_names,
-                request_prompt=request_prompt,
+                request_prompt=turn_request_prompt,
                 kb_seed=kb_seed,
                 response_guard=response_guard,
                 memory_injector=memory_injector,
@@ -1652,7 +1787,7 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                 "artifact_id": f"run-summary-{uuid.uuid4().hex[:12]}",
                 "type": "run_summary",
                 "status": (
-                    "completed" if termination_reason == "final_answer"
+                    "completed" if termination_reason in {"final_answer", "paused"}
                     else ("stopped" if termination_reason == "cancelled" else "failed")
                 ),
                 "total_elapsed": round(time.monotonic() - run_started_at, 3),

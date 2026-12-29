@@ -99,8 +99,11 @@ class AgentService:
                 "api_key_env": api_key_env,
                 "base_url": cfg.get("base_url", ""),
                 "preset": preset,
-                # 有 key 或免 key 的本地服务（如 Ollama）视为已配置
-                "configured": bool(resolve_api_key(cfg)) or bool(cfg.get("keyless")),
+                # 有 key 视为已配置；免 key 的本地服务（如 Ollama/LMStudio/vLLM）须至少配好 1 个模型，
+                # 避免未安装/0 模型的本机占位模板被误标为“已配置”。
+                "configured": bool(resolve_api_key(cfg)) or (
+                    bool(cfg.get("keyless")) and bool(models or model_default)
+                ),
                 "is_default": name == default_provider,
             }
             if supports_embedding is not None:

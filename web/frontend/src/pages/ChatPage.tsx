@@ -32,7 +32,7 @@ import {} from "../lib/settingsIntent";
 import { useHandoffStore } from "../stores/handoffStore";
 import { isOcrCapableFile, MAX_CHAT_ATTACHMENTS, prepareChatAttachment } from "../lib/chatAttachments";
 import {
-  setAttachments, setHasUnsentDraft, setMentionDismissed, setMentionIndex, setMentionTab, setPaletteDismissed, setPaletteIndex,
+  clearSessionUnread, setAttachments, setHasUnsentDraft, setMentionDismissed, setMentionIndex, setMentionTab, setPaletteDismissed, setPaletteIndex,
   setReferences, setStopActiveRun, setWebOnce, setInlineError, useChatUiStore,
 } from "../stores/chatStore";
 import { notifyError, notifyInfo } from "../stores/noticeStore";
@@ -102,7 +102,9 @@ export function ChatPage() {
     messages,
     setMessages,
     reconcileSnapshot,
-    lastWireAt,
+    bumpEntryFence,
+    getEntryFence,
+    getLastWireAt,
     markWireActivity,
     status,
     setStatus,
@@ -188,17 +190,28 @@ export function ChatPage() {
   const mentionTab = useChatUiStore((state) => state.mentionTab);
   const mentionIndex = useChatUiStore((state) => state.mentionIndex);
   const mentionDismissed = useChatUiStore((state) => state.mentionDismissed);
-  const { ref: scrollRef, pinToBottom } = useStickyBottomScroll<HTMLDivElement>([messages, status]);
+  const { ref: scrollRef, pinToBottom, resetScrollerEpoch } = useStickyBottomScroll<HTMLDivElement>([messages, status]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   // P0-1: the run lives on the server now, so stopping it needs its stream id.
   const streamIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef(sessionId);
   const leaveChatRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      leaveChatRef.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     const defaultProvider = settingsRef.current?.default_provider || "";
+    const nextFence = justCreatedRef.current ? getEntryFence() : bumpEntryFence();
+    if (!justCreatedRef.current) resetScrollerEpoch();
+    if (sessionId) clearSessionUnread(sessionId);
     setDraft(initialDraft(sessionId));
     setError("");
     useUiStore.getState().setSourceContext(null);
@@ -220,7 +233,7 @@ export function ChatPage() {
     void api.session(sessionId)
       .then((session) => {
         if (cancelled) return;
-        reconcileSnapshot(session.messages, requestedAt, false);
+        reconcileSnapshot(session.messages, requestedAt, false, nextFence);
         setReferences([]);
         setSelectedProvider(resolveModelRef(sessionRef(session) || defaultProvider));
         const latestKnowledgeContext = session.messages
@@ -238,7 +251,7 @@ export function ChatPage() {
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [sessionId, setMessages, reconcileSnapshot, resolveModelRef]);
+  }, [sessionId, setMessages, reconcileSnapshot, bumpEntryFence, getEntryFence, resetScrollerEpoch, resolveModelRef]);
 
   useEffect(() => {
     const resolved = resolveModelRef(selectedProvider || settings?.default_provider || "");
@@ -287,7 +300,8 @@ export function ChatPage() {
     }
   }, [stashedDrafts, sessionId]);
 
-  // Alma uxCheckStreamLiveness: surface a gentle notice if no wire event arrives for 25s while streaming.
+  // Alma uxCheckStreamLiveness (Wave C1): poll ref-backed lastWireAt every 3s while streaming
+  // instead of re-rendering React state on every single SSE token.
   useEffect(() => {
     if (!sending) {
       setStreamSlow(false);
@@ -295,9 +309,12 @@ export function ChatPage() {
       return;
     }
     setStreamSlow(false);
-    const timer = window.setTimeout(() => setStreamSlow(true), 25_000);
-    return () => window.clearTimeout(timer);
-  }, [sending, lastWireAt]);
+    const timer = window.setInterval(() => {
+      const elapsed = Date.now() - getLastWireAt();
+      setStreamSlow(elapsed >= 25_000);
+    }, 3_000);
+    return () => window.clearInterval(timer);
+  }, [sending, getLastWireAt]);
 
   function stashOrPopDraft() {
     const trimmed = draft.trim();
@@ -373,6 +390,7 @@ export function ChatPage() {
     messages,
     setMessages,
     reconcileSnapshot,
+    getEntryFence,
     markWireActivity,
     onNaturalFinish: markNaturalFinishCooldown,
     status,
@@ -394,6 +412,7 @@ export function ChatPage() {
     streamIdRef,
     sessionIdRef,
     leaveChatRef,
+    mountedRef,
     startDocumentImport,
     documentImporting,
     openLibrarySetup,

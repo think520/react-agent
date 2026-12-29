@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.cancellation import RunCancelled
 from providers.errors import (
     ProviderConnectionError,
     ProviderError,
@@ -199,7 +200,7 @@ class GuardedProvider:
             yield from guard_stream(
                 self._provider.complete_stream(messages, tools=tools, **call_kwargs)
             )
-        except (ProviderError, ProviderTimeout, ProviderConnectionError):
+        except (RunCancelled, ProviderError, ProviderTimeout, ProviderConnectionError):
             raise
         except Exception as exc:
             raise ProviderError(f"Stream failed: {exc}") from exc

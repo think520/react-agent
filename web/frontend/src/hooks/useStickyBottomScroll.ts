@@ -29,6 +29,10 @@ export function useStickyBottomScroll<T extends HTMLElement>(deps: unknown[]) {
   const followingRef = useRef(true);
   const interactingRef = useRef(false);
   const pinnedRef = useRef(false);
+  // Alma PM-154: explicit user scroll-up intent immediately disengages follow before rAF can fight back.
+  const pinDisengagedRef = useRef(false);
+  const scrollerEpochRef = useRef(0);
+  const prevClientHeightRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const animBeginRef = useRef<number | null>(null);
   // `step` 需要排下一帧、也就是引用自己；React Compiler 的 lint 不允许函数里的前向自引用，
@@ -54,11 +58,22 @@ export function useStickyBottomScroll<T extends HTMLElement>(deps: unknown[]) {
 
   /** 用户发消息时调用：无条件回到跟随（下一帧生效）。 */
   const pinToBottom = useCallback(() => {
+    pinDisengagedRef.current = false;
     pinnedRef.current = true;
     followingRef.current = true;
     animBeginRef.current = null;
     schedule();
   }, [schedule]);
+
+  /** 切换会话时重置滚动纪元，避免上一会话的脱离状态污染新会话。 */
+  const resetScrollerEpoch = useCallback(() => {
+    scrollerEpochRef.current += 1;
+    pinDisengagedRef.current = false;
+    pinnedRef.current = false;
+    followingRef.current = true;
+    lastWrittenRef.current = null;
+    animBeginRef.current = null;
+  }, []);
 
   // 跟随引擎：唯一的写者 + 跟随判定都在这里。
   useEffect(() => {
@@ -150,7 +165,13 @@ export function useStickyBottomScroll<T extends HTMLElement>(deps: unknown[]) {
       refreshFollowRef.current?.();
       if (followingRef.current) schedule();
     };
-    const onWheel = () => {
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) {
+        // Explicit upward wheel immediately disengages sticky follow.
+        pinDisengagedRef.current = true;
+        pinnedRef.current = false;
+        followingRef.current = false;
+      }
       beginGesture();
       if (wheelTimer) clearTimeout(wheelTimer);
       wheelTimer = setTimeout(endGesture, WHEEL_RELEASE_MS);
@@ -165,7 +186,7 @@ export function useStickyBottomScroll<T extends HTMLElement>(deps: unknown[]) {
       // 用户已离开自动写入的位置；之后返回这里也应视为用户滚动。
       lastWrittenRef.current = null;
       pinnedRef.current = false;
-      // 用户自己滚回底部 → 继续跟随；滚上去 → 停下。
+      // 用户自己滚回底部 → 重新接管跟随；滚上去 → 停下。
       const nearBottom = shouldFollow({
         metrics: {
           scrollTop: element.scrollTop,
@@ -175,6 +196,7 @@ export function useStickyBottomScroll<T extends HTMLElement>(deps: unknown[]) {
         interacting: false,
         pinned: false,
       });
+      pinDisengagedRef.current = !nearBottom;
       followingRef.current = nearBottom;
       if (nearBottom) schedule();
     };
@@ -206,12 +228,16 @@ export function useStickyBottomScroll<T extends HTMLElement>(deps: unknown[]) {
     return () => observer.disconnect();
   }, [schedule]);
 
-  // 容器自身尺寸变化（窗口缩放等）→ 同上。
+  // 容器自身尺寸变化（窗口缩放、多行输入栏撑高导致视口收缩）→ 保持贴底。
   useEffect(() => {
     const element = scrollRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
+    prevClientHeightRef.current = element.clientHeight;
     const observer = new ResizeObserver(() => {
-      if (followingRef.current) schedule();
+      const nextHeight = element.clientHeight;
+      const shrunk = prevClientHeightRef.current !== null && nextHeight < prevClientHeightRef.current;
+      prevClientHeightRef.current = nextHeight;
+      if ((followingRef.current || shrunk) && !pinDisengagedRef.current) schedule();
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -224,5 +250,5 @@ export function useStickyBottomScroll<T extends HTMLElement>(deps: unknown[]) {
     rafRef.current = null;
   }, []);
 
-  return { ref: scrollRef, pinToBottom };
+  return { ref: scrollRef, pinToBottom, resetScrollerEpoch };
 }

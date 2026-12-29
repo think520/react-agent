@@ -16,6 +16,20 @@ export interface DocumentLinkSource {
   chunk_id?: string | null;
 }
 
+const READONLY_BINARY_EXT_RE = /\.(pdf|docx?|pptx?|png|jpe?g|webp|gif|svg)$/i;
+const EDITABLE_TEXT_EXT_RE = /\.(md|markdown|txt)$/i;
+const EDITABLE_DOCUMENT_KINDS = new Set(["md", "txt", "markdown", "course_document", "obsidian_note"]);
+
+export function isEditableDocument(doc: { kind?: string | null; source?: string | null; relative_path?: string | null; title?: string | null } | null | undefined): boolean {
+  if (!doc) return false;
+  const kind = (doc.kind || "").trim().toLowerCase();
+  if (!EDITABLE_DOCUMENT_KINDS.has(kind)) return false;
+  const pathCandidate = (doc.relative_path || doc.source || doc.title || "").trim();
+  if (READONLY_BINARY_EXT_RE.test(pathCandidate)) return false;
+  if (/\.[a-z0-9]+$/i.test(pathCandidate) && !EDITABLE_TEXT_EXT_RE.test(pathCandidate)) return false;
+  return true;
+}
+
 export function documentKindLabel(kind?: string | null): string {
   const normalized = (kind || "").trim().toUpperCase();
   if (!normalized) return "本地资料";

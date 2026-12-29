@@ -15,12 +15,19 @@ type Reference = NonNullable<ChatMessage["references"]>[number];
 
 type AssistantProps = Parameters<typeof AssistantMessage>[0];
 
+function hasInteractiveArtifact(message: ChatMessage): boolean {
+  return Boolean(message.artifacts?.some((artifact) => artifact.type !== "run_summary"));
+}
+
 const MemoUserMessage = memo(UserMessage);
-// renderArtifact 在**渲染期**调用、闭包里带着页面状态（如 busy），不能走 ref 稳定化（会读到上一帧的状态）。
-// 所以它照常每次变化，只让「真的有卡片」的消息跟着重渲染；纯文本消息忽略它。
+// Wave C1: run_summary 由 AssistantMessage 内部直接渲染、不走 renderArtifact；
+// 仅含 run_summary 的历史消息忽略 renderArtifact 与全局 sending 变化，杜绝流式期间全量历史重渲染。
 const MemoAssistantMessage = memo(AssistantMessage, (prev: AssistantProps, next: AssistantProps) => {
+  const interactive = hasInteractiveArtifact(next.message);
+  const needsSending = Boolean(next.isLatest || interactive || next.message.failed || next.message.stopped || next.message.pending);
   for (const key of Object.keys(next) as (keyof AssistantProps)[]) {
-    if (key === "renderArtifact" && !next.message.artifacts?.length) continue;
+    if (key === "renderArtifact" && !interactive) continue;
+    if (key === "sending" && !needsSending) continue;
     if (!Object.is(prev[key], next[key])) return false;
   }
   return true;

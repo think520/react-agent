@@ -22,7 +22,28 @@ def _unwrap(result: dict) -> dict:
     return unwrap_service_result(result)
 
 
-def _create_llm_provider(config: dict, provider_name: str):
+def _resolve_extraction_provider_ref(
+    config: dict,
+    requested_provider: str | None,
+) -> tuple[str, str | None]:
+    """Resolve provider/model for concept extraction honoring user preferences."""
+    from service.preference_service import PreferenceService
+    from web.backend.deps import parse_provider_ref
+
+    extraction_config = config.get("concept_extraction") or {}
+    default_name = get_default_provider_name(config)
+    pref_default = ""
+    try:
+        prefs = PreferenceService(default_name, []).get()
+        pref_default = str((prefs.get("ai") or {}).get("default_provider") or "").strip()
+    except Exception:
+        pref_default = ""
+    raw_ref = requested_provider or extraction_config.get("provider") or pref_default or default_name
+    provider_name, pref_model = parse_provider_ref(str(raw_ref or ""))
+    return provider_name or default_name, pref_model
+
+
+def _create_llm_provider(config: dict, provider_name: str, *, model: str | None = None):
     from providers.factory import ProviderFactory
 
     extraction_config = config.get("concept_extraction") or {}
@@ -32,12 +53,14 @@ def _create_llm_provider(config: dict, provider_name: str):
         raise APIError(
             503,
             "provider_unavailable",
-            f"Provider '{provider_name}' is not configured.",
+            f"未找到模型供应商「{provider_name}」，请前往「设置 → AI 与模型」检查默认模型配置。",
         )
     try:
         effective_provider = dict(provider_config)
         if extraction_config.get("model"):
             effective_provider["model"] = extraction_config["model"]
+        elif model:
+            effective_provider["model"] = model
         effective_agent = dict(config.get("agent", {}))
         effective_agent["temperature"] = float(extraction_config.get("temperature", 0.2))
         if extraction_config.get("timeout") is not None:
@@ -46,7 +69,11 @@ def _create_llm_provider(config: dict, provider_name: str):
             effective_agent["max_retries"] = extraction_config["max_retries"]
         return ProviderFactory.create(effective_provider, effective_agent)
     except Exception as exc:
-        raise APIError(503, "provider_unavailable", str(exc)) from exc
+        raise APIError(
+            503,
+            "provider_unavailable",
+            f"模型供应商「{provider_name}」暂不可用（请检查 API Key 与配置）：{exc}",
+        ) from exc
 
 
 # ------------------------------------------------------------------
@@ -278,10 +305,9 @@ def start_extraction(
     run = created["run"]
     if created["started"]:
         config = get_config()
-        extraction_config = config.get("concept_extraction") or {}
-        provider_name = body.provider or extraction_config.get("provider") or get_default_provider_name(config)
+        provider_name, model_name = _resolve_extraction_provider_ref(config, body.provider)
         try:
-            llm = _create_llm_provider(config, provider_name)
+            llm = _create_llm_provider(config, provider_name, model=model_name)
         except APIError as exc:
             svc.fail_extraction_run(run["run_id"], exc.message)
             raise
@@ -373,10 +399,9 @@ def start_batch_extraction(
 
     if queued:
         config = get_config()
-        extraction_config = config.get("concept_extraction") or {}
-        provider_name = body.provider or extraction_config.get("provider") or get_default_provider_name(config)
+        provider_name, model_name = _resolve_extraction_provider_ref(config, body.provider)
         try:
-            llm = _create_llm_provider(config, provider_name)
+            llm = _create_llm_provider(config, provider_name, model=model_name)
         except APIError as exc:
             for job in queued:
                 svc.fail_extraction_run(job["run_id"], exc.message)

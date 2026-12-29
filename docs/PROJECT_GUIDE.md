@@ -65,7 +65,7 @@ Web 第一屏应该是 AI 对话主页，而不是 dashboard。
 - 出题
 - 复习
 - 制定计划
-- 导出到 Obsidian
+- 记到笔记（Obsidian 双向写回与自动导出属后续规划，非当前 Web 首发主流程）
 
 ### 2.2 产品参考吸收原则
 
@@ -379,8 +379,8 @@ Memory：
 Bobodan 的长期知识分为三层，不能混为同一类记忆：
 
 1. 原始资料：用户上传或同步的事实来源，AI 只读。
-2. AI 整理 Wiki：从指定资料编译出的概念、实体和分析，明确标注 AI 整理并由用户确认写入。
-3. 个人学习知识库：用户长期使用后形成的掌握度、错题、学习轨迹、个人总结、稳定偏好和已确认长期知识。
+2. 已审查知识地图：从指定资料提取并经用户人工审查确认的概念与关系结构（旧 AI Wiki 生成与维护已于 2026-12-25 正式退役，见 `ROADMAP.md` §5；磁盘若留有旧 `wiki/` 仅只读保留，绝不参与检索或证据）。
+3. 个人学习知识库：用户长期使用后形成的掌握度、错题、学习轨迹、个人笔记、稳定偏好和已确认长期知识。
 
 Memory 与个人学习知识库共同沉淀：
 
@@ -412,11 +412,11 @@ Bobodan 已经完成“学习 Agent 引擎”“Web 产品化基础”“本地�
 | 模块 | 当前判断 | 说明 |
 |---|---|---|
 | Agent Runtime | 可用且测试充分 | ReAct、流式输出、工具调用、session、provider 已稳定运行 |
-| RAG v2 | 较成熟 | SQLite / FTS5 / Qdrant / hybrid / directory / grep 已具备完整检索骨架；中文检索使用规范化文本与 CJK 2-gram，检索管线按 workspace / 配置缓存；扫描页和图片文字尚不会被识别，需要提取完整性报告避免静默漏读 |
+| RAG v2 | 较成熟 | SQLite / FTS5 / Qdrant / hybrid / directory / grep 已具备完整检索骨架；中文检索使用规范化文本与 CJK 2-gram，检索管线按 workspace / 配置缓存；扫描页与手写照片已支持经显式确认门禁（HTTP 409）调用 DeepSeek OCR / 视觉模型按需识别，本地提取报告仍完整暴露零文本页防静默漏读 |
 | Quiz / Learning | Web 闭环可用 | 支持范围出题、错题误区变式、精确题目会话、题内问 AI、练习恢复、批改、SM-2 复习和 Review 聚合 |
 | Memory | P5F.1 完成 | 全局 / 资料库双层 SQLite、确定性学习事件、候选确认、显式记忆卡、旧记忆迁移、Markdown 导出和请求级个性化已落地；旧 Markdown 仅供只读预览 / 导入，不再由正常运行时读写或注入 Prompt |
-| Service Layer | 产品化基础完成 | CLI / Web 共用 runtime、config 与 service；统一成功 / 错误信封和结构化错误码已落地 |
-| FastAPI | P5F.1 完成 | 已有稳定错误结构、流式事件、资料库隔离、Wiki / 联网证据、个人知识 CRUD、候选确认、阅读进度、旧记忆迁移和 Chat 记忆确认 API |
+| Service Layer | 产品化基础完成 | 桌面 Web 与 `agent.py library` 管理子命令共用 runtime、config 与 service；统一成功 / 错误信封和结构化错误码已落地 |
+| FastAPI | P5F.1 完成 | 已有稳定错误结构、流式事件、资料库隔离、联网证据、个人知识 CRUD、候选确认、阅读进度、旧记忆迁移和 Chat 记忆确认 API（旧 `/wiki/*` 路由已随 2026-12-25 瘦身退役） |
 | Web UI | P5E.6 完成 | Chat、Library、Practice、Review、设置中心、个人知识管理、历史整理、成本控制和知识地图界面已落地；主页面使用路由级懒加载和应用级错误边界，桌面发布壳尚未实现 |
 | 测试 | 全栈回归已建立 | Python、前端 lint、TypeScript 构建与 Vitest 均有回归命令；本轮最终数量以提交前验证结果为准，不在指南中固化易过期计数 |
 
@@ -439,13 +439,10 @@ P5D 已补齐：
 - Chat → Practice → Review 的完整学习闭环，以及不离开当前题目的轻量问 AI 抽屉。
 - 生成题按本轮返回的题目 ID 精确创建练习，避免旧题混入当前会话。
 
-P5E 已补齐：
+P5E 历史能力与退役说明（2026-12-25 `f53d7c2`）：
 
-- 从 Chat、资料页或已有 Wiki 主题发起生成 / 更新计划，支持当前范围、指定资料与课程范围。
-- 计划阶段只保存新增、更新、合并、冲突和跳过草稿；用户确认前不写 Wiki。
-- 确认后生成概念页 / 实体页、双向相关概念链接和原文定位，并重新同步 Wiki 索引。
-- 写入前创建检查点，支持用户撤销；写入中途失败会自动恢复，不留下部分更新。
-- 无指定范围的检索先使用 Wiki 理解结构，再以原始学习资料作为事实证据，并明确标记 AI 整理内容。
+- 原 P5E 的 AI Wiki 生成/更新计划与 `/wiki/*` 路由已正式退役并从代码库移除；概念提取迁入 `graph/extractor.py` 服务于知识地图，AI 文件整理独立收口在 `service/library_files.py`（提议 → 预览 → 确认 → 执行 → 一键撤销）。
+- 磁盘上若遗留旧 `wiki/` 目录，仅只读保留且从检索/出题证据彻底排除。
 
 P5E.3 已补齐：
 
@@ -471,10 +468,10 @@ P5F.1 已补齐：
 
 当前仍待解决：
 
-- PDF、DOCX 和 PPTX 只能读取已有文本层；扫描页、图片文字和零 chunk 资料已支持提取状态报告与阅读器显式提示（`W3-READER-01`），PDF 四级降级链（`W2-G5`）按真实样本需求暂缓。
+- 本地默认解析 PDF、DOCX 和 PPTX 的文本层；扫描件、含图资料及手写照片已支持经界面显式确认门禁（HTTP 409）调用 DeepSeek OCR / 视觉模型识别（不在导入/同步阶段静默上传，安装包不内置本地离线 OCR 模型权重）。
 - 发布许可证、第三方声明和隐私说明已存在；SBOM、安装包校验、字体分发条款和最终依赖许可证仍需在桌面发布前统一验收。
 - FastAPI 静态托管和 `python agent.py web` 单进程 Web 已实现；PyInstaller sidecar、Electron 安装包、升级和卸载契约尚未实现。
-- MCP / specialist 不进入首发 Workbench；只有请求级 ToolContext 和发布安全边界稳定后才重新评估。
+- MCP / specialist 不进入首发 Workbench（`mcp` 拆为可选依赖）；只有请求级 ToolContext 和发布安全边界稳定后才重新评估。
 
 ### 3.3.1 2026-07-26 审查整改边界
 
@@ -486,7 +483,7 @@ P5F.1 已补齐：
 | RAG | `knowledge.db` 是唯一检索入口；`rag_index*.json` 不读取、不更新、不作为 fallback。缺少 SQLite 索引时明确返回 `unavailable` |
 | Knowledge Map | `concept_graph.db` 只保存用户审查后的概念、关系和证据；旧 `graph_store.json` 不参与回答，设置页仅惰性检测并提供迁移预览 |
 | Legacy graph migration | Concept / 语义关系进入候选审查；Memory 永不进入概念图谱，可作为个人知识导入候选；可能重复只提示不自动丢弃；成功校验后才归档旧 JSON 并记录 SHA-256 与迁移时间 |
-| Wiki | 旧 `WikiCompiler` 和 `wiki_ingest` 入口退役；保留 workflow / orchestration 作为高级维护、历史整理、lint 和状态查看，不把 Wiki 页面当作 RAG 证据。完整边界（四问）见 [`ROADMAP.md`](ROADMAP.md) §5「D-WIKI」（2026-11-11 拍板） |
+| Wiki | 旧 `wiki/` 包与 `/wiki/*` 路由已于 2026-12-25 彻底退役（`f53d7c2`）；概念提取迁至 `graph/extractor.py`，文件整理迁至 `service/library_files.py`，磁盘历史 `wiki/` 只读保留且绝不进入 RAG 证据（见 [`ROADMAP.md`](ROADMAP.md) §5） |
 | Provider | Provider 暴露完整同步 / 流式契约，并使用 `ProviderTimeout`、`ProviderConnectionError`、`ProviderConfigError` 等类型化错误；factory 使用注册表装配 |
 | Service | Service 共用 `service/_result.py` 返回 `ok/code/error` 结构，Web 错误适配按 code 映射状态码，不再依赖错误文案字符串 |
 | Learning | 复习调度升级为带 `ease_factor`、`interval_days` 的保守 SM-2；错题重练把原题与用户错误答案交给生成器，产出针对同一误区的不同问法 |
@@ -509,20 +506,20 @@ P5F.1 已补齐：
 
 ### 4.1 Windows 桌面版（原 P5G.2）
 
-1. 采用 OpenHanako 式 `Electron + React + Python FastAPI sidecar`，不重写现有 Python service、RAG、Wiki 和学习逻辑。
+1. 采用 OpenHanako 式 `Electron + React + Python FastAPI sidecar`，不重写现有 Python service、RAG、知识地图和学习逻辑。
 2. PyInstaller 使用 `onedir` 构建 `bobodan-server.exe`；Electron 负责单实例、窗口、文件夹选择、外部链接、sidecar 生命周期和崩溃提示。
 3. Electron 等待 `/api/health` 成功后进入主界面，退出应用时终止 sidecar；端口冲突和启动失败必须有可操作恢复入口。
 4. 启用 `contextIsolation`，禁用 renderer Node.js 权限，只通过白名单 preload IPC 暴露桌面能力。
-5. Provider 密钥真相源是 `~/.bobodan/provider.json`（P5G.4 建立，web / CLI / Electron 共享）；Electron 可选用 `safeStorage` 把密钥升级为系统加密后作为进程环境注入 sidecar，不强制。密钥不得出现在 HTTP 响应、URL、日志、资料库或安装目录。
+5. Provider 密钥真相源是 `~/.bobodan/provider.json`（P5G.4 建立，桌面端与本地 Web 共享）；Electron 可选用 `safeStorage` 把密钥升级为系统加密后作为进程环境注入 sidecar，不强制。密钥不得出现在 HTTP 响应、URL、日志、资料库或安装目录。
 6. electron-builder 生成 Windows x64 NSIS 安装包 `Bobodan-Setup-x64.exe`，同时发布 `SHA256SUMS.txt`、SBOM 和第三方许可清单。
-7. GitHub Actions 在干净 Windows runner 上构建并执行安装包启动测试。首版不内置 OCR、Embedding、本地大模型、离线模型包或自动更新。
+7. GitHub Actions 在干净 Windows runner 上构建并执行安装包启动测试。安装包不内置本地离线 OCR 模型、Embedding 模型、本地大模型或自动更新（按需 OCR 经用户确认走云端 DeepSeek OCR / 视觉模型）。
 
 ### 4.2 总体验收（原 P5G 总体验收）
 
 - 混合文本 / 扫描 PDF、含表格或图片的 DOCX、含图片或无文字页的 PPTX 都能产生准确、可理解的提取报告。
-- 零 chunk 文档仍显示在 Library，并从 RAG、Practice 和 Wiki 安全排除。
+- 零 chunk 文档仍显示在 Library，并从 RAG 与 Practice 安全排除。
 - 无 Ollama、Embedding、Python 和 Node.js 的干净 Windows x64 环境可以安装并启动 Bobodan。
-- FastAPI 静态托管、SPA 深链接、SSE Chat、Practice、Review 和 Wiki 在生产模式通过。
+- FastAPI 静态托管、SPA 深链接、SSE Chat、Practice、Review、Knowledge Map、Notes 和 Library 在生产模式通过。
 - Electron 覆盖端口冲突、sidecar 失败或崩溃、重复启动、正常退出和用户数据目录隔离。
 - API Key 不写入资料库、日志、URL、HTTP 响应或安装目录。
 - CI 通过 Python、Vitest、TypeScript、生产构建、Playwright、PyInstaller、Electron smoke test、许可证审计、SBOM 和 SHA256 检查。
@@ -545,7 +542,7 @@ P5F.1 已补齐：
 - 模拟考试、限时训练、复杂题型和完整能力模型。
 - 多用户 SaaS、跨设备同步、移动端原生 App。
 - 主题 / 封面画廊、插件市场、角色卡市场、班级协作、排行榜或社交分享。
-- OCR 引擎、OCR 模型、Embedding 模型、本地大模型和离线模型安装包。
+- 本地离线内置 OCR 引擎、OCR 模型权重、Embedding 模型、本地大模型和离线模型安装包（按需云端 DeepSeek OCR / 视觉识字已作为显式确认能力提供）。
 - macOS / Linux 安装包、代码签名和自动更新；这些在 Windows 无签名 Prerelease 稳定后再评估。
 
 ## 5. 练习系统产品决策
@@ -821,10 +818,10 @@ Web MVP 一级导航只开放 Chat、Practice、Review、Library；Today 复用 
 
 第一版创建练习时提供轻量参数，不做复杂组卷后台。
 
-题量：
+题量（当前前端实现与 `PracticePage.tsx` 对齐）：
 
 ```text
-[5题] [10题] [15题]
+[2题] [5题] [10题]
 ```
 
 - 默认：5 题。
@@ -1106,7 +1103,7 @@ P5C-P5G 的历史顺序已归档到 [`archive/PROJECT_GUIDE_PHASES_P5.md`](archi
 - 今日复习。
 - 学习进度。
 - 基于个人学习知识库的个性化讲解、出题和复习。
-- Obsidian 导入 / 导出。
+- 本地目录 / Obsidian Vault 导入与 Markdown 单篇导出（Obsidian 双向写回属后续规划，不列入首版一等主流程）。
 
 ### 二等功能
 
@@ -1143,7 +1140,7 @@ P5C-P5G 的历史顺序已归档到 [`archive/PROJECT_GUIDE_PHASES_P5.md`](archi
 
 ```text
 UI Layer
-  CLI / React Web UI
+  React Web UI（旧 CLI REPL 已于 2026-12-25 退役）
 
 Web Protocol Layer
   FastAPI routers / Pydantic DTO / event adapter
@@ -1162,10 +1159,10 @@ Agent Runtime Layer
   core / providers / session / event stream
 
 Tool & Extension Layer
-  tools / skills / MCP
+  tools / skills（MCP 为可选依赖，非 Web 首发运行时）
 
 Knowledge Layer
-  rag / graph / wiki / knowledge
+  rag / graph / knowledge
 
 Learning Layer
   quiz / learning / review / mastery

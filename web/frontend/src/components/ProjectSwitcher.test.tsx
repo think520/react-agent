@@ -157,7 +157,7 @@ describe("AppShell project switch guards & cross-page reset", () => {
     fireEvent.click(screen.getByRole("option", { name: /操作系统/ }));
 
     expect(await screen.findByText("切换到「操作系统」？")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "留在当前项目" }));
+    fireEvent.click(screen.getByRole("button", { name: "留在当前资料库" }));
 
     await waitFor(() => expect(screen.queryByText("切换到「操作系统」？")).toBeNull());
     expect(activateCalls).toEqual([]);

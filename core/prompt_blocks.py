@@ -96,6 +96,36 @@ def attach_kb_seed(message: str, block: str) -> str:
     return f"{message}{separator}{block}"
 
 
+def strip_kb_seed(message: str) -> str:
+    """从历史旧会话的 user.content 中只读剥离末尾的 `[Knowledge Base Context]` 块。"""
+    if not message or KB_CONTEXT_HEADER not in message:
+        return message
+    idx = message.find(f"\n\n{KB_CONTEXT_HEADER}")
+    if idx != -1:
+        return message[:idx].rstrip()
+    idx = message.find(f"\n{KB_CONTEXT_HEADER}")
+    if idx != -1:
+        return message[:idx].rstrip()
+    if message.startswith(KB_CONTEXT_HEADER):
+        return ""
+    return message
+
+
+def extract_kb_seed(text: str) -> str:
+    """从 user.turn_context 或历史 user.content 中提取纯净的 `[Knowledge Base Context]` 块。"""
+    if not text or KB_CONTEXT_HEADER not in text:
+        return ""
+    start = text.find(KB_CONTEXT_HEADER)
+    segment = text[start:]
+    # 截断在任何后续块边界（如 </bobodan_turn_context> 或 [Reviewed Concept Map Context]）之前。
+    end = len(segment)
+    for marker in (TURN_CONTEXT_END, CONCEPT_MAP_CONTEXT_HEADER, "<!-- bobodan:"):
+        pos = segment.find(marker, len(KB_CONTEXT_HEADER))
+        if pos != -1 and pos < end:
+            end = pos
+    return segment[:end].strip()
+
+
 CONCEPT_MAP_CONTEXT_HEADER = "[Reviewed Concept Map Context]"
 
 CONCEPT_MAP_SEED_NOTE = (

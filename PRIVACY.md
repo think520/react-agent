@@ -16,6 +16,7 @@ Bobodan（波波蛋）是本地优先的个人学习助手。本文档说明你�
 | 个人知识、学习事件、候选 | `~/.bobodan/personal-knowledge.db` + 资料库 `.bobodan/bobodan.db` | 长期学习真相源；`BOBODAN_HOME` 可覆盖用户级目录 |
 | 手写笔记原图附件 | 资料库 `.bobodan/note_assets/` 或 `~/.bobodan/note_assets/` | 随个人笔记私有留存，用于看图复核与回看对照；删除笔记时同步清理，不混入教材原文 |
 | 会话历史 | `.session/` | 本地会话记录 |
+| 流式事件与运行轨迹 | 资料库 `.bobodan/events.db` 与 `.bobodan/traces/` | 用于 SSE 断线重放与本地排错轨迹，仅存于本机，不自动外发且随清理/备份策略管理 |
 | 偏好设置 | `~/.bobodan/preferences.json`（`BOBODAN_HOME` 可覆盖） | 用户级配置；桌面版与本地 Web 共用 |
 | 用量与成本账本 | `~/.bobodan/usage.db` | 只记请求数、Token 与模型，不记提示词正文 |
 | 网页证据快照 | 资料库 `research.db` | 你确认后保存的网页快照 |

@@ -15,7 +15,10 @@ import { looksLikeSettingsChange } from "../../lib/settingsIntent";
 import { notifyError } from "../../stores/noticeStore";
 import { useUiStore } from "../../stores/uiStore";
 import { useHandoffStore } from "../../stores/handoffStore";
-import { setSending, setWebOnce, setPaletteDismissed, setMentionDismissed, setReferences, setAttachments, setInlineError, setWebSelections, setPracticeStarting } from "../../stores/chatStore";
+import {
+  markSessionStreaming, markSessionUnread, sessionStreamKey,
+  setSending, setWebOnce, setPaletteDismissed, setMentionDismissed, setReferences, setAttachments, setInlineError, setWebSelections, setPracticeStarting,
+} from "../../stores/chatStore";
 import type { ChatStreamEvent } from "../../lib/api";
 import type { NavigateFunction } from "react-router-dom";
 import type {
@@ -29,7 +32,8 @@ import type { AppOutletContext } from "../../components/shell/types";
 export interface ChatActionContext {
   messages: ChatMessage[];
   setMessages: (next: ChatMessage[] | ((current: ChatMessage[]) => ChatMessage[])) => void;
-  reconcileSnapshot: (snapshot: ChatMessage[], requestedAt: number, sending?: boolean) => void;
+  reconcileSnapshot: (snapshot: ChatMessage[], requestedAt: number, sending?: boolean, entryFence?: number) => void;
+  getEntryFence: () => number;
   markWireActivity: () => void;
   onNaturalFinish?: () => void;
   status: string;
@@ -51,6 +55,7 @@ export interface ChatActionContext {
   streamIdRef: { current: string | null };
   sessionIdRef: { current: string | undefined };
   leaveChatRef: { current: boolean };
+  mountedRef: { current: boolean };
   startDocumentImport: AppOutletContext["startDocumentImport"];
   documentImporting: boolean;
   openLibrarySetup: AppOutletContext["openLibrarySetup"];
@@ -81,6 +86,7 @@ export function createChatActions(ctx: ChatActionContext) {
     messages,
     setMessages,
     reconcileSnapshot,
+    getEntryFence,
     markWireActivity,
     onNaturalFinish,
     setStatus,
@@ -96,6 +102,7 @@ export function createChatActions(ctx: ChatActionContext) {
     streamIdRef,
     sessionIdRef,
     leaveChatRef,
+    mountedRef,
     openLibrarySetup,
     resolveModelRef,
     sessionRef,
@@ -208,6 +215,12 @@ export function createChatActions(ctx: ChatActionContext) {
     // 用户刚才那一轮的历史就再也接不上了。
     const targetSessionId = sessionId || sessionIdRef.current || undefined;
     let nextSessionId = targetSessionId;
+    const runFence = getEntryFence();
+    const runLibraryId = activeLibrary.library_id;
+    let activeKey = sessionStreamKey(runLibraryId, targetSessionId);
+    markSessionStreaming(activeKey, true);
+    const isStillActiveView = () => mountedRef.current && getEntryFence() === runFence && !leaveChatRef.current;
+
     const controller = new AbortController();
     abortRef.current = controller;
     try {
@@ -223,36 +236,72 @@ export function createChatActions(ctx: ChatActionContext) {
         webResearchId,
         strictDocumentScope,
         retryFailed,
-        onStreamId: (id) => { streamIdRef.current = id; },
-      }, (streamEvent) => handleStreamEvent(streamEvent, {
-        onRunStarted: (chatSessionId) => {
-          nextSessionId = chatSessionId;
-          sessionIdRef.current = chatSessionId;
+        onStreamId: (id) => {
+          if (isStillActiveView()) streamIdRef.current = id;
         },
-        getSessionId: () => nextSessionId,
-        onKnowledgeContext: receiveKnowledgeContext,
-      }), controller.signal);
-      settleLastMessage();
-      onNaturalFinish?.();
-      setStatus("");
+      }, (streamEvent) => {
+        if (streamEvent.event === "run_started" && streamEvent.data.chat_session_id) {
+          const assigned = streamEvent.data.chat_session_id;
+          nextSessionId = assigned;
+          const nextKey = sessionStreamKey(runLibraryId, assigned);
+          if (nextKey !== activeKey) {
+            markSessionStreaming(activeKey, false);
+            activeKey = nextKey;
+            markSessionStreaming(activeKey, true);
+          }
+          if (isStillActiveView()) sessionIdRef.current = assigned;
+        }
+        // Wave C1: if the user switched sessions or left Chat mid-stream, never cross-write
+        // tokens into the newly opened session; keep draining quietly until completion.
+        if (!isStillActiveView()) return;
+        handleStreamEvent(streamEvent, {
+          onRunStarted: (chatSessionId) => {
+            nextSessionId = chatSessionId;
+            sessionIdRef.current = chatSessionId;
+          },
+          getSessionId: () => nextSessionId,
+          onKnowledgeContext: receiveKnowledgeContext,
+        });
+      }, controller.signal);
+      if (isStillActiveView()) {
+        settleLastMessage();
+        onNaturalFinish?.();
+        setStatus("");
+      } else if (nextSessionId) {
+        markSessionUnread(nextSessionId);
+      }
       await refreshSessions();
       if (nextSessionId) {
         void api.generateSessionTitle(nextSessionId).then(refreshSessions).catch(() => undefined);
       }
-      if (!sessionId && nextSessionId && !leaveChatRef.current) navigate(`/chat/${nextSessionId}`, { replace: true, state: { chatSessionJustCreated: true } });
+      if (!sessionId && nextSessionId && isStillActiveView()) {
+        navigate(`/chat/${nextSessionId}`, { replace: true, state: { chatSessionJustCreated: true } });
+      }
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === "AbortError") {
-        setStatus("");
-        settleLastMessage(false, true);
+        if (isStillActiveView()) {
+          setStatus("");
+          settleLastMessage(false, true);
+        }
         return;
       }
-      setInlineError(toErrorMessage(reason, "本轮回答失败，请重新发送。"));
-      setStatus("");
-      settleLastMessage(true);
+      if (isStillActiveView()) {
+        const fallbackMsg = toErrorMessage(reason, "本轮回答失败，请重新发送。");
+        setInlineError(
+          /provider_unavailable|unavailable|not configured|api.?key/i.test(fallbackMsg)
+            ? "当前模型暂不可用或尚未填写 API Key，请点击左下角齿轮前往「设置 → AI 与模型」配置后重试。"
+            : fallbackMsg,
+        );
+        setStatus("");
+        settleLastMessage(true);
+      }
     } finally {
-      abortRef.current = null;
-      streamIdRef.current = null;
-      setSending(false);
+      markSessionStreaming(activeKey, false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        streamIdRef.current = null;
+        setSending(false);
+      }
     }
   }
 
@@ -461,9 +510,16 @@ export function createChatActions(ctx: ChatActionContext) {
     // 同 skipInteraction：卡片可能在会话 state 落定前就被操作。
     const activeSessionId = sessionId || sessionIdRef.current || "";
     if (!activeSessionId) return;
+    const runFence = getEntryFence();
+    const runLibraryId = activeLibrary?.library_id || null;
+    const activeKey = sessionStreamKey(runLibraryId, activeSessionId);
+    markSessionStreaming(activeKey, true);
+    const isStillActiveView = () => mountedRef.current && getEntryFence() === runFence && !leaveChatRef.current;
+
     const controller = new AbortController();
     abortRef.current = controller;
     streamIdRef.current = null;
+    setSending(true);
     // Decision B: the continuation is a new assistant message, not a user
     // bubble -- the answers are carried as the paused tool call's result.
     setMessages((current) => [...current, { role: "assistant", content: "", pending: true }]);
@@ -478,26 +534,43 @@ export function createChatActions(ctx: ChatActionContext) {
         references: [],
         strictDocumentScope,
         resumeInteractionId: interactionId,
-        onStreamId: (id) => { streamIdRef.current = id; },
-      }, (streamEvent) => handleStreamEvent(streamEvent, {
-        getSessionId: () => activeSessionId,
-      }), controller.signal);
-      settleLastMessage();
-      onNaturalFinish?.();
-      setStatus("");
-      await refreshChatSession(activeSessionId);
+        onStreamId: (id) => {
+          if (isStillActiveView()) streamIdRef.current = id;
+        },
+      }, (streamEvent) => {
+        if (!isStillActiveView()) return;
+        handleStreamEvent(streamEvent, {
+          getSessionId: () => activeSessionId,
+        });
+      }, controller.signal);
+      if (isStillActiveView()) {
+        settleLastMessage();
+        onNaturalFinish?.();
+        setStatus("");
+        await refreshChatSession(activeSessionId);
+      } else {
+        markSessionUnread(activeSessionId);
+        await refreshSessions();
+      }
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === "AbortError") {
-        setStatus("");
-        settleLastMessage(false, true);
+        if (isStillActiveView()) {
+          setStatus("");
+          settleLastMessage(false, true);
+        }
         return;
       }
-      setInlineError(toErrorMessage(reason, "继续回答失败，请重新发送。"));
-      settleLastMessage(true);
+      if (isStillActiveView()) {
+        setInlineError(toErrorMessage(reason, "继续回答失败，请重新发送。"));
+        settleLastMessage(true);
+      }
     } finally {
-      abortRef.current = null;
-      streamIdRef.current = null;
-      setSending(false);
+      markSessionStreaming(activeKey, false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        streamIdRef.current = null;
+        setSending(false);
+      }
     }
   }
 

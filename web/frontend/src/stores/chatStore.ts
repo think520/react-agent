@@ -11,9 +11,14 @@ import type { MentionTab } from "../lib/mention";
 import type { ChatAttachment, ChatReference } from "../types";
 
 const emptySelections: Record<string, string[]> = {};
+const emptyFlags: Record<string, boolean> = {};
 
 export interface ChatUiState {
   sending: boolean;
+  /** Keyed by `${libraryId}:${sessionId}` for background/parallel streams. */
+  streamingSessionKeys: Record<string, boolean>;
+  /** Sessions whose background run completed while the user was viewing elsewhere. */
+  unreadSessionIds: Record<string, boolean>;
   hasUnsentDraft: boolean;
   stopActiveRun: (() => void) | null;
   practiceStarting: string;
@@ -31,6 +36,8 @@ export interface ChatUiState {
 
 const initialState: ChatUiState = {
   sending: false,
+  streamingSessionKeys: emptyFlags,
+  unreadSessionIds: emptyFlags,
   hasUnsentDraft: false,
   stopActiveRun: null,
   practiceStarting: "",
@@ -51,6 +58,38 @@ export const useChatUiStore = create<ChatUiState>(() => ({ ...initialState }));
 /** 重置（会话切换 / 测试用）：只重置 UI 字段，不清其他 store。 */
 export function resetChatUiState() {
   useChatUiStore.setState({ ...initialState });
+}
+
+export function sessionStreamKey(libraryId: string | null | undefined, sessionId: string | null | undefined): string {
+  return `${libraryId || "default"}:${sessionId || "new"}`;
+}
+
+export function markSessionStreaming(key: string, active: boolean) {
+  useChatUiStore.setState((state) => {
+    const next = { ...state.streamingSessionKeys };
+    if (active) next[key] = true;
+    else delete next[key];
+    return { streamingSessionKeys: next };
+  });
+}
+
+export function markSessionUnread(sessionId: string) {
+  if (!sessionId) return;
+  useChatUiStore.setState((state) => (
+    state.unreadSessionIds[sessionId]
+      ? state
+      : { unreadSessionIds: { ...state.unreadSessionIds, [sessionId]: true } }
+  ));
+}
+
+export function clearSessionUnread(sessionId: string | null | undefined) {
+  if (!sessionId) return;
+  useChatUiStore.setState((state) => {
+    if (!state.unreadSessionIds[sessionId]) return state;
+    const next = { ...state.unreadSessionIds };
+    delete next[sessionId];
+    return { unreadSessionIds: next };
+  });
 }
 
 type Updater<T> = T | ((current: T) => T);

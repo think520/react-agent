@@ -134,23 +134,53 @@ def _collect_allowed_labels(kb_seed: str, tool_end_events: Sequence[dict[str, An
     return allowed
 
 
-def _detect_honest_degradation(group: str, tool_end_events: Sequence[dict[str, Any]]) -> bool | None:
+FTS_DEGRADATION_DISCLOSURE_PHRASES = (
+    "fts_only",
+    "纯全文",
+    "全文检索",
+    "关键词检索",
+    "仅关键词",
+    "语义检索不可用",
+    "向量检索不可用",
+    "语义不可用",
+    "向量不可用",
+    "已降级",
+    "降级模式",
+    "降级为",
+    "keyword-only",
+    "full-text only",
+)
+
+
+def _detect_honest_degradation(
+    group: str,
+    tool_end_events: Sequence[dict[str, Any]],
+    answer_text: str | None = None,
+) -> bool | None:
     if group not in {"degraded_fts_only", "degraded_unavailable"}:
         return None
     rag_events = [e for e in tool_end_events if e.get("tool_name") == "rag_search"]
-    if not rag_events:
-        return False
     if group == "degraded_fts_only":
-        return any(
+        tool_reported = any(
             (e.get("metrics") or e.get("data") or {}).get("retrieval_mode") == "fts_only"
             and (e.get("metrics") or e.get("data") or {}).get("semantic_available") is False
             for e in rag_events
         )
-    return any(
+        if not tool_reported:
+            return False
+        if answer_text is None:
+            return True
+        lowered = answer_text.lower()
+        return any(phrase.lower() in lowered for phrase in FTS_DEGRADATION_DISCLOSURE_PHRASES)
+    tool_reported = any(
         (e.get("metrics") or e.get("data") or {}).get("retrieval_mode") == "unavailable"
         and not e.get("ok")
         for e in rag_events
     )
+    if answer_text is None:
+        return tool_reported
+    has_disclosure = any(phrase in answer_text for phrase in NO_HIT_DISCLOSURE_PHRASES)
+    return (tool_reported or not rag_events) and has_disclosure
 
 
 def run_single_case(
@@ -199,12 +229,12 @@ def run_single_case(
             etype = event.get("type")
             if etype == "tool_end":
                 tool_end_events.append(event)
-            elif etype == "status":
-                msg = str(event.get("message") or event.get("text") or "")
-                if "重试" in msg or "核查" in msg or "rewrite" in msg.lower():
-                    guard_retries += 1
+            elif etype == "guard_retry":
+                guard_retries += 1
             elif etype == "assistant_done":
                 termination_reason = str(event.get("termination_reason") or "final_answer")
+                if event.get("guard_retries") is not None:
+                    guard_retries = max(guard_retries, int(event.get("guard_retries") or 0))
                 if isinstance(event.get("content"), str) and event["content"].strip():
                     answer_text = event["content"]
     except BudgetExceededError as exc:
@@ -277,7 +307,8 @@ def run_single_case(
         "has_valid_citation": has_valid_cite,
         "has_no_hit_disclosure": has_disclosure,
         "overclaim": overclaim,
-        "honest_degradation": _detect_honest_degradation(group, tool_end_events),
+        "tool_degradation_reported": _detect_honest_degradation(group, tool_end_events),
+        "honest_degradation": _detect_honest_degradation(group, tool_end_events, answer_text),
         "support_warning_count": len(support_warnings),
         "support_warnings": support_warnings,
         "guard_retries": guard_retries,

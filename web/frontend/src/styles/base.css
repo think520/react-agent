@@ -3,8 +3,25 @@
 * { box-sizing: border-box; letter-spacing: 0; }
 html, body, #root { width: 100%; height: 100%; }
 body { margin: 0; overflow: hidden; background: var(--paper); }
-[data-reading-font="jin-kai"] { --font-reading: "TsangerJinKai02", "Noto Serif SC", "Source Han Serif SC", serif; }
-[data-reading-font="noto-serif"] { --font-reading: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif; }
+[data-reading-font="lxgw-wenkai"] {
+  --font-reading: "LXGW WenKai", "Noto Serif SC", "Source Han Serif SC", serif;
+  --font-article: "LXGW WenKai", "Noto Serif SC", "Source Han Serif SC", serif;
+}
+[data-reading-font="custom"] {
+  font-synthesis: weight;
+}
+[data-reading-font="jin-kai"] {
+  --font-reading: "TsangerJinKai02", "Noto Serif SC", "Source Han Serif SC", serif;
+  --font-article: "TsangerJinKai02", "Noto Serif SC", "Source Han Serif SC", serif;
+}
+[data-reading-font="noto-serif"] {
+  --font-reading: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif;
+  --font-article: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif;
+}
+[data-reading-font="system-sans"] {
+  --font-reading: var(--font-ui);
+  --font-article: var(--font-ui);
+}
 [data-paper-texture="on"] body { background-color: var(--paper); }
 /* 2026-10-28：这组浅色覆盖曾无条件生效 ✗ —— 暗色下把 --paper 拉回浅色，整页 1.14:1。
    现在只在「明确是浅色主题」时生效；暗色由 tokens.css 的 [data-theme="dark"] 负责。 */
@@ -102,6 +119,7 @@ kbd { color: var(--faint); font-family: inherit; font-size: 12px; }
 .session-main span { overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .session-main small { overflow: hidden; color: var(--faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .session-row.active .session-main span { color: var(--blue); font-weight: 650; }
+.session-unread-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: var(--radius-pill); background: var(--blue); vertical-align: middle; }
 .session-row:hover .session-main, .session-row:focus-within .session-main { padding-right: 62px; }
 .session-actions { position: absolute; right: 4px; top: 50%; display: flex; align-items: center; gap: 2px; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
 .session-row:hover .session-actions, .session-row:focus-within .session-actions { opacity: 1; pointer-events: auto; }
@@ -469,6 +487,7 @@ button.source-summary-pill:hover { border-color: color-mix(in srgb, var(--blue) 
 .dropdown-trigger-label { overflow: hidden; max-width: 140px; text-overflow: ellipsis; white-space: nowrap; }
 .dropdown-chevron { flex: 0 0 auto; opacity: .6; }
 .dropdown-panel { z-index: 1200; max-width: min(320px, calc(100vw - 24px)); max-height: 320px; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: var(--space-1); background: var(--paper-soft); box-shadow: var(--shadow-float); backdrop-filter: blur(14px); }
+.dropdown-empty { padding: 10px 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .dropdown-group-label { padding: var(--space-2) var(--space-2) var(--space-1); color: var(--faint); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
 .dropdown-item { display: grid; width: 100%; min-height: 32px; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: var(--space-2); border: 0; border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); background: transparent; color: var(--muted); text-align: left; font-size: 13px; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .dropdown-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

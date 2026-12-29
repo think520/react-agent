@@ -315,6 +315,8 @@ class AgentLoop:
         truncated_prefix: list[str] = []
         truncation_continues = 0
         truncated = False
+        # Wave C1：在流式生成中途被 RunCancelled 打断时保留已收到的半成品文本。
+        in_flight_parts: list[str] = []
         try:
             if resume_tool_call_id is None:
                 self._remove_legacy_base_prompt()
@@ -337,11 +339,15 @@ class AgentLoop:
                     injected = self.memory_injector.before_turn(self.session, user_input)
                     if injected:
                         turn_context_parts.append(injected)
+                # W1 E12 + Wave C1：预检索块随 turn_context 一并挂在末尾 user 消息上，
+                # 发模型时通过 _project_turn_contexts() 逐字节稳定投射（保持 KV 缓存不变），
+                # 同时保持 session.messages[*]["content"] 永存纯净用户原话，不污染气泡与标题。
+                if self.kb_seed and self.kb_seed.strip():
+                    turn_context_parts.append(self.kb_seed.strip())
                 turn_context = build_turn_context_block(turn_context_parts)
-                # W1 E12：预检索块追加到末尾 user 消息（attach_kb_seed 自己保证幂等）。
                 self.session.add_message(
                     "user",
-                    attach_kb_seed(user_input, self.kb_seed or ""),
+                    user_input,
                     attachments=user_attachments,
                     turn_context=turn_context or None,
                 )
@@ -365,8 +371,13 @@ class AgentLoop:
                 if self.cancel_token is not None and self.cancel_token.is_cancelled():
                     yield from self._cancelled_events(final_response, usage_records)
                     return final_response
-                response, response_deltas = yield from self._complete_with_events(
-                    emit_content=False
+                in_flight_parts = []
+                can_stream = self._can_stream_live(tool_history)
+                live_threshold = 0 if settlement_injected else 96
+                response, response_deltas, emitted_live = yield from self._complete_with_events(
+                    emit_content=can_stream,
+                    live_threshold_chars=live_threshold,
+                    partial_collector=in_flight_parts,
                 )
                 if response.usage:
                     usage_records.append({
@@ -377,10 +388,9 @@ class AgentLoop:
                     })
 
                 if response.tool_calls:
-                    # W1 E11 / D4：这一轮要调工具 → 它的文字是**过渡说明**（narration）。
-                    # 以前这些话只写进会话、从不发给界面；现在带 call_role 发出，
-                    # 由界面放进"过程"里，而不是混进最终答案正文。
-                    if response.content:
+                    # W1 E11 / D4：这一轮要调工具 → 若尚未流式发出正文，则文字以 narration 进过程块；
+                    # 若长回复已流式发往正文（如先讲原理再弹 ask_user 卡片），不再重复发 narration。
+                    if response.content and not emitted_live:
                         yield {
                             "type": "assistant_delta",
                             "content": response.content,
@@ -431,12 +441,18 @@ class AgentLoop:
                 stitched_content = "".join(truncated_prefix) + original_content
                 guard_overrode = False
                 if self.response_guard:
+                    # 红线：流式输出一旦已 yield 内容，不得从头重试（只可做非破坏性后置校验）。
+                    effective_retry = (
+                        int(getattr(self.response_guard, "max_retries", 1))
+                        if emitted_live
+                        else guard_retry_count
+                    )
                     decision = self.response_guard.validate(
                         tool_history,
                         stitched_content,
-                        guard_retry_count,
+                        effective_retry,
                     )
-                    if not decision.allow and decision.correction_prompt:
+                    if not decision.allow and decision.correction_prompt and not emitted_live:
                         correction_message = {
                             "role": "system",
                             "content": decision.correction_prompt,
@@ -446,9 +462,13 @@ class AgentLoop:
                         guard_retry_count += 1
                         continue
                     if not decision.allow:
-                        response.content = decision.fallback_content
-                        truncated_prefix = []
-                        guard_overrode = True
+                        if emitted_live:
+                            # 已向前端流式输出过正文时，不重头覆写；保留已发文本并记录最终核查结果。
+                            response.content = decision.fallback_content or original_content
+                        else:
+                            response.content = decision.fallback_content
+                            truncated_prefix = []
+                            guard_overrode = True
 
                 # W1 E11：被输出上限截断 → 保留可见前缀，接着写（不重来）。
                 if not guard_overrode and was_truncated(response.finish_reason):
@@ -478,7 +498,7 @@ class AgentLoop:
                 if prefix_text:
                     response.content = prefix_text + (response.content or "")
 
-                if response.content:
+                if response.content and not emitted_live:
                     if guard_overrode or response.content != original_content:
                         if prefix_text and not guard_overrode and response.content == prefix_text + original_content:
                             safe_deltas = [prefix_text, *response_deltas] if response_deltas else [response.content]
@@ -498,6 +518,7 @@ class AgentLoop:
                     "content": response.content,
                     "termination_reason": "final_answer",
                     "usage_records": usage_records,
+                    "guard_retries": guard_retry_count,
                     # W1 E11：续写用尽仍被截断 → 如实标注，界面可以据此提供"接着写"。
                     "truncated": truncated,
                 }
@@ -519,10 +540,16 @@ class AgentLoop:
             yield max_iter_event
             if self.trace_writer:
                 self.trace_writer.write(max_iter_event)
-        except RunCancelled as cancelled:
-            # A4 batch 3: a provider (or a tool) may raise this mid-turn; it is a
-            # stop, not a failure, so it must not be reported as an error.
-            yield from self._cancelled_events(final_response or cancelled.reason, usage_records)
+        except RunCancelled:
+            # A4 batch 3 + Wave C1: a provider (or a tool) may raise this mid-turn;
+            # keep whatever partial content was already generated and mark it stopped,
+            # never leaking internal reason strings like "user_stopped" into content.
+            partial = final_response or ("".join(truncated_prefix) + "".join(in_flight_parts))
+            if partial:
+                self.session.add_message("assistant", partial)
+                self.session.messages[-1]["stopped"] = True
+                final_response = partial
+            yield from self._cancelled_events(partial, usage_records)
             return final_response
         except Exception as exc:
             error_done = {
@@ -940,7 +967,32 @@ class AgentLoop:
         if self.trace_writer:
             self.trace_writer.write(event)
 
-    def _complete_with_events(self, *, emit_content: bool = True) -> Iterator[dict]:
+    def _can_stream_live(self, tool_history: list[dict]) -> bool:
+        """True when prerequisite tool guards are already satisfied so tokens can stream live."""
+        if self.response_guard is None:
+            return True
+        from service.evidence_policy import ConceptMapPolicy, LocalEvidencePolicy
+
+        policies = getattr(self.response_guard, "policies", None)
+        if policies is None:
+            policies = [self.response_guard]
+        for policy in policies:
+            if isinstance(policy, LocalEvidencePolicy):
+                # 只有在已有本地证据命中且不需要检查 no_hit 披露前缀时才直接流式输出。
+                if not policy.is_satisfied(tool_history):
+                    return False
+            elif isinstance(policy, ConceptMapPolicy):
+                if not policy._is_satisfied(tool_history):
+                    return False
+        return True
+
+    def _complete_with_events(
+        self,
+        *,
+        emit_content: bool = True,
+        live_threshold_chars: int = 0,
+        partial_collector: list[str] | None = None,
+    ) -> Iterator[dict]:
         complete_stream = getattr(self.llm, "complete_stream", None)
         if not callable(complete_stream):
             response = self.llm.complete(
@@ -948,12 +1000,19 @@ class AgentLoop:
                 tools=self.tools_schema,
                 **self._provider_cancel_kwargs(),
             )
-            if response.content and emit_content:
-                # 角色由调用方按"这一轮有没有工具调用"决定；这里默认 finish。
-                yield {"type": "assistant_delta", "content": response.content, "call_role": "finish"}
-            return response, ([response.content] if response.content else [])
+            if response.content:
+                if partial_collector is not None:
+                    partial_collector.append(response.content)
+                if emit_content and not response.tool_calls:
+                    yield {"type": "assistant_delta", "content": response.content, "call_role": "finish"}
+                    return response, [response.content], True
+            return response, ([response.content] if response.content else []), False
 
         content_parts: list[str] = []
+        pending_live: list[str] = []
+        buffered_chars = 0
+        emitted_live = False
+        saw_tool_deltas = False
         tool_buffers: dict[int, dict[str, object]] = {}
         stream_usage = None
         request_id = ""
@@ -970,10 +1029,24 @@ class AgentLoop:
                 request_id = chunk.request_id
             if getattr(chunk, "finish_reason", ""):
                 stream_finish_reason = str(chunk.finish_reason)
+            if chunk.tool_call_deltas:
+                saw_tool_deltas = True
             if chunk.content_delta:
                 content_parts.append(chunk.content_delta)
-                if emit_content:
-                    yield {"type": "assistant_delta", "content": chunk.content_delta}
+                if partial_collector is not None:
+                    partial_collector.append(chunk.content_delta)
+                if emit_content and not saw_tool_deltas:
+                    if emitted_live:
+                        yield {"type": "assistant_delta", "content": chunk.content_delta, "call_role": "finish"}
+                    else:
+                        pending_live.append(chunk.content_delta)
+                        buffered_chars += len(chunk.content_delta)
+                        if buffered_chars >= live_threshold_chars:
+                            flushed = "".join(pending_live)
+                            pending_live.clear()
+                            if flushed:
+                                emitted_live = True
+                                yield {"type": "assistant_delta", "content": flushed, "call_role": "finish"}
 
             for delta in chunk.tool_call_deltas:
                 buffer = tool_buffers.setdefault(delta.index, {
@@ -1008,7 +1081,7 @@ class AgentLoop:
             # W1 E11：把 provider 的停止原因带上来（最后一个非空的）。
             finish_reason=stream_finish_reason,
         )
-        return response, content_parts
+        return response, content_parts, emitted_live
 
     def _sync_session_state(self, tool_name: str, result: ToolResult) -> None:
         if tool_name == "change_dir":

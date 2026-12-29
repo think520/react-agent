@@ -27,6 +27,8 @@ from core.atomic_io import atomic_write_json, atomic_write_text
 from service._result import err as _err, ok as _ok
 
 EDITABLE_KINDS = frozenset({"md", "txt", "markdown", "course_document", "obsidian_note"})
+EDITABLE_EXTENSIONS = frozenset({".md", ".markdown", ".txt"})
+READONLY_BINARY_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx", ".doc", ".ppt", ".png", ".jpg", ".jpeg", ".webp", ".gif"})
 
 # System areas that must never be edited through the document editor: the
 # rebuildable runtime index (.knowledge), version snapshots and archives.
@@ -67,7 +69,15 @@ class DocumentEditService:
     @staticmethod
     def _editable(document: dict[str, Any]) -> bool:
         kind = str(document.get("kind") or "").lower()
-        return kind in EDITABLE_KINDS
+        if kind not in EDITABLE_KINDS:
+            return False
+        raw_path = str(document.get("path") or document.get("source") or "").strip()
+        ext = os.path.splitext(raw_path)[1].lower()
+        if ext in READONLY_BINARY_EXTENSIONS:
+            return False
+        if ext and ext not in EDITABLE_EXTENSIONS:
+            return False
+        return True
 
     def _read_file(self, path: str) -> str:
         if not path or not os.path.isfile(path):

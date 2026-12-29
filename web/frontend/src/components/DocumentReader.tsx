@@ -321,13 +321,21 @@ export function DocumentReader({
     }
   }
 
-  // 滚动容器由外壳持有（顶栏与标签条也在里面），所以滚动记账在这里挂原生监听。
+  // 滚动容器由外壳持有（顶栏与标签条也在里面），所以滚动记账在这里挂被动监听并做 160ms 防抖，
+  // 杜绝每像素写 Zustand persist / localStorage 导致的阅读器 4 级滚动雪崩。
+  const scrollSaveTimerRef = useRef<number | null>(null);
   const recordReadingProgress = useCallback(() => {
     const element = scrollRef?.current;
-    if (element && selectedId) setTabScroll(selectedId, element.scrollTop);
-    if (!element || !selectedId || !readingOpenedRef.current) return;
+    if (!element || !selectedId) return;
+    const top = element.scrollTop;
+    if (scrollSaveTimerRef.current !== null) window.clearTimeout(scrollSaveTimerRef.current);
+    scrollSaveTimerRef.current = window.setTimeout(() => {
+      scrollSaveTimerRef.current = null;
+      setTabScroll(selectedId, top);
+    }, 160);
+    if (!readingOpenedRef.current) return;
     const available = element.scrollHeight - element.clientHeight;
-    const raw = available > 0 ? Math.round((element.scrollTop / available) * 100) : 100;
+    const raw = available > 0 ? Math.round((top / available) * 100) : 100;
     const progress = raw >= 100 ? 100 : Math.floor(raw / 10) * 10;
     if (progress < 10 || progress <= lastProgressRef.current) return;
     lastProgressRef.current = progress;
@@ -337,8 +345,14 @@ export function DocumentReader({
   useEffect(() => {
     const element = scrollRef?.current;
     if (!element) return;
-    element.addEventListener("scroll", recordReadingProgress);
-    return () => element.removeEventListener("scroll", recordReadingProgress);
+    element.addEventListener("scroll", recordReadingProgress, { passive: true });
+    return () => {
+      element.removeEventListener("scroll", recordReadingProgress);
+      if (scrollSaveTimerRef.current !== null) {
+        window.clearTimeout(scrollSaveTimerRef.current);
+        scrollSaveTimerRef.current = null;
+      }
+    };
   }, [scrollRef, recordReadingProgress]);
 
   // 章节目录的开关键（] 开、[ 关、Esc 关）：顶栏那半边（Shift+J/K）留在了外壳里。
@@ -484,7 +498,7 @@ export function DocumentReader({
         highlightQuote(originalElement, quote);
       });
     }
-  });
+  }, [readerAnchors, sections, showOriginal, originalText, detailLoading]);
 
   // W1 E7 + Wave A5：把选区存成划线锚点（原文与按小节视图均可反查小节）。
   async function saveAnchorFromSelection() {
@@ -1077,16 +1091,28 @@ export function DocumentReader({
               <button className="icon-button" aria-label="关闭目录" onClick={() => closeRail()}><X size={14} /></button>
             </header>
             <div ref={railListRef}>
-              {sections.filter((section) => section.heading).map((section) => (
-                <button
-                  key={section.chunk_id}
-                  data-rail-chunk={section.chunk_id}
-                  className={activeChunkId === section.chunk_id ? "active" : ""}
-                  onClick={() => jumpToChunk(section.chunk_id)}
-                >
-                  <MathText text={section.heading || ""} />
-                </button>
-              ))}
+              {sections.filter((section) => section.heading).map((section) => {
+                const rawHeading = (section.heading || "").trim();
+                const docTitle = (selected?.title || "").trim();
+                let shortHeading = rawHeading;
+                if (docTitle && shortHeading.startsWith(`${docTitle} > `)) {
+                  shortHeading = shortHeading.slice(docTitle.length + 3).trim();
+                } else if (shortHeading.includes(" > ")) {
+                  const parts = shortHeading.split(" > ").map((p) => p.trim()).filter(Boolean);
+                  if (parts.length > 1) shortHeading = parts.slice(1).join(" · ");
+                }
+                return (
+                  <button
+                    key={section.chunk_id}
+                    data-rail-chunk={section.chunk_id}
+                    title={rawHeading}
+                    className={activeChunkId === section.chunk_id ? "active" : ""}
+                    onClick={() => jumpToChunk(section.chunk_id)}
+                  >
+                    <MathText text={shortHeading || rawHeading} />
+                  </button>
+                );
+              })}
               {!sections.some((section) => section.heading) && <p className="text-faint">暂无章节标题。</p>}
             </div>
           </aside>

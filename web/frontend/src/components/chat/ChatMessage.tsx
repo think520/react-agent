@@ -8,6 +8,7 @@ import type { ProcessBrandState } from "../../hooks/useChatStream";
 import { buildFollowUpSuggestions } from "../../lib/chatFollowUps";
 import { remarkCitations, type CitationTarget } from "../../lib/citations";
 import { readerLocation } from "../../lib/documentLinks";
+import { getOrComputeDerived, splitMarkdownBlocks } from "../../lib/markdownBlocks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../../lib/markdownMath";
 import { BobodanProcess, PersonalizationChip, RunSummary } from "../../pages/chat/chatPrimitives";
 import { useUiStore } from "../../stores/uiStore";
@@ -146,13 +147,22 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
   onOpenSources: (attribution: Attribution) => void;
   onOpenCitation?: (source: SourceRef) => void;
 }) {
-  const visibleArtifacts = useMemo(() => normalizeMessageArtifacts(message.artifacts), [message.artifacts]);
+  const visibleArtifacts = useMemo(
+    () => getOrComputeDerived(message, "visibleArtifacts", () => normalizeMessageArtifacts(message.artifacts)),
+    [message],
+  );
   const runSummaryArtifact = useMemo(
-    () => message.artifacts?.find((artifact): artifact is RunSummaryArtifact => artifact.type === "run_summary"),
-    [message.artifacts],
+    () => getOrComputeDerived(
+      message,
+      "runSummary",
+      () => message.artifacts?.find((artifact): artifact is RunSummaryArtifact => artifact.type === "run_summary"),
+    ),
+    [message],
   );
   const followUps = useMemo(
-    () => (isLatest && onFollowUp ? buildFollowUpSuggestions(message) : []),
+    () => (isLatest && onFollowUp
+      ? getOrComputeDerived(message, "followUps", () => buildFollowUpSuggestions(message))
+      : []),
     [isLatest, message, onFollowUp],
   );
   return <article className={`assistant-message ${isLatest ? "is-latest" : "is-history"} ${message.failed ? "failed" : ""}`}>
@@ -204,30 +214,73 @@ export function AssistantMessage({ message, index, isLatest = false, assistantNa
 /** 正文 Markdown：把 [Sxxxxxx] 引用标签换成可点的序号，点了落到原文片段或网页快照。 */
 const answerUrlTransform = (url: string, key: string) => (key === "href" && url.startsWith("cite:") ? url : defaultUrlTransform(url));
 
-const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution, onOpenCitation }: { content: string; attribution?: Attribution; onOpenCitation?: (source: SourceRef) => void }) {
+const AnswerMarkdownBlock = memo(function AnswerMarkdownBlock({
+  block,
+  sources,
+  onOpenCitation,
+}: {
+  block: string;
+  sources?: SourceRef[];
+  onOpenCitation?: (source: SourceRef) => void;
+}) {
   const targets = useMemo(() => new Map<string, CitationTarget>(), []);
   const remarkPlugins = useMemo<PluggableList>(() => [
     ...MARKDOWN_REMARK_PLUGINS,
-    [remarkCitations, { sources: attribution?.sources, targets }],
-  ], [attribution?.sources, targets]);
-  const normalizedContent = useMemo(() => normalizeMathDelimiters(content), [content]);
+    [remarkCitations, { sources, targets }],
+  ], [sources, targets]);
   const components = useMemo<Components>(() => ({
     a: ({ href, children }) => {
       if (href?.startsWith("cite:")) {
         const target = targets.get(href.slice(5));
         return target ? <CitationMark target={target} onOpenCitation={onOpenCitation} /> : <>{children}</>;
       }
-      return <a href={href}>{children}</a>;
+      const isExternal = Boolean(href && /^https?:\/\//i.test(href));
+      return (
+        <a href={href} target={isExternal ? "_blank" : undefined} rel={isExternal ? "noreferrer noopener" : undefined}>
+          {children}
+        </a>
+      );
     },
   }), [targets, onOpenCitation]);
-  return <ReactMarkdown
-    remarkPlugins={remarkPlugins}
-    rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-    urlTransform={answerUrlTransform}
-    components={components}
-  >
-    {normalizedContent}
-  </ReactMarkdown>;
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+      urlTransform={answerUrlTransform}
+      components={components}
+    >
+      {block}
+    </ReactMarkdown>
+  );
+});
+
+const AnswerMarkdown = memo(function AnswerMarkdown({ content, attribution, onOpenCitation }: { content: string; attribution?: Attribution; onOpenCitation?: (source: SourceRef) => void }) {
+  const normalizedContent = useMemo(() => normalizeMathDelimiters(content), [content]);
+  // Wave C1: top-level block freeze — completed blocks 0..N-2 stay memoized while only the
+  // trailing block re-parses during token streaming; keys never include isStreaming.
+  const blocks = useMemo(() => splitMarkdownBlocks(normalizedContent), [normalizedContent]);
+  const sources = attribution?.sources;
+  if (blocks.length <= 1) {
+    return (
+      <AnswerMarkdownBlock
+        block={blocks[0] ?? normalizedContent}
+        sources={sources}
+        onOpenCitation={onOpenCitation}
+      />
+    );
+  }
+  return (
+    <>
+      {blocks.map((block, idx) => (
+        <AnswerMarkdownBlock
+          key={idx}
+          block={block}
+          sources={sources}
+          onOpenCitation={onOpenCitation}
+        />
+      ))}
+    </>
+  );
 });
 
 function CitationMark({ target, onOpenCitation }: { target: CitationTarget; onOpenCitation?: (source: SourceRef) => void }) {

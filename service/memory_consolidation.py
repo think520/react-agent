@@ -176,7 +176,20 @@ class MemoryConsolidationService:
             })
         if not any(line.startswith("[user") for line in visible):
             return []
-        provider = RuntimeService.create_provider(self.config)
+        default_provider = self.config.get("llm", {}).get("default_provider", "")
+        pref_ref = ""
+        try:
+            prefs = PreferenceService(default_provider, []).get()
+            pref_ref = str((prefs.get("ai") or {}).get("default_provider") or "").strip()
+        except Exception:
+            pref_ref = ""
+        raw_ref = pref_ref or default_provider
+        pref_provider, sep, pref_model = raw_ref.partition("::")
+        provider = RuntimeService.create_provider(
+            self.config,
+            provider_name=pref_provider.strip() or None,
+            model=(pref_model.strip() or None) if sep else None,
+        )
         existing_items = self.store.list_items(limit=20)
         existing = "\n".join(
             f"- id={item['id']} [{item['scope']}/{item['kind']}] {item['title']}: {item['content'][:500]}"

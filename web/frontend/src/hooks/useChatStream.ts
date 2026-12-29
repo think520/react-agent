@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import { StreamBuffer } from "../lib/streamBuffer";
 import { prefersReducedMotion } from "../lib/motion";
@@ -39,15 +39,17 @@ export interface StreamEventHandlers {
 export const IGNORED_STREAM_EVENTS: Partial<Record<ChatStreamEventKind, string>> = {};
 
 /**
- * 流式聊天界面状态的**适配层**（W3 F1 + Alma Batch 1 账本与静默流心跳）。
+ * 流式聊天界面状态的**适配层**（W3 F1 + Alma Batch 1 账本 + Wave C1 off-React 心跳）。
  */
 export function useChatStream() {
   const [state, rawDispatch] = useReducer(foldChatStream, initialChatStreamState);
-  const [lastWireAt, setLastWireAt] = useState(0);
+  // Wave C1: keep lastWireAt in a ref so high-frequency tokens never trigger per-event React re-renders.
+  const lastWireAtRef = useRef(0);
   const bufferRef = useRef<StreamBuffer | null>(null);
   const stateRef = useRef<ChatStreamState>(state);
   const appliedSeqRef = useRef<Record<string, number>>({});
   const lastLiveWriteAtRef = useRef(0);
+  const entryFenceRef = useRef(0);
 
   const dispatch = useCallback((input: ChatFoldInput) => {
     if (input.kind === "stream" || input.kind === "delta-flush") {
@@ -79,7 +81,7 @@ export function useChatStream() {
   const applyEvent = useCallback((streamEvent: ChatStreamEvent, handlers: StreamEventHandlers = {}) => {
     if (isStaleSeq(appliedSeqRef.current, streamEvent)) return;
     appliedSeqRef.current = rememberSeq(appliedSeqRef.current, streamEvent);
-    setLastWireAt(Date.now());
+    lastWireAtRef.current = Date.now();
 
     const effects = streamEffects(streamEvent);
     if (effects.sessionId) handlers.onRunStarted?.(effects.sessionId);
@@ -110,22 +112,43 @@ export function useChatStream() {
     dispatch({ kind: "replace-messages", messages });
   }, [dispatch]);
 
-  const reconcileSnapshot = useCallback((snapshot: ChatMessage[], requestedAt: number, sending = false) => {
+  const reconcileSnapshot = useCallback((
+    snapshot: ChatMessage[],
+    requestedAt: number,
+    sending = false,
+    entryFence?: number,
+  ) => {
     const merged = reconcileSessionSnapshot(stateRef.current.messages, snapshot, {
       requestedAt,
       lastLiveWriteAt: lastLiveWriteAtRef.current,
       sending,
+      entryFence,
+      currentFence: entryFenceRef.current,
     });
     if (merged !== stateRef.current.messages) {
       dispatch({ kind: "replace-messages", messages: merged });
     }
   }, [dispatch]);
 
+  const bumpEntryFence = useCallback(() => {
+    entryFenceRef.current += 1;
+    resetBuffer();
+    appliedSeqRef.current = {};
+    dispatch({ kind: "set-status", status: "" });
+    dispatch({ kind: "set-brand", brandState: "ready" });
+    dispatch({ kind: "clear-truncated" });
+    return entryFenceRef.current;
+  }, [dispatch, resetBuffer]);
+
+  const getEntryFence = useCallback(() => entryFenceRef.current, []);
+
   const markWireActivity = useCallback(() => {
     const now = Date.now();
     lastLiveWriteAtRef.current = now;
-    setLastWireAt(now);
+    lastWireAtRef.current = now;
   }, []);
+
+  const getLastWireAt = useCallback(() => lastWireAtRef.current, []);
 
   const setStatus = useCallback((status: string) => dispatch({ kind: "set-status", status }), [dispatch]);
   const setBrandState = useCallback(
@@ -138,7 +161,9 @@ export function useChatStream() {
     messages: state.messages,
     setMessages,
     reconcileSnapshot,
-    lastWireAt,
+    bumpEntryFence,
+    getEntryFence,
+    getLastWireAt,
     markWireActivity,
     status: state.status,
     setStatus,

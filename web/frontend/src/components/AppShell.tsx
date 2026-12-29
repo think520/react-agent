@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Keyboard, Menu, PanelLeft, PanelRight, Plus, Search, Settings } from "lucide-react";
 import { NavLink, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -11,20 +11,27 @@ import { useAppearanceSync } from "../hooks/useAppearanceSync";
 import { toErrorMessage } from "../lib/errors";
 import { notifyError } from "../stores/noticeStore";
 import { resetChatUiState, useChatUiStore } from "../stores/chatStore";
+import { useHandoffStore } from "../stores/handoffStore";
+import { useRagBackfillStore } from "../stores/ragBackfillStore";
+import { useReaderTabsStore } from "../stores/readerTabsStore";
 import { useUiStore } from "../stores/uiStore";
 import { useConfirm } from "../ui/Modal";
 import type { ActivePracticeSummary, Attribution, ChatSessionSummary, DataLoadStatus, DocumentSummary, KnowledgeContext, LibraryMigrationPreview, LibrarySummary, PersonalKnowledgeItem, ReviewQueue, SettingsSummary, SourceRef } from "../types";
-import { IconBox, IconButton } from "./common";
-import { CommandPalette, recordRecentSession } from "./CommandPalette";
-import { OnboardingDialog } from "./OnboardingDialog";
+import { IconBox, IconButton, LoadingState } from "./common";
+import { recordRecentSession } from "../lib/recentSessions";
 import { ProjectSwitcher } from "./ProjectSwitcher";
-import { ShortcutsDialog } from "./ShortcutsDialog";
-import { LibrarySetupDialog } from "./LibrarySetupDialog";
-import { SettingsDialog, SettingsUnavailableDialog } from "./SettingsDialog";
 import { SessionRail } from "./SessionRail";
 import { NoticeCenter } from "./NoticeCenter";
 import { navItems, pageMeta } from "./shell/nav";
-import { ContextPanel } from "./shell/ContextPanel";
+
+// Wave C1: code-split heavy dialogs & chat right workspace so main entry stays <= 110 KB gz.
+const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const OnboardingDialog = lazy(() => import("./OnboardingDialog").then((m) => ({ default: m.OnboardingDialog })));
+const ShortcutsDialog = lazy(() => import("./ShortcutsDialog").then((m) => ({ default: m.ShortcutsDialog })));
+const LibrarySetupDialog = lazy(() => import("./LibrarySetupDialog").then((m) => ({ default: m.LibrarySetupDialog })));
+const SettingsDialog = lazy(() => import("./SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+const SettingsUnavailableDialog = lazy(() => import("./SettingsDialog").then((m) => ({ default: m.SettingsUnavailableDialog })));
+const ContextPanel = lazy(() => import("./shell/ContextPanel").then((m) => ({ default: m.ContextPanel })));
 
 import type { AppOutletContext } from "./shell/types";
 export type { AppOutletContext, LibrarySetupOptions } from "./shell/types";
@@ -119,24 +126,42 @@ export function AppShell() {
     }
   }, []);
 
+  const scopedDataSeqRef = useRef(0);
+
   const loadScopedData = useCallback(async () => {
+    const seq = ++scopedDataSeqRef.current;
     setReviewStatus("loading");
     setActivePracticeStatus("loading");
     await Promise.all([
-      refreshSessions(),
+      api.sessions()
+        .then((next) => { if (seq === scopedDataSeqRef.current) setSessions(next); })
+        .catch(() => undefined)
+        .finally(() => { if (seq === scopedDataSeqRef.current) setLoadingSessions(false); }),
       // 读取失败不能当成「没有资料」：保留上一次的列表并标记不可用 —— 否则后端抖一下，
       // 老用户会被当成新用户弹出引导、资料范围也会被清空（2026-11-11 审查）。
       api.documents("material")
-        .then((next) => { setDocuments(next); setDocumentsUnavailable(false); })
-        .catch(() => setDocumentsUnavailable(true)),
+        .then((next) => {
+          if (seq !== scopedDataSeqRef.current) return;
+          setDocuments(next);
+          setDocumentsUnavailable(false);
+        })
+        .catch(() => { if (seq === scopedDataSeqRef.current) setDocumentsUnavailable(true); }),
       api.reviewQueue()
-        .then((next) => { setReview(next); setReviewStatus("ready"); })
-        .catch(() => setReviewStatus("error")),
+        .then((next) => {
+          if (seq !== scopedDataSeqRef.current) return;
+          setReview(next);
+          setReviewStatus("ready");
+        })
+        .catch(() => { if (seq === scopedDataSeqRef.current) setReviewStatus("error"); }),
       api.activePractice()
-        .then((next) => { setActivePractices(next.sessions); setActivePracticeStatus("ready"); })
-        .catch(() => setActivePracticeStatus("error")),
+        .then((next) => {
+          if (seq !== scopedDataSeqRef.current) return;
+          setActivePractices(next.sessions);
+          setActivePracticeStatus("ready");
+        })
+        .catch(() => { if (seq === scopedDataSeqRef.current) setActivePracticeStatus("error"); }),
     ]);
-  }, [refreshSessions]);
+  }, []);
 
   const previousSection = useRef(section);
   useEffect(() => {
@@ -291,16 +316,32 @@ export function AppShell() {
     setOnboardingOpen(true);
   }, [activeLibrary, documents.length, documentsUnavailable, initialDataLoaded, sessions.length, setOnboardingOpen]);
 
-  async function createLibrary(name: string, parentPath: string) {
-    const library = await api.createLibrary(name, parentPath);
+  const resetAllLibraryScopedStores = useCallback(() => {
+    scopedDataSeqRef.current += 1;
     resetForLibrarySwitch();
     resetChatUiState();
+    useRagBackfillStore.getState().reset();
+    useHandoffStore.getState().reset();
+    useReaderTabsStore.getState().reset();
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith("bobodan:draft-stash:")) localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore storage errors
+    }
     setConceptDetailId(null);
     setKnowledgeContext(null);
     setSourceContext(null);
     setWorkspacePreview(null);
     setLastChatSession(null);
     clearDocumentScope();
+  }, [clearDocumentScope, resetForLibrarySwitch, setConceptDetailId, setKnowledgeContext, setLastChatSession, setSourceContext, setWorkspacePreview]);
+
+  async function createLibrary(name: string, parentPath: string) {
+    const library = await api.createLibrary(name, parentPath);
+    resetAllLibraryScopedStores();
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
     setLibrarySwitchRevision((n) => n + 1);
@@ -312,14 +353,7 @@ export function AppShell() {
 
   async function openExistingLibrary(path: string) {
     const library = await api.openLibrary(path);
-    resetForLibrarySwitch();
-    resetChatUiState();
-    setConceptDetailId(null);
-    setKnowledgeContext(null);
-    setSourceContext(null);
-    setWorkspacePreview(null);
-    setLastChatSession(null);
-    clearDocumentScope();
+    resetAllLibraryScopedStores();
     setActiveLibraryId(library.library_id);
     setActiveLibrary(library);
     setLibrarySwitchRevision((n) => n + 1);
@@ -334,17 +368,10 @@ export function AppShell() {
 
   async function migrateLibrary(name: string, path: string) {
     const result = await api.migrateLibrary(path, name);
-    resetForLibrarySwitch();
-    resetChatUiState();
-    setConceptDetailId(null);
-    setKnowledgeContext(null);
-    setSourceContext(null);
-    setWorkspacePreview(null);
-    setLastChatSession(null);
+    resetAllLibraryScopedStores();
     setActiveLibraryId(result.library.library_id);
     setActiveLibrary(result.library);
     setLibrarySwitchRevision((n) => n + 1);
-    clearDocumentScope();
     const registry = await api.libraries();
     setLibraries(registry.libraries);
     navigate("/library");
@@ -358,12 +385,12 @@ export function AppShell() {
       const chatState = useChatUiStore.getState();
       if (chatState.sending || chatState.hasUnsentDraft || chatState.attachments.length > 0) {
         const confirmed = await confirm({
-          title: `切换到「${target?.name || "目标学习项目"}」？`,
+          title: `切换到「${target?.name || "目标资料库"}」？`,
           detail: chatState.sending
-            ? "当前仍在生成回答，切换项目会停止当前生成并开启目标项目的新对话。"
-            : "当前输入框还有未发送的内容或附件，切换项目会放弃本条草稿并开启目标项目的新对话。",
+            ? "当前仍在生成回答，切换资料库会停止当前生成并开启目标资料库的新对话。"
+            : "当前输入框还有未发送的内容或附件，切换资料库会放弃本条草稿并开启目标资料库的新对话。",
           confirmLabel: "切换并开启新对话",
-          cancelLabel: "留在当前项目",
+          cancelLabel: "留在当前资料库",
         });
         if (!confirmed) return;
         if (chatState.sending) chatState.stopActiveRun?.();
@@ -371,15 +398,8 @@ export function AppShell() {
         if (params.sessionId) localStorage.removeItem(`bobodan:draft:${params.sessionId}`);
       }
     }
-    // W1 E1：导入报告、通知与"可重试文件"都属于**上一个**资料库 —— 不清就会串库
-    // （上一库的失败清单还挂着，点「重试这 N 份」会导进新库）。
-    resetForLibrarySwitch();
-    resetChatUiState();
-    setConceptDetailId(null);
-    setKnowledgeContext(null);
-    setSourceContext(null);
-    setWorkspacePreview(null);
-    setLastChatSession(null);
+    // W1 E1 + Wave C1：所有库级 store（导入、聊天、向量回填、交接、阅读标签、暂存草稿）统一复位防串库。
+    resetAllLibraryScopedStores();
     setSessions([]);
     setDocuments([]);
     setLoadingSessions(true);
@@ -391,7 +411,6 @@ export function AppShell() {
       ...item,
       active: item.library_id === library.library_id,
     })));
-    clearDocumentScope();
     if (section === "chat") {
       navigate("/chat");
     } else if (location.pathname.startsWith("/library/read/")) {
@@ -729,9 +748,15 @@ export function AppShell() {
             </>
           )}
         </header>
-        <Outlet key={librarySwitchRevision} context={outletContext} />
+        <Suspense fallback={<LoadingState label="正在打开页面…" />}>
+          <Outlet key={librarySwitchRevision} context={outletContext} />
+        </Suspense>
       </main>
-      {showRightWorkspace && <ContextPanel view={contextPanelView} />}
+      {showRightWorkspace && (
+        <Suspense fallback={null}>
+          <ContextPanel view={contextPanelView} />
+        </Suspense>
+      )}
       {!leftOpen && <div className="panel-hover-edge left" onMouseEnter={() => schedulePreview("left", true)} onMouseLeave={() => schedulePreview("left", false)} />}
 
       <nav className="mobile-nav" aria-label="移动端主导航">
@@ -749,66 +774,68 @@ export function AppShell() {
           onClick={() => { setPreview("left", false); setPreview("right", false); }}
         />
       )}
-      {onboardingOpen && <OnboardingDialog
-        settings={settings}
-        documents={documents}
-        selectedDocumentIds={selectedDocumentIds}
-        onToggleDocument={toggleDocumentScope}
-        onSkip={() => {
-          localStorage.setItem("bobodan:onboarding:v1", "complete");
-          setOnboardingOpen(false);
-        }}
-        onComplete={(profile) => {
-          localStorage.setItem("bobodan:onboarding:v1", "complete");
-          setLearningProfile(profile);
-          if (settings) {
-            void api.patchPreferences(settings.preferences.revision, {
-              user: { display_name: profile.displayName, long_term_goal: profile.learningGoal },
-              memory: { enabled: profile.memoryEnabled },
-              search: { permission: profile.webEnabled ? "auto" : "ask" },
-            }).then(() => refreshSettings()).catch((reason: Error) => notifyError(toErrorMessage(reason, "首次配置没有保存成功，请到设置里检查。")));
-          }
-          setOnboardingOpen(false);
-        }}
-      />}
-      {librarySetup && <LibrarySetupDialog
-        onClose={cancelLibrarySetup}
-        onComplete={closeLibrarySetup}
-        onCreate={async (name, parentPath) => { await createLibrary(name, parentPath); }}
-        onOpen={openExistingLibrary}
-        onPreviewMigration={previewLibraryMigration}
-        onMigrate={migrateLibrary}
-        initialMode={librarySetup.initialMode}
-        importCount={librarySetup.importCount}
-      />}
+      <Suspense fallback={null}>
+        {onboardingOpen && <OnboardingDialog
+          settings={settings}
+          documents={documents}
+          selectedDocumentIds={selectedDocumentIds}
+          onToggleDocument={toggleDocumentScope}
+          onSkip={() => {
+            localStorage.setItem("bobodan:onboarding:v1", "complete");
+            setOnboardingOpen(false);
+          }}
+          onComplete={(profile) => {
+            localStorage.setItem("bobodan:onboarding:v1", "complete");
+            setLearningProfile(profile);
+            if (settings) {
+              void api.patchPreferences(settings.preferences.revision, {
+                user: { display_name: profile.displayName, long_term_goal: profile.learningGoal },
+                memory: { enabled: profile.memoryEnabled },
+                search: { permission: profile.webEnabled ? "auto" : "ask" },
+              }).then(() => refreshSettings()).catch((reason: Error) => notifyError(toErrorMessage(reason, "首次配置没有保存成功，请到设置里检查。")));
+            }
+            setOnboardingOpen(false);
+          }}
+        />}
+        {librarySetup && <LibrarySetupDialog
+          onClose={cancelLibrarySetup}
+          onComplete={closeLibrarySetup}
+          onCreate={async (name, parentPath) => { await createLibrary(name, parentPath); }}
+          onOpen={openExistingLibrary}
+          onPreviewMigration={previewLibraryMigration}
+          onMigrate={migrateLibrary}
+          initialMode={librarySetup.initialMode}
+          importCount={librarySetup.importCount}
+        />}
+        {settingsSection && settings && <SettingsDialog
+          settings={settings}
+          activeLibrary={activeLibrary}
+          section={settingsSection}
+          onSectionChange={(nextSection) => openSettings(nextSection)}
+          onClose={closeSettings}
+          onSettingsChange={setSettings}
+        />}
+        {settingsSection && initialDataLoaded && !settings && <SettingsUnavailableDialog
+          reconnecting={backendState === "reconnecting"}
+          onRetry={() => void reconnectBackend()}
+          onClose={closeSettings}
+        />}
+        {commandPaletteOpen && <CommandPalette
+          sessions={sessions}
+          documents={documents}
+          activeSessionId={params.sessionId}
+          onNavigate={(path) => navigate(path)}
+          onNewChat={() => { setLastChatSession(null); navigate("/chat"); }}
+          onOpenSettings={() => openSettings()}
+          onClose={() => setCommandPaletteOpen(false)}
+        />}
+        {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      </Suspense>
       <input ref={documentImportInput} className="visually-hidden" type="file" multiple accept=".md,.txt,.pdf,.docx,.pptx" onChange={(event) => void selectDocumentsForImport(event)} />
       {backendState !== "connected" && <div className={`connection-bar ${backendState}`} role="status">
         <span>{backendState === "reconnecting" ? "正在重新连接 Bobodan…" : `Bobodan 后端已断开${reconnectAttempt ? `，已重试 ${reconnectAttempt} 次` : ""}`}</span>
         <button type="button" onClick={() => void reconnectBackend()}>重新连接</button>
       </div>}
-      {settingsSection && settings && <SettingsDialog
-        settings={settings}
-        activeLibrary={activeLibrary}
-        section={settingsSection}
-        onSectionChange={(nextSection) => openSettings(nextSection)}
-        onClose={closeSettings}
-        onSettingsChange={setSettings}
-      />}
-      {settingsSection && initialDataLoaded && !settings && <SettingsUnavailableDialog
-        reconnecting={backendState === "reconnecting"}
-        onRetry={() => void reconnectBackend()}
-        onClose={closeSettings}
-      />}
-      {commandPaletteOpen && <CommandPalette
-        sessions={sessions}
-        documents={documents}
-        activeSessionId={params.sessionId}
-        onNavigate={(path) => navigate(path)}
-        onNewChat={() => { setLastChatSession(null); navigate("/chat"); }}
-        onOpenSettings={() => openSettings()}
-        onClose={() => setCommandPaletteOpen(false)}
-      />}
-      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {confirmElement}
       <NoticeCenter />
     </div>

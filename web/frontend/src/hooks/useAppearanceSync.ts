@@ -3,6 +3,14 @@ import { useEffect } from "react";
 import { resolveTheme, systemPrefersDark, watchSystemTheme } from "../lib/theme";
 import type { SettingsSummary } from "../types";
 
+const CUSTOM_FONT_FACE_NAME = "BobodanCustomReading";
+let loadedCustomFontFile = "";
+let activeCustomFace: FontFace | null = null;
+
+function sanitizeFontFamily(raw: string | undefined): string {
+  return (raw || "").replace(/[;{}<>"'\\]/g, "").trim().slice(0, 120);
+}
+
 /**
  * 把外观偏好写到 <html>（主题、对比度、字体、字号、内容宽度…），主题跟随系统时实时切换。
  * 2026-11-11 从 AppShell 原样拆出：它只写 DOM，不产生任何 React 状态。
@@ -24,6 +32,46 @@ export function useAppearanceSync(settings: SettingsSummary | null) {
     root.dataset.contrast = appearance.contrast === "high" ? "high" : "normal";
     root.style.setProperty("--body-font-size", `${appearance.body_font_size}px`);
     root.style.setProperty("--content-width", `${appearance.content_width}px`);
+
+    if (appearance.reading_font !== "custom") {
+      root.style.removeProperty("--font-reading");
+      root.style.removeProperty("--font-article");
+      return;
+    }
+
+    const customFamily = sanitizeFontFamily(appearance.custom_font_family);
+    const customFile = (appearance.custom_font_file || "").trim();
+    const fallbackChain = '"Noto Serif SC", "Source Han Serif SC", serif';
+    const stackParts: string[] = [];
+    if (customFile) stackParts.push(`"${CUSTOM_FONT_FACE_NAME}"`);
+    if (customFamily) stackParts.push(`"${customFamily}"`);
+
+    if (stackParts.length > 0) {
+      const stack = `${stackParts.join(", ")}, ${fallbackChain}`;
+      root.style.setProperty("--font-reading", stack);
+      root.style.setProperty("--font-article", stack);
+    } else {
+      root.style.removeProperty("--font-reading");
+      root.style.removeProperty("--font-article");
+    }
+
+    if (customFile && customFile !== loadedCustomFontFile && typeof FontFace !== "undefined" && document.fonts) {
+      loadedCustomFontFile = customFile;
+      if (activeCustomFace) {
+        try { document.fonts.delete(activeCustomFace); } catch { /* 忽略旧字体移除失败 */ }
+        activeCustomFace = null;
+      }
+      const face = new FontFace(
+        CUSTOM_FONT_FACE_NAME,
+        `url("/api/settings/fonts/${encodeURIComponent(customFile)}")`,
+        { display: "swap" },
+      );
+      activeCustomFace = face;
+      document.fonts.add(face);
+      void face.load().catch(() => {
+        if (loadedCustomFontFile === customFile) loadedCustomFontFile = "";
+      });
+    }
   }, [settings]);
 
   // 主题 = 跟随系统时，系统切换要实时反映（W-F6）。

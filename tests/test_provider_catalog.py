@@ -331,10 +331,27 @@ def test_preference_validates_provider_ref(monkeypatch, tmp_path):
 
 def test_list_providers_keyless_ollama_configured(monkeypatch, tmp_path):
     monkeypatch.setenv("BOBODAN_HOME", str(tmp_path / "home"))
-    config = ProviderFactory.load_config(_write_config(tmp_path, "llm: {}\n"))
+    config_path = _write_config(tmp_path, "llm: {}\n")
+    # 0-model keyless placeholder preset is NOT treated as configured.
+    config = ProviderFactory.load_config(config_path)
     result = AgentService.list_providers(config)
     ollama = next(item for item in result["providers"] if item["name"] == "ollama")
-    assert ollama["configured"] is True
+    assert ollama["configured"] is False
+
+    # Once at least one local model is configured, keyless Ollama IS configured without an API key.
+    catalog.upsert_provider("ollama", {
+        "type": "openai_compatible",
+        "provider_name": "ollama",
+        "preset": "ollama",
+        "base_url": "http://localhost:11434/v1",
+        "model_default": "qwen2.5:7b",
+        "models": [{"id": "qwen2.5:7b", "name": "Qwen 2.5 7B"}],
+        "auth_type": "none",
+        "keyless": True,
+    })
+    configured_result = AgentService.list_providers(ProviderFactory.load_config(config_path))
+    configured_ollama = next(item for item in configured_result["providers"] if item["name"] == "ollama")
+    assert configured_ollama["configured"] is True
 
 
 def test_session_model_name_roundtrip(tmp_path):

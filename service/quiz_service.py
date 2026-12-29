@@ -279,7 +279,7 @@ class QuizService:
                 logger.warning("Could not generate more questions: %s", e)
 
         if not questions:
-            return _err("题库为空。请先使用 question_generate 生成题目，或确保知识库中有资料。")
+            return _err("题库为空，当前资料库还没有可练习的题目。请先选择一份资料或输入主题后重新生成练习。")
 
         question_ids = [q.id for q in questions if q.id is not None]
         session = store.create_session(

@@ -9,12 +9,14 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, File, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from core.session import Session
 from core.skills import list_skills
 from service.agent_service import AgentService
+from service.font_service import FontService, MAX_FONT_BYTES
 from service.kb_service import KBService
 from service.library_service import LibraryService
 from service.preference_service import PreferenceService
@@ -192,6 +194,51 @@ def patch_preferences(body: PreferencesPatchRequest) -> dict:
     except ValueError as exc:
         raise APIError(422, "invalid_preference", str(exc)) from exc
     return {"ok": True, "preferences": preferences}
+
+
+@router.get("/fonts")
+def list_custom_fonts() -> dict:
+    return {"ok": True, "fonts": FontService().list_fonts()}
+
+
+@router.post("/fonts")
+async def upload_custom_font(file: UploadFile = File(...)) -> dict:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_FONT_BYTES:
+            raise APIError(413, "font_too_large", f"字体文件不能超过 {MAX_FONT_BYTES // (1024 * 1024)} MB。")
+        chunks.append(chunk)
+    try:
+        saved = FontService().save_font(file.filename or "custom.ttf", b"".join(chunks))
+    except ValueError as exc:
+        raise APIError(422, "invalid_font_file", str(exc)) from exc
+    return {"ok": True, "font": saved}
+
+
+@router.get("/fonts/{font_id}")
+def get_custom_font(font_id: str) -> FileResponse:
+    try:
+        path, media_type = FontService().resolve_font_path(font_id)
+    except FileNotFoundError as exc:
+        raise APIError(404, "font_not_found", "自定义字体文件不存在。") from exc
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@router.delete("/fonts/{font_id}")
+def delete_custom_font(font_id: str) -> dict:
+    removed = FontService().delete_font(font_id)
+    if not removed:
+        raise APIError(404, "font_not_found", "自定义字体文件不存在。")
+    return {"ok": True, "id": font_id}
 
 
 @router.get("/providers/presets")

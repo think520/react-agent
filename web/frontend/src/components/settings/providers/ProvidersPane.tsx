@@ -200,7 +200,20 @@ export function ProvidersPane({
 
   async function saveProvider() {
     if (!editing) return;
-    const form = { ...editing };
+    const form = { ...editing, models: [...editing.models] };
+    // Wave C1: automatically capture any pending model ID typed into the box before clicking Save.
+    const pendingModelId = modelInput.id.trim();
+    if (pendingModelId && !form.models.some((item) => item.id === pendingModelId)) {
+      const kind = modelInput.kind || classifyModelKind(pendingModelId);
+      const pendingItem = kind === "chat"
+        ? { id: pendingModelId, name: modelInput.name.trim() || pendingModelId }
+        : { id: pendingModelId, name: modelInput.name.trim() || pendingModelId, kind };
+      form.models.push(pendingItem);
+      if (!form.model_default && kind === "chat") {
+        form.model_default = pendingModelId;
+      }
+      setModelInput({ id: "", name: "" });
+    }
     const name = form.name.trim();
     if (!name) { setError("请填写供应商名称。"); return; }
     if (!form.base_url.trim()) { setError("请填写 API 地址（base_url）。"); return; }

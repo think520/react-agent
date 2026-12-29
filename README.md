@@ -115,7 +115,7 @@ flowchart LR
 | 练习与复习 | 单选、判断、简答、自动批改、错题变式、掌握度和间隔复习 | 题目来源确定性保存，模型不能自行伪造来源 |
 | 知识地图与个人笔记 | 管理已确认概念、关系、证据；「笔记」一级入口支持分栏 KaTeX 编辑、单篇导出 `.md`，以及多张手写照片 VLM + DeepSeek OCR 双引擎防脑补（`[模糊]` 标红跳转）校对与原图留存 | 候选概念和记忆写入都经过明确的用户边界；个人笔记单篇上限 20,000 字，永不进入概念图谱或冒充教材原文 |
 | 整库备份与恢复 | 在设置页一键创建整库 ZIP 备份（SQLite 在线快照 + 手写原图附件 + SHA-256 校验），支持异地干净目录恢复与失败自动回滚 | 默认不导出 `provider.json`（API 密钥）与本地 `.env`，不覆盖非空目标目录 |
-| 扩展能力 | 支持 5 套内置桌面学习 Skills（含按需只读加载）、MCP、离线体验课和多个 LLM Provider | MCP 默认关闭，联网研究与云端 OCR/视觉识字均须用户显式确认 |
+| 扩展能力 | 支持 5 套内置桌面学习 Skills（含按需只读加载）、离线体验课和多个 LLM Provider（`mcp_client/` 代码保留为可选扩展，非当前桌面 Web 首发运行时） | MCP 拆为可选依赖且默认关闭，联网研究与云端 OCR/视觉识字均须用户显式确认 |
 
 <details>
 <summary><strong>查看实现细节</strong></summary>
@@ -268,7 +268,7 @@ python agent.py library list
 
 - `.env`、数据库、会话和资料文件属于本地运行数据，不应提交到 Git。
 - 旧工作区可能同时存在 `.knowledge/`、旧 JSON 索引或 Markdown memory。迁移流程会先预览、确认、校验，再归档旧数据，不会静默删除历史资料。
-- 是否向云端发送内容取决于所配置的 Provider、联网研究服务、embedding 服务和 MCP 服务。
+- 是否向云端发送内容取决于所配置的 Provider、联网研究服务、embedding 服务与显式确认的云端 OCR / 视觉识字（MCP 非桌面 Web 首发运行时）。
 
 <a id="cli"></a>
 
@@ -310,7 +310,7 @@ service/             统一业务服务层（含 note_import_service、backup_se
 web/backend/         FastAPI 路由、SSE 和错误信封
 web/frontend/        React 19 + TypeScript + Vite 界面（含离线 KaTeX）
 research/            联网搜索、来源读取和快照
-mcp_client/          MCP 连接、工具目录和事件循环
+mcp_client/          可选 MCP 连接与工具目录（非当前桌面 Web 首发运行时）
 obsidian/            Obsidian 资料解析与同步适配
 skills/              按需只读加载的学习 Skill
 tools/               Agent 工具（检索、出题、题库、load_skill、ask_user 等）

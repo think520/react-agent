@@ -7,6 +7,7 @@ import { DocumentReader } from "../../components/DocumentReader";
 import { MathText } from "../../components/MathText";
 import { ScrollIndicator } from "../../components/ScrollIndicator";
 import { EmptyState } from "../../components/common";
+import { isEditableDocument } from "../../lib/documentLinks";
 import type { DocumentExtractionStatus, DocumentSection, DocumentSummary } from "../../types";
 import type { createLibraryMaterialActions } from "./libraryActions";
 
@@ -162,7 +163,7 @@ export function LibraryReadingArea(props: LibraryReadingAreaProps) {
                       </button>
                     )}
                     <button className="quiet-button" onClick={askAboutDocument}><MessageCircle size={15} />基于此文档提问</button>
-                    {(selected.kind === "md" || selected.kind === "txt" || selected.kind === "markdown" || selected.kind === "course_document" || selected.kind === "obsidian_note") && (
+                    {isEditableDocument(selected) && (
                       <button className="quiet-button" onClick={() => setEditingDocumentId(selected.document_id)}><Pencil size={15} />编辑</button>
                     )}
                     {["review", "completed"].includes(effectiveExtractionStatus(selected)) && (

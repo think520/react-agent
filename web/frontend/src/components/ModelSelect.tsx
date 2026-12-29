@@ -39,6 +39,7 @@ export function ModelSelect({ providers, value, onChange, label, includeDefault,
       includeDefault={includeDefault}
       defaultLabel="跟随默认模型"
       ariaLabel={label}
+      emptyHint="尚未配置可用模型，请前往「设置 → AI 与模型」配置"
       className={`${bordered ? "bordered" : ""} ${className || ""}`}
     />
   );

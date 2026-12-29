@@ -345,6 +345,25 @@ def run_multi_seed_benchmark(
             entry["naive_false_mastery_rate_mean"] = round(statistics.mean(n_fm), 4)
         results[policy] = entry
 
+    mean_curves: dict[str, list[dict[str, Any]]] = {}
+    for pname in POLICIES:
+        runs = all_runs[pname]
+        curve_len = min(len(r["daily_curve"]) for r in runs) if runs else 0
+        avg_curve: list[dict[str, Any]] = []
+        for idx in range(curve_len):
+            day_rows = [r["daily_curve"][idx] for r in runs]
+            avg_row: dict[str, Any] = {
+                "day": day_rows[0]["day"],
+                "mean_retention": round(statistics.mean(d["mean_retention"] for d in day_rows), 4),
+                "retention_ge_70_ratio": round(statistics.mean(d["retention_ge_70_ratio"] for d in day_rows), 4),
+            }
+            if all("mean_mastery_score" in d for d in day_rows):
+                avg_row["mean_mastery_score"] = round(
+                    statistics.mean(d["mean_mastery_score"] for d in day_rows), 4
+                )
+            avg_curve.append(avg_row)
+        mean_curves[pname] = avg_curve
+
     return {
         "config": {
             "days": days,
@@ -354,7 +373,8 @@ def run_multi_seed_benchmark(
             "seeds": seeds,
         },
         "policies": results,
-        "sample_curves": {p: all_runs[p][0]["daily_curve"] for p in POLICIES},
+        "mean_curves": mean_curves,
+        "sample_curves": mean_curves,
     }
 
 
@@ -412,13 +432,14 @@ def format_sim_report(summary: dict[str, Any], *, fmt: str = "text") -> str:
 def _write_curve(summary: dict[str, Any], out_path: str | Path) -> None:
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    curves = summary.get("mean_curves") or summary["sample_curves"]
     if target.suffix.lower() == ".json":
-        target.write_text(json.dumps(summary["sample_curves"], ensure_ascii=False, indent=2), encoding="utf-8")
+        target.write_text(json.dumps(curves, ensure_ascii=False, indent=2), encoding="utf-8")
         return
     with target.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["policy", "day", "mean_retention", "retention_ge_70_ratio", "mean_mastery_score"])
-        for pname, curve in summary["sample_curves"].items():
+        for pname, curve in curves.items():
             for row in curve:
                 writer.writerow([
                     pname,

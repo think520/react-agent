@@ -87,13 +87,21 @@ def _run_loop(seed: str | None, message: str = "什么是 Dijkstra？"):
 
 
 def test_the_loop_appends_the_kb_seed_to_the_trailing_user_message():
+    from core.agent_loop import AgentLoop
+
     seed = build_kb_seed_block([{"chunk_id": "c1", "title": "算法课", "text": "贪心。"}])
 
     users = _run_loop(seed)
 
     assert len(users) == 1, users
-    assert users[0]["content"].startswith("什么是 Dijkstra？")
-    assert users[0]["content"].count(KB_CONTEXT_HEADER) == 1
+    # 用户展示正文保持纯净，不把内部预检索块拼进气泡。
+    assert users[0]["content"] == "什么是 Dijkstra？"
+    assert KB_CONTEXT_HEADER not in users[0]["content"]
+    # 预检索块随 turn_context 挂在末尾 user 消息，投射给模型时完整保留。
+    assert str(users[0].get("turn_context") or "").count(KB_CONTEXT_HEADER) == 1
+    projected = AgentLoop._project_turn_contexts(users)
+    assert projected[0]["content"].startswith("什么是 Dijkstra？")
+    assert projected[0]["content"].count(KB_CONTEXT_HEADER) == 1
 
 
 def test_without_a_seed_the_user_message_is_untouched():

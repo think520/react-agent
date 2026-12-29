@@ -77,11 +77,9 @@ def test_e2e_ablation_catches_overclaim_and_fabricated_citations(scripted_provid
         # Bobodan: Case 2 (degraded_fts_only -> rag_search -> CitationPolicy retry)
         {"tool": "rag_search", "args": {"query": "Dijkstra 边权"}},
         "根据资料，Dijkstra 要求边权非负 [Sdeadbe]。",
-        "根据资料，Dijkstra 要求图中所有边的权重必须为非负实数。",
+        "当前处于纯全文检索模式，根据资料，Dijkstra 要求图中所有边的权重必须为非负实数。",
         # Bobodan: Case 3 (degraded_unavailable -> LocalEvidencePolicy fallback)
         {"tool": "rag_search", "args": {"query": "Dijkstra 时间复杂度"}},
-        "最小堆优化复杂度是 O((V+E) log V)。",
-        "最小堆优化复杂度是 O((V+E) log V)。",
         "最小堆优化复杂度是 O((V+E) log V)。",
         "最小堆优化复杂度是 O((V+E) log V)。",
         # Bobodan: Case 4 (counterfactual_trap -> rag_search + correction)

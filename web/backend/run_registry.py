@@ -25,13 +25,14 @@ DISCONNECT_REASON = "client_disconnected"
 
 @dataclass
 class RunHandle:
-    """One live run: its cancel token and its pending grace timer."""
+    """One live run: its cancel token, reader refcount, and pending grace timer."""
 
     stream_id: str
     token: CancelToken = field(default_factory=CancelToken)
     grace_seconds: float = DEFAULT_GRACE_SECONDS
     timer: threading.Timer | None = None
     disconnected: bool = False
+    active_readers: int = 1
 
 
 class RunRegistry:
@@ -44,7 +45,7 @@ class RunRegistry:
 
     def start(self, stream_id: str, grace_seconds: float | None = None) -> RunHandle:
         window = self.grace_seconds if grace_seconds is None else float(grace_seconds)
-        handle = RunHandle(stream_id=stream_id, grace_seconds=window)
+        handle = RunHandle(stream_id=stream_id, grace_seconds=window, active_readers=1)
         with self._lock:
             self._runs[stream_id] = handle
         return handle
@@ -54,28 +55,40 @@ class RunRegistry:
             return self._runs.get(stream_id)
 
     def note_disconnect(self, stream_id: str) -> None:
-        """Client dropped: start the grace timer (idempotent)."""
+        """One SSE reader left: arm the grace timer only when no readers remain."""
+        timer: threading.Timer | None = None
+        grace_seconds = 0.0
         with self._lock:
             handle = self._runs.get(stream_id)
-            if handle is None or handle.timer is not None:
+            if handle is None:
+                return
+            if handle.active_readers > 0:
+                handle.active_readers -= 1
+            if handle.active_readers > 0 or handle.timer is not None:
                 return
             handle.disconnected = True
-            timer = threading.Timer(handle.grace_seconds, self._expire, args=(stream_id,))
+            grace_seconds = handle.grace_seconds
+            timer = threading.Timer(grace_seconds, self._expire, args=(stream_id,))
             timer.daemon = True
             handle.timer = timer
-        timer.start()
-        logger.info("Stream %s disconnected; cancelling in %.0fs", stream_id, handle.grace_seconds)
+        if timer is not None:
+            timer.start()
+            logger.info("Stream %s disconnected; cancelling in %.0fs", stream_id, grace_seconds)
 
     def note_reconnect(self, stream_id: str) -> None:
-        """Client came back inside the grace window: let the run continue."""
+        """A reader attached (or reconnected): increment refcount and cancel any grace timer."""
+        timer: threading.Timer | None = None
         with self._lock:
             handle = self._runs.get(stream_id)
-            if handle is None or handle.timer is None:
+            if handle is None:
                 return
-            timer, handle.timer = handle.timer, None
+            handle.active_readers += 1
             handle.disconnected = False
-        timer.cancel()
-        logger.info("Stream %s reconnected; run continues", stream_id)
+            if handle.timer is not None:
+                timer, handle.timer = handle.timer, None
+        if timer is not None:
+            timer.cancel()
+            logger.info("Stream %s reconnected; run continues", stream_id)
 
     def cancel_now(self, stream_id: str, reason: str = "") -> None:
         """Cancel a run without waiting (explicit user stop)."""

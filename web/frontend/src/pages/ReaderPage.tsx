@@ -16,7 +16,7 @@ import { DocumentEditor } from "../components/DocumentEditor";
 import { DocumentReader } from "../components/DocumentReader";
 import { NavLibraryIcon } from "../components/icons/BobodanIcons";
 import { ApiError, api } from "../lib/api";
-import { documentKindLabel } from "../lib/documentLinks";
+import { documentKindLabel, isEditableDocument } from "../lib/documentLinks";
 import { shouldIgnoreShortcut } from "../lib/ime";
 import { useReaderTabsStore } from "../stores/readerTabsStore";
 import { useUiStore } from "../stores/uiStore";
@@ -27,8 +27,6 @@ type ReaderLocationState = {
   returnTo?: string;
   returnLabel?: string;
 } | null;
-
-const EDITABLE_KINDS = new Set(["md", "txt", "markdown", "course_document", "obsidian_note"]);
 
 
 
@@ -65,7 +63,6 @@ export function ReaderPage() {
   const openTab = useReaderTabsStore((state) => state.open);
   const closeTab = useReaderTabsStore((state) => state.close);
   const openIds = useReaderTabsStore((state) => state.openIds);
-  const scrolls = useReaderTabsStore((state) => state.scrolls);
 
   const loadDocuments = useCallback(async () => {
     if (!activeLibrary) { setDocuments([]); setLoading(false); return; }
@@ -82,13 +79,13 @@ export function ReaderPage() {
 
   useEffect(() => { void loadDocuments(); }, [loadDocuments]);
 
-  // Multi-doc tabs: open the current doc and restore its scroll position.
+  // Multi-doc tabs: open the current doc and restore its scroll position without subscribing
+  // to the reactive `scrolls` map (prevents full-page re-render on every scroll tick).
   useEffect(() => {
     if (!selectedId) return;
     openTab(selectedId);
-    if (pageRef.current) pageRef.current.scrollTop = scrolls[selectedId] || 0;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
+    if (pageRef.current) pageRef.current.scrollTop = useReaderTabsStore.getState().scrollFor(selectedId);
+  }, [openTab, selectedId]);
 
   useEffect(() => {
     if (!activeLibrary || collection !== "material") { setExtractionStatuses({}); return; }
@@ -179,7 +176,7 @@ export function ReaderPage() {
     return <EmptyState state="reading" title="尚未选择资料库" description="先创建或打开一个资料库。" />;
   }
 
-  const editAction = selected && EDITABLE_KINDS.has(selected.kind) ? (
+  const editAction = selected && isEditableDocument(selected) ? (
     <button className="quiet-button" onClick={() => setEditingDocumentId(selected.document_id)}><Pencil size={15} />编辑</button>
   ) : null;
 

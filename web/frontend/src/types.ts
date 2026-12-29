@@ -380,6 +380,16 @@ export interface ProviderPreset {
   models?: ProviderModel[];
 }
 
+export interface CustomFontItem {
+  id: string;
+  filename: string;
+  family: string;
+  format: string;
+  mime_type: string;
+  size_bytes: number;
+  url: string;
+}
+
 export interface SettingsSummary {
   workspace_name: string;
   default_provider: string;
@@ -414,7 +424,9 @@ export interface UserPreferences {
     long_term_goal: string;
   };
   appearance: {
-    reading_font: "jin-kai" | "noto-serif";
+    reading_font: "lxgw-wenkai" | "jin-kai" | "noto-serif" | "system-sans" | "custom";
+    custom_font_family?: string;
+    custom_font_file?: string;
     body_font_size: 15 | 16 | 17 | 18;
     content_width: 640 | 720 | 800;
     paper_texture: boolean;

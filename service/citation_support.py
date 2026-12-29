@@ -36,6 +36,23 @@ _DEICTIC_NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 对资料自身覆盖范围/篇幅的元说明（如「说明：本地资料里这一节只有一句概述性结论」），
+# 属于诚实边界提示，不应误判为无依据知识断言。
+_META_STATEMENT_RE = re.compile(
+    r"(?:^(?:说明|注|补充说明|提示|边界说明)\s*[：:]\s*.*(?:本地)?资料|"
+    r"(?:本地)?资料(?:里|中)?(?:这|本)?(?:一?节|部分|段|文档)?(?:只有|仅有|只给出|未给出|没有给出|仅提及|仅包含|未展开|未详述))",
+    re.IGNORECASE,
+)
+
+# kb_seed / rag_search 末尾脚部说明行，绝不能混入最后一条引用片段正文。
+_EVIDENCE_FOOTER_LINE_RE = re.compile(
+    r"^(?:以上是进入本轮前自动预检索到的片段|"
+    r"引用规则[：:]|"
+    r"（还有\s*\d+\s*条命中未列出|"
+    r"\[Reviewed Concept Map Context\]|"
+    r"以上是用户已审查知识地图)",
+)
+
 # 让步/递进连词剥离：防止「不仅支持 A 还支持 B」「not only ... but also」把「不/not」误判为否定。
 _CONCESSIVE_STRIP_RES = (
     re.compile(r"不仅(?:限于|只是|仅)?|不仅仅是?|不只是?|不止于|不光|不但"),
@@ -83,7 +100,7 @@ _ANTONYM_PAIRS: tuple[tuple[str, re.Pattern[str], re.Pattern[str], str], ...] = 
             re.IGNORECASE,
         ),
         re.compile(
-            r"(?<![不无没未])(?:支持|允许|包含|存在|适用|应用|带有|处理)[^，。；\n]{0,8}(?:有向|任意)?(?<![无非])环|"
+            r"(?<![不无没未])(?:支持|允许|包含|适用|应用|带有|处理)[^，。；\n]{0,8}(?:有向|任意)?(?<![无非])环|"
             r"(?<!no\s)\b(?:supports?|allows?|works?\s+(?:on|with))\s+(?:arbitrary\s+)?cyclic\s+graphs?\b|"
             r"(?<!no\s)\ballows?\s+cycles?\b",
             re.IGNORECASE,
@@ -169,7 +186,7 @@ _PREDICATE_POLARITY_PAIRS: tuple[tuple[re.Pattern[str], re.Pattern[str], str], .
         "前置条件",
     ),
     (
-        re.compile(r"(?:不允许|禁止|不可|不能|严禁|\b(?:forbids?|prohibits?|cannot|not\s+allowed)\b)", re.IGNORECASE),
+        re.compile(r"(?:不允许|禁止|(?<!可)不可|(?<!能)不能|严禁|\b(?:forbids?|prohibits?|cannot|not\s+allowed)\b)", re.IGNORECASE),
         re.compile(r"(?<![不无没未])(?:允许|可以|\b(?:allows?|permits?)\b)", re.IGNORECASE),
         "权限/约束",
     ),
@@ -184,7 +201,7 @@ _PREDICATE_POLARITY_PAIRS: tuple[tuple[re.Pattern[str], re.Pattern[str], str], .
         "收敛性质",
     ),
     (
-        re.compile(r"(?:不开启|关闭|禁用|默认关闭|\b(?:disabled?|turned\s+off)\b)", re.IGNORECASE),
+        re.compile(r"(?:不开启|默认关闭|(?<![未没不非])(?:关闭|禁用)|\b(?:disabled?|turned\s+off)\b)", re.IGNORECASE),
         re.compile(r"(?<![不未])(?:默认)?(?:开启|启用|打开)|\benabled?\b", re.IGNORECASE),
         "开关状态",
     ),
@@ -270,6 +287,16 @@ def _extract_source_from_header(header: str) -> tuple[str, str]:
     return title, pre_colon
 
 
+def _strip_evidence_footer_lines(lines: list[str]) -> list[str]:
+    kept: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if _EVIDENCE_FOOTER_LINE_RE.match(stripped):
+            break
+        kept.append(line)
+    return kept
+
+
 def _extract_labeled_blocks(text: str, store: dict[str, EvidenceSnippet]) -> None:
     if not text:
         return
@@ -281,23 +308,25 @@ def _extract_labeled_blocks(text: str, store: dict[str, EvidenceSnippet]) -> Non
         block = text[start:end].strip()
         if not block:
             continue
-        lines = block.splitlines()
-        first_line = lines[0].strip() if lines else ""
+        lines = _strip_evidence_footer_lines(block.splitlines())
+        if not lines:
+            continue
+        first_line = lines[0].strip()
         title, _ = _extract_source_from_header(first_line)
-        body = ""
-        # Two common single-line / multi-line formats:
-        # 1) "- [Sxxxxxx] Title · chunk_id：Chunk text..."
-        # 2) "[Sxxxxxx] source=foo score=0.9 ... \nChunk text..."
-        if first_line.startswith("source=") or len(lines) > 1:
-            body_lines = lines[1:] if len(lines) > 1 else []
-            if not body_lines and ("：" in first_line or ": " in first_line):
-                body = re.split(r"[：:]\s*", first_line, maxsplit=1)[1]
-            else:
-                body = "\n".join(body_lines)
+        body_lines = [ln for ln in lines[1:] if ln.strip()]
+        # Two common formats:
+        # 1) Header-only first line: "[Sxxxxxx] source=foo ..." or "[Sxxxxxx] Title — domain\nbody"
+        # 2) Single-line kb_seed hit: "- [Sxxxxxx] Title · chunk_id：Chunk text..."
+        is_header_only_first = first_line.startswith("source=") or (
+            bool(body_lines) and "：" not in first_line and ": " not in first_line
+        )
+        if is_header_only_first:
+            body = "\n".join(body_lines)
         elif "：" in first_line or ": " in first_line:
-            body = re.split(r"[：:]\s*", first_line, maxsplit=1)[1]
+            first_body = re.split(r"[：:]\s*", first_line, maxsplit=1)[1].strip()
+            body = "\n".join([first_body, *body_lines]) if body_lines else first_body
         else:
-            body = first_line
+            body = "\n".join([first_line, *body_lines]) if body_lines else first_line
         _upsert_snippet(
             store,
             EvidenceSnippet(cite_label=label, text=body or first_line, title=title),
@@ -433,15 +462,50 @@ def _split_clauses(text: str) -> list[str]:
     return [chunk.strip() for chunk in _CLAUSE_SPLIT_RE.split(text or "") if chunk.strip()]
 
 
+def _extract_table_row_claims(line: str) -> list[tuple[str, str]]:
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    if not cells:
+        return []
+    row_header = CITATION_MARKER.sub("", cells[0]).strip()
+    pairs: list[tuple[str, str]] = []
+    for idx, cell in enumerate(cells):
+        c_matches = list(CITATION_MARKER.finditer(cell))
+        if not c_matches:
+            continue
+        bare_cell = CITATION_MARKER.sub("", cell).strip(" ；;，,、:：-–—")
+        if not bare_cell:
+            continue
+        claim_text = f"{row_header} {bare_cell}".strip() if idx > 0 and row_header else bare_cell
+        for m in c_matches:
+            pairs.append((claim_text, m.group(1)))
+    return pairs
+
+
 def _extract_claim_pairs(response_text: str) -> list[tuple[str, str]]:
     """把含 [Sxxxxxx] 的回答拆成 (断言文本, cite_label) 对，跳过代码与无实体指代句。"""
     masked = _mask_code(response_text or "")
-    # 先按大句边界切分（注意句号可能在标签之前：「……。 [Sa1b2c3]」）
-    segments = [seg.strip() for seg in re.split(r"(?:\r?\n+|[。！？!?]+|\.(?=\s|$|\[S[0-9a-f]{6}\]))", masked) if seg.strip()]
+    # 先逐行隔离 Markdown 表格行，防止 `|` 单元格被跨列拼接或截断。
+    segments: list[str] = []
+    for raw_line in masked.splitlines():
+        stripped_line = raw_line.strip()
+        if not stripped_line:
+            continue
+        if stripped_line.count("|") >= 2 and (stripped_line.startswith("|") or stripped_line.endswith("|")):
+            segments.append(stripped_line)
+            continue
+        for seg in re.split(r"(?:[。！？!?]+|\.(?=\s|$|\[S[0-9a-f]{6}\]))", stripped_line):
+            cleaned_seg = seg.strip()
+            if cleaned_seg:
+                segments.append(cleaned_seg)
+
     claims_with_labels: list[tuple[str, str]] = []
     last_claim_text = ""
 
     for seg in segments:
+        if seg.count("|") >= 2 and (seg.startswith("|") or seg.endswith("|")):
+            claims_with_labels.extend(_extract_table_row_claims(seg))
+            continue
+
         matches = list(CITATION_MARKER.finditer(seg))
         bare_text = CITATION_MARKER.sub("", seg).strip(" ；;，,、:：-–—")
         if not matches:
@@ -457,21 +521,32 @@ def _extract_claim_pairs(response_text: str) -> list[tuple[str, str]]:
 
         distinct_labels = {m.group(1) for m in matches}
         if len(distinct_labels) > 1:
-            # 同句多引用：按分句归属每个子断言，避免左右互串。
-            sub_clauses = [c.strip() for c in re.split(r"[，,;；]+", seg) if c.strip()]
-            pending_text = ""
-            for clause in sub_clauses:
-                c_matches = list(CITATION_MARKER.finditer(clause))
-                c_bare = CITATION_MARKER.sub("", clause).strip(" ：:")
-                if not c_matches:
-                    pending_text = f"{pending_text} {c_bare}".strip()
+            # 同句多引用：优先按分号切分，同一分号段内仍有多个不同标签再按逗号切，
+            # 且把当前分句之前尚未归属任何引用的条件/主语前缀保留下来。
+            semi_parts = [c.strip() for c in re.split(r"[;；]+", seg) if c.strip()]
+            for semi in semi_parts:
+                s_matches = list(CITATION_MARKER.finditer(semi))
+                if not s_matches:
                     continue
-                claim_body = f"{pending_text} {c_bare}".strip() if not c_bare else c_bare
-                if pending_text and len(_extract_tokens(c_bare, drop_deictic=True)) < 2:
-                    claim_body = f"{pending_text} {c_bare}".strip()
+                s_distinct = {m.group(1) for m in s_matches}
+                if len(s_distinct) == 1:
+                    s_bare = CITATION_MARKER.sub("", semi).strip(" ：:")
+                    if s_bare:
+                        for m in s_matches:
+                            claims_with_labels.append((s_bare, m.group(1)))
+                    continue
+                sub_clauses = [c.strip() for c in re.split(r"[，,]+", semi) if c.strip()]
                 pending_text = ""
-                for m in c_matches:
-                    claims_with_labels.append((claim_body, m.group(1)))
+                for clause in sub_clauses:
+                    c_matches = list(CITATION_MARKER.finditer(clause))
+                    c_bare = CITATION_MARKER.sub("", clause).strip(" ：:")
+                    if not c_matches:
+                        pending_text = f"{pending_text} {c_bare}".strip()
+                        continue
+                    claim_body = f"{pending_text} {c_bare}".strip() if pending_text else c_bare
+                    pending_text = ""
+                    for m in c_matches:
+                        claims_with_labels.append((claim_body, m.group(1)))
             last_claim_text = bare_text
             continue
 
@@ -520,6 +595,13 @@ def _detect_complexity_conflict(claim_clean: str, evidence_clause_clean: str) ->
     return f"复杂度断言（{claimed}）与引用片段（{found}）不一致，请核对原文。"
 
 
+def _predicate_window_tokens(text: str, match: re.Match[str], radius: int = 22) -> set[str]:
+    start = max(0, match.start() - radius)
+    end = min(len(text), match.end() + radius)
+    window = text[start:match.start()] + " " + text[match.end():end]
+    return _extract_tokens(window, drop_deictic=True)
+
+
 def _detect_predicate_polarity_conflict(
     claim_clean: str,
     evidence_clause_clean: str,
@@ -528,12 +610,23 @@ def _detect_predicate_polarity_conflict(
     if shared_count < 2:
         return None
     for neg_re, pos_re, label in _PREDICATE_POLARITY_PAIRS:
-        c_neg = bool(neg_re.search(claim_clean))
-        c_pos = bool(pos_re.search(claim_clean)) and not c_neg
-        e_neg = bool(neg_re.search(evidence_clause_clean))
-        e_pos = bool(pos_re.search(evidence_clause_clean)) and not e_neg
-        if (c_neg and e_pos) or (c_pos and e_neg):
-            return f"句子中的{label}（肯定/否定）与引用片段表述相反，请核对原文。"
+        c_neg_m = neg_re.search(claim_clean)
+        c_pos_m = None if c_neg_m else pos_re.search(claim_clean)
+        e_neg_m = neg_re.search(evidence_clause_clean)
+        e_pos_m = None if e_neg_m else pos_re.search(evidence_clause_clean)
+        pair: tuple[re.Match[str], re.Match[str]] | None = None
+        if c_neg_m and e_pos_m:
+            pair = (c_neg_m, e_pos_m)
+        elif c_pos_m and e_neg_m:
+            pair = (c_pos_m, e_neg_m)
+        if pair is None:
+            continue
+        # 要求极性词项邻域内至少共享 1 个核心主/宾语词，防止跨分句风马牛不相及的谓词互撞。
+        c_local = _predicate_window_tokens(claim_clean, pair[0])
+        e_local = _predicate_window_tokens(evidence_clause_clean, pair[1])
+        if c_local and e_local and not (c_local & e_local):
+            continue
+        return f"句子中的{label}（肯定/否定）与引用片段表述相反，请核对原文。"
     return None
 
 
@@ -554,8 +647,21 @@ def check_citation_support(
 
     warnings: list[SupportWarning] = []
     seen_keys: set[tuple[str, str]] = set()
+    claim_pairs = _extract_claim_pairs(response_text)
 
-    for claim, label in _extract_claim_pairs(response_text):
+    # 同一条断言联合引用多个来源（如「结论 [S1][S2]」）时，收集其所有引用片段的词项并集，
+    # 避免跨源综合断言因单独对比某一片段而误报 low_overlap。
+    claim_union_tokens: dict[str, set[str]] = {}
+    for claim, label in claim_pairs:
+        snippet = evidence_map.get(label)
+        if snippet is None or not snippet.text.strip():
+            continue
+        bucket = claim_union_tokens.setdefault(claim, set())
+        bucket.update(_extract_tokens(f"{snippet.title} {snippet.text}"))
+
+    for claim, label in claim_pairs:
+        if _META_STATEMENT_RE.search(claim):
+            continue
         snippet = evidence_map.get(label)
         if snippet is None or not snippet.text.strip():
             continue
@@ -567,8 +673,9 @@ def check_citation_support(
 
         evidence_all_tokens = _extract_tokens(f"{snippet.title} {snippet.text}")
         overlap = claim_tokens & evidence_all_tokens
+        union_overlap = claim_tokens & claim_union_tokens.get(claim, evidence_all_tokens)
 
-        if not overlap and len(claim_tokens) >= 4:
+        if not overlap and not union_overlap and len(claim_tokens) >= 4:
             key = (label, "low_overlap")
             if key not in seen_keys:
                 seen_keys.add(key)

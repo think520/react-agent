@@ -333,6 +333,19 @@ class InteractionService:
             conn.close()
         return [_row_to_dict(row) for row in rows]
 
+    def list_for_session(self, chat_session_id: str) -> list[dict]:
+        """Return all persisted interactions belonging to ``chat_session_id``."""
+        self.init_db()
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM interactions WHERE chat_session_id = ? ORDER BY created_at",
+                (chat_session_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [_row_to_dict(row) for row in rows]
+
     def list_pending(self, limit: int = 1) -> list[dict]:
         """跨会话的挂起问题（W1 E6 接线：next_objective 要知道"用户还欠一个回答"）。
 

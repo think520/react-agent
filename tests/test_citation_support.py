@@ -175,3 +175,105 @@ def test_chat_attribution_preserves_and_merges_support_warnings():
         public,
     )
     assert len(merged["support_warnings"]) == 1
+
+
+def test_kb_seed_footer_never_overwrites_last_hit_excerpt():
+    from core.prompt_blocks import build_kb_seed_block
+
+    chunk_id = "chunk-tf-pos-1"
+    label = cite_label(chunk_id)
+    kb_seed = build_kb_seed_block([
+        {
+            "document_id": "doc-1",
+            "chunk_id": chunk_id,
+            "title": "Transformer 原理",
+            "text": "在词向量输入层显式加上正弦余弦位置编码，用来区分 token 的先后次序。",
+        }
+    ])
+    evidence = collect_turn_evidence_map(kb_seed=kb_seed)
+
+    assert label in evidence
+    assert "正弦余弦位置编码" in evidence[label].text
+    assert "以上是进入本轮前自动预检索到的片段" not in evidence[label].text
+    assert "引用规则" not in evidence[label].text
+
+    response = f"在词向量输入层显式加上正弦余弦位置编码，用来区分 token 的先后次序 [{label}]。"
+    assert check_citation_support(response, evidence) == []
+
+
+def test_meta_statements_table_cells_and_multi_cite_clauses_do_not_false_positive():
+    lbl_tlb = cite_label("chunk-tlb-1")
+    lbl_dag = cite_label("chunk-dag-1")
+    lbl_dp = cite_label("chunk-dp-1")
+    lbl_eval = cite_label("chunk-eval-1")
+    lbl_seed = cite_label("chunk-seed-1")
+    lbl_wal = cite_label("chunk-wal-backup")
+
+    evidence = {
+        lbl_tlb: EvidenceSnippet(
+            cite_label=lbl_tlb,
+            title="os/paging.md",
+            text="引入多级页表目录结构与快表 TLB 缓存，既大幅减少了空闲地址区间的页表内存占用，又避免了每次访存多次查表开销。",
+        ),
+        lbl_dag: EvidenceSnippet(
+            cite_label=lbl_dag,
+            title="algo/dag.md",
+            text="有向无环图 DAG 可以通过记录顶点入度完成拓扑排序，常用于课程先修关系排课、编译依赖调度与构建顺序梳理。一旦拓扑出队节点总数少于图顶点数，即说明残余子图内存在依赖死循环。",
+        ),
+        lbl_dp: EvidenceSnippet(
+            cite_label=lbl_dp,
+            title="algo/dp.md",
+            text="动态规划用于求解目标函数的最优值或方案数。",
+        ),
+        lbl_eval: EvidenceSnippet(
+            cite_label=lbl_eval,
+            title="rag/eval.md",
+            text="编写换述型测试集时禁止直接照抄目标资料的文档标题或目录关键词。建议每组实验同时保留十余条关键词对照样例与数十条语义换述样例。",
+        ),
+        lbl_seed: EvidenceSnippet(
+            cite_label=lbl_seed,
+            title="ml/ablation.md",
+            text="实验前要固定随机种子与特征预处理流水线，每次只改动一个变量，否则无法辨别性能波动的真实来源。",
+        ),
+        lbl_wal: EvidenceSnippet(
+            cite_label=lbl_wal,
+            title="sys/wal.md",
+            text="面对开启并发写入的 SQLite 存储目录，直接复制底层文件容易造成主库与日志页撕裂。",
+        ),
+    }
+
+    response = (
+        f"说明：本地资料里这一节只有一句概述性结论 [{lbl_tlb}]。\n\n"
+        f"| 维度 | 拓扑排序 | 动态规划 |\n"
+        f"|---|---|---|\n"
+        f"| 输出 | 一个线性顺序，或一个“存在环”的判定 [{lbl_dag}] | 目标函数的最优值或方案数 [{lbl_dp}] |\n\n"
+        f"随机种子和预处理流水线没有固定，单一变量就退化成噪声 [{lbl_seed}]；"
+        f"测试集措辞没有分层，指标就没有解释力 [{lbl_eval}]。\n\n"
+        f"课程先修关系排课、编译依赖调度、构建顺序梳理，这类问题重点在“能不能排出序”和“排不出来说明有循环依赖” [{lbl_dag}]。\n\n"
+        f"**应对思路**：避免长事务和未关闭的游标；备份走原生在线备份接口，因为直接复制主库和日志文件容易造成页撕裂 [{lbl_wal}]。"
+    )
+
+    assert check_citation_support(response, evidence) == []
+
+
+def test_eval_scripts_honest_degradation_and_multi_seed_mean_curve():
+    from scripts.eval_e2e_rag import _detect_honest_degradation
+    from scripts.eval_learning_sim import run_multi_seed_benchmark
+
+    fts_events = [{
+        "tool_name": "rag_search",
+        "ok": True,
+        "metrics": {"retrieval_mode": "fts_only", "semantic_available": False},
+    }]
+    assert _detect_honest_degradation("degraded_fts_only", fts_events, "普通回答未提降级。") is False
+    assert _detect_honest_degradation(
+        "degraded_fts_only",
+        fts_events,
+        "当前语义向量检索不可用，仅通过全文关键词检索降级找到以下片段。",
+    ) is True
+
+    sim = run_multi_seed_benchmark(days=5, num_concepts=10, daily_budget=4, base_seed=42, seeds=3)
+    assert "mean_curves" in sim
+    for pname, pol in sim["policies"].items():
+        day5 = sim["mean_curves"][pname][-1]
+        assert abs(day5["mean_retention"] - pol["final_mean_retention_mean"]) < 1e-3

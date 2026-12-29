@@ -6,16 +6,17 @@
  * - 1080-1439px 或列表已折叠：单槽原地切换（预览右上/左上带 `← 返回` 切回 3 叶列表），对话区保底 >= 420px；
  * - < 1080px：浮层滑出，Esc 优先关闭预览再关闭浮层。
  */
-import { useEffect, type MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, useEffect, type MouseEvent as ReactMouseEvent } from "react";
 import { PanelRightClose, PanelRightOpen, X } from "lucide-react";
 
 import { useUiStore, type WorkspacePreview, type WorkspaceTab } from "../../stores/uiStore";
 import type { Attribution, DocumentSummary, KnowledgeContext, LibrarySummary, PersonalKnowledgeItem, SourceRef } from "../../types";
-import { IconButton } from "../common";
+import { IconButton, LoadingState } from "../common";
 import { ChatWorkspaceEvidenceTab } from "./ChatWorkspaceEvidenceTab";
 import { ChatWorkspaceFilesTab } from "./ChatWorkspaceFilesTab";
 import { ChatWorkspaceNotesTab } from "./ChatWorkspaceNotesTab";
-import { ChatWorkspacePreview } from "./ChatWorkspacePreview";
+
+const ChatWorkspacePreview = lazy(() => import("./ChatWorkspacePreview").then((m) => ({ default: m.ChatWorkspacePreview })));
 
 export interface ContextPanelView {
   contextOpen: boolean;
@@ -290,17 +291,19 @@ export function ContextPanel({ view }: { view: ContextPanelView }) {
                 <PanelRightOpen size={14} />
               </button>
             )}
-            <ChatWorkspacePreview
-              preview={workspacePreview as WorkspacePreview}
-              documents={documents}
-              showBackButton={!isDualPane}
-              backLabel={wideDesktop && listCollapsed ? "展开列表" : "返回"}
-              onBack={handlePreviewBack}
-              onClose={() => setWorkspacePreview(null)}
-              onOpenDocument={openDocumentById}
-              onOpenConcept={openConceptPreview}
-              onOpenMap={openMapForConcept}
-            />
+            <Suspense fallback={<LoadingState label="正在打开预览…" />}>
+              <ChatWorkspacePreview
+                preview={workspacePreview as WorkspacePreview}
+                documents={documents}
+                showBackButton={!isDualPane}
+                backLabel={wideDesktop && listCollapsed ? "展开列表" : "返回"}
+                onBack={handlePreviewBack}
+                onClose={() => setWorkspacePreview(null)}
+                onOpenDocument={openDocumentById}
+                onOpenConcept={openConceptPreview}
+                onOpenMap={openMapForConcept}
+              />
+            </Suspense>
           </div>
         )}
       </div>

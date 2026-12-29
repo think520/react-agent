@@ -8,6 +8,7 @@
  * 楷体只在「阅读字体 = 今楷」时被使用，浏览器按需请求，首屏不加载。
  */
 @import "../noto-serif-sc.css";
+@import "../lxgw-wenkai.css";
 
 @font-face {
   font-family: "Luo";

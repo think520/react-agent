@@ -30,7 +30,7 @@
 .providers-detail-head { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; }
 .providers-detail-head i { border-radius: 6px; background: var(--paper-sunken); padding: 1px 6px; color: var(--muted); font-size: 12px; font-style: normal; }
 .providers-detail-meta { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px; }
-.providers-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.providers-detail-actions { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border); background: var(--paper-soft); padding: 12px 0 4px; }
 .settings-model-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink); font-size: 13px; font-weight: 600; }
 .settings-model-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .settings-model-list { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -201,3 +201,39 @@
   .rag-role-primer, .rag-metrics, .rag-preset-grid { grid-template-columns: minmax(0, 1fr); }
   .rag-test-bar { flex-direction: column; }
 }
+
+/* ── 设置区 · 阅读字体实时对比预览与自定义字体面板 ── */
+.font-preview-card { display: grid; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4); background: var(--paper-soft); }
+.font-preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.font-preview-head strong { color: var(--blue); font-size: 13px; font-weight: 650; }
+.font-preview-badge { border-radius: var(--radius-sm); padding: 2px 8px; background: var(--sage-wash); color: var(--sage-deep); font-size: 12px; font-weight: 600; }
+.font-preview-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.font-preview-body { display: grid; gap: var(--space-2); border-top: 1px solid var(--border-subtle); padding-top: var(--space-3); color: var(--ink); font-family: var(--font-reading); font-size: var(--body-font-size); line-height: 1.85; }
+.font-preview-body h4 { margin: 0; color: var(--blue); font-family: var(--font-reading); font-size: 1.15em; font-weight: 600; line-height: 1.4; }
+.font-preview-body p { margin: 0; }
+.font-preview-body code { border-radius: var(--radius-sm); padding: 1px var(--space-1); background: var(--paper-sunken); font-family: var(--font-mono); font-size: 0.88em; }
+.font-preview-quote { margin: 0; border-left: 2px solid var(--sage); padding: 2px 0 2px var(--space-3); color: var(--muted); }
+.font-compare-strip { display: grid; gap: 6px; border-top: 1px dashed var(--border); padding-top: var(--space-3); }
+.font-compare-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: baseline; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; background: var(--paper); color: var(--ink); text-align: left; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.font-compare-row:hover { border-color: var(--border-strong); }
+.font-compare-row.active { border-color: var(--blue); background: var(--blue-wash); }
+.font-compare-row span { color: var(--muted); font-size: 12px; font-weight: 600; }
+.font-compare-row strong { overflow: hidden; font-size: 15px; font-weight: 400; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; font-synthesis: weight; }
+
+.custom-font-panel { display: grid; gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); background: var(--surface-0); }
+.custom-font-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.custom-font-chip { min-height: 26px; border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 0 10px; background: var(--paper-soft); color: var(--muted); font-size: 12px; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.custom-font-chip:hover { border-color: var(--border-strong); color: var(--ink); }
+.custom-font-chip.active { border-color: var(--blue); background: var(--blue-wash); color: var(--blue); font-weight: 650; }
+.custom-font-input-row { display: flex; gap: var(--space-2); }
+.custom-font-input-row input { min-width: 0; flex: 1; border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 7px 10px; background: var(--paper); color: var(--ink); font-size: 12.5px; outline: 0; }
+.custom-font-input-row input:focus { border-color: var(--blue); }
+.custom-font-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.custom-font-upload-row small { color: var(--faint); font-size: 12px; }
+.custom-font-error { margin: 0; color: var(--danger); font-size: 12px; }
+.custom-font-list { display: grid; gap: 6px; border-top: 1px solid var(--border); padding-top: var(--space-2); }
+.custom-font-item { display: flex; align-items: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 7px 10px; background: var(--paper-soft); }
+.custom-font-item.active { border-color: var(--blue); background: var(--blue-wash); }
+.custom-font-item > div { display: grid; min-width: 0; flex: 1; gap: 1px; }
+.custom-font-item strong { overflow: hidden; color: var(--ink); font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.custom-font-item small { overflow: hidden; color: var(--faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

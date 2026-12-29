@@ -77,6 +77,22 @@ class EventLog:
             )
         return seq
 
+    def append_batch(self, stream_id: str, frames: list[tuple[int, str, object, float]]) -> None:
+        """Persist a batch of pre-sequenced frames in one SQLite transaction."""
+        if not frames:
+            return
+        rows = [
+            (stream_id, int(seq), str(event), json.dumps(data, ensure_ascii=False, default=str), float(ts))
+            for seq, event, data, ts in frames
+        ]
+        with self._connect() as connection:
+            begin_immediate(connection)
+            connection.executemany(
+                "INSERT OR IGNORE INTO stream_events (stream_id, seq, event, data, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+
     def read_after(self, stream_id: str, after_seq: int = 0, limit: int = MAX_READ_LIMIT) -> list[dict]:
         """Frames with seq > after_seq, in order."""
         capped = max(1, min(int(limit), MAX_READ_LIMIT))

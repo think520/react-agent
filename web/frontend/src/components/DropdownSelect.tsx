@@ -27,6 +27,7 @@ export function DropdownSelect({
   className = "",
   triggerClassName = "",
   placeholder = "请选择",
+  emptyHint = "暂无可选项",
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -39,12 +40,13 @@ export function DropdownSelect({
   className?: string;
   triggerClassName?: string;
   placeholder?: string;
+  emptyHint?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [panelPos, setPanelPos] = useState({ top: 0, left: 0, minWidth: 0, up: false });
+  const [panelPos, setPanelPos] = useState({ top: 0, bottom: 0, left: 0, minWidth: 0, up: false });
 
   const flatOptions = useMemo<DropdownOption[]>(() => {
     const list: DropdownOption[] = [];
@@ -67,10 +69,12 @@ export function DropdownSelect({
     if (disabled) return;
     if (!open && buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
-      const panelHeight = Math.min(320, flatOptions.length * 34 + 16);
+      const panelHeight = Math.min(320, Math.max(1, flatOptions.length) * 34 + 24);
       const spaceBelow = window.innerHeight - rect.bottom;
       const up = spaceBelow < panelHeight + 8 && rect.top > spaceBelow;
-      setPanelPos({ top: rect.bottom, left: rect.left, minWidth: Math.max(rect.width, 160), up });
+      const minWidth = Math.max(rect.width, 180);
+      const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8));
+      setPanelPos({ top: rect.top, bottom: rect.bottom, left: clampedLeft, minWidth, up });
       setActiveIndex(-1);
     }
     setOpen((current) => !current);
@@ -84,13 +88,18 @@ export function DropdownSelect({
       if (panelRef.current?.contains(target)) return;
       setOpen(false);
     }
-    function onScroll() { setOpen(false); }
+    function onResize() { setOpen(false); }
+    function onScroll(event: Event) {
+      // Allow scrolling inside the dropdown list itself without closing it.
+      if (panelRef.current && event.target instanceof Node && panelRef.current.contains(event.target)) return;
+      setOpen(false);
+    }
     document.addEventListener("mousedown", onDown);
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);
@@ -127,13 +136,16 @@ export function DropdownSelect({
     maxWidth: 340,
   };
   if (panelPos.up) {
-    panelStyle.bottom = window.innerHeight - (panelPos.top - 8);
+    panelStyle.bottom = window.innerHeight - panelPos.top + 4;
   } else {
-    panelStyle.top = panelPos.top + 4;
+    panelStyle.top = panelPos.bottom + 4;
   }
 
   const panel = open && createPortal(
     <div ref={panelRef} className="dropdown-panel" role="listbox" aria-label={ariaLabel} style={panelStyle}>
+      {flatOptions.length === 0 && (
+        <div className="dropdown-empty" role="status">{emptyHint}</div>
+      )}
       {includeDefault && <button type="button" role="option" aria-selected={value === "default"} className={`dropdown-item ${value === "default" ? "selected" : ""} ${activeIndex === 0 ? "active" : ""}`} onClick={() => select("default")} onMouseEnter={() => setActiveIndex(0)}><span>{defaultLabel}</span>{value === "default" && <Check size={14} />}</button>}
       {groups ? groups.map((group) => (
         <div className="dropdown-group" key={group.label}>

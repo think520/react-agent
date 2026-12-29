@@ -166,10 +166,12 @@ class Session:
         if failed_index is None:
             return False
 
+        from core.prompt_blocks import strip_kb_seed
+
         user_index = None
         for index in range(failed_index - 1, -1, -1):
             message = self.messages[index]
-            if message.get("role") == "user" and message.get("content") == target:
+            if message.get("role") == "user" and strip_kb_seed(str(message.get("content") or "")) == target:
                 user_index = index
                 break
         if user_index is None:

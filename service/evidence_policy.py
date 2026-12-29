@@ -19,8 +19,10 @@ class LocalEvidencePolicy:
     max_retries = 1
     no_hit_disclosure = "资料库中未找到直接依据"
 
-    @staticmethod
-    def is_satisfied(tool_history: list[dict[str, Any]]) -> bool:
+    def __init__(self, *, has_kb_seed: bool = False) -> None:
+        self._has_kb_seed = bool(has_kb_seed)
+
+    def is_satisfied(self, tool_history: list[dict[str, Any]]) -> bool:
         for record in tool_history:
             if record.get("name") != "rag_search" or not record.get("ok"):
                 continue
@@ -30,7 +32,7 @@ class LocalEvidencePolicy:
                 return True
             if status is None and bool(data.get("results")):
                 return True
-        return False
+        return self._has_kb_seed and not self._has_no_hit(tool_history)
 
     @staticmethod
     def _has_no_hit(tool_history: list[dict[str, Any]]) -> bool:
