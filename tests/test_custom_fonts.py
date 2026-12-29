@@ -46,6 +46,24 @@ def test_preference_service_accepts_lxgw_wenkai_and_custom_font(tmp_path):
     assert custom["appearance"]["custom_font_file"] == "deadbeef_demo.woff2"
 
 
+def test_preference_service_migrates_legacy_jin_kai_and_rejects_new_writes(tmp_path):
+    (tmp_path / "preferences.json").write_text(
+        '{"schema_version": 4, "revision": 2, "appearance": {"reading_font": "jin-kai"}}',
+        encoding="utf-8",
+    )
+    service = PreferenceService(home=str(tmp_path))
+    loaded = service.get()
+    assert loaded["appearance"]["reading_font"] == "lxgw-wenkai"
+
+    with pytest.raises(ValueError, match="appearance.reading_font"):
+        service.patch(
+            revision=loaded["revision"],
+            patch={"appearance": {"reading_font": "jin-kai"}},
+            available_providers=set(),
+            available_skills=set(),
+        )
+
+
 def test_font_service_save_list_resolve_delete_and_guards(tmp_path):
     service = FontService(home=str(tmp_path))
     assert service.list_fonts() == []

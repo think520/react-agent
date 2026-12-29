@@ -18,6 +18,7 @@ import { MathText } from "./MathText";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { api, documentAssetUrl, documentRawEmbedUrl, downloadDocumentRaw, fetchDocumentRawText, splitFrontmatter } from "../lib/api";
 import { userMessageFor } from "../lib/errorHints";
+import { SafeMarkdownLink } from "../lib/markdownLinks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import { HIGHLIGHT_CLASS, highlightQuote, unwrapHighlight } from "../lib/domHighlight";
 import { anchorDraftFromRange } from "../lib/readerAnchors";
@@ -1006,6 +1007,7 @@ export function DocumentReader({
                 remarkPlugins={MARKDOWN_REMARK_PLUGINS}
                 rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
                 components={{
+                  a: SafeMarkdownLink,
                   img: ({ src, alt }) => (
                     <img
                       src={documentAssetUrl(selected.document_id, src ?? "")}
@@ -1046,6 +1048,7 @@ export function DocumentReader({
                   remarkPlugins={MARKDOWN_REMARK_PLUGINS}
                   rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
                   components={{
+                    a: SafeMarkdownLink,
                     // Relative image paths only resolve through our asset
                     // endpoint: parsing kept the markdown, but the file was
                     // never reachable from the browser before.

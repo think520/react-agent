@@ -14,6 +14,10 @@ from __future__ import annotations
 import sys
 
 from importlib import metadata
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_FORBIDDEN_FONT_DIR = REPO_ROOT / "web" / "frontend" / "public" / "assets" / "fonts" / "kami-reading"
 
 # Windows 控制台默认 GBK 编码，打印中文检查结果会 UnicodeEncodeError
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -25,8 +29,8 @@ _FORBIDDEN = ("gpl", "agpl")
 # 这些包由我们自己的依赖引入且已知许可宽松，元数据缺失时不误报
 _KNOWN_PERMISSIVE = {
     "pypdf", "python-docx", "python-pptx", "fastapi", "uvicorn", "httpx",
-    "pydantic", "starlette", "python-dotenv", "PyYAML", "rich",
-    "prompt_toolkit", "mcp", "qdrant-client", "python-multipart",
+    "socksio", "pydantic", "starlette", "python-dotenv", "pyyaml",
+    "mcp", "qdrant-client", "python-multipart",
 }
 
 
@@ -60,13 +64,20 @@ def main() -> int:
         for name, reason in sorted(unknown):
             print(f"  - {name}: {reason}")
 
+    if _FORBIDDEN_FONT_DIR.exists():
+        print(
+            f"发现未授权商业字体目录，禁止进入发布：{_FORBIDDEN_FONT_DIR}",
+            file=sys.stderr,
+        )
+        return 1
+
     if violations:
         print("发现 GPL/AGPL 依赖，禁止进入发布：", file=sys.stderr)
         for name, license_text in sorted(violations):
             print(f"  - {name}: {license_text}", file=sys.stderr)
         return 1
 
-    print(f"许可证检查通过：未发现 GPL/AGPL 依赖（{len(unknown)} 个未知需人工确认）。")
+    print(f"许可证检查通过：未发现 GPL/AGPL 依赖或未授权字体（{len(unknown)} 个未知需人工确认）。")
     return 0
 
 

@@ -159,3 +159,16 @@ class TestSourceSection:
         )
         assert s.metadata == {}
         assert s.text == ""
+
+
+class TestStaticParserImports:
+    def test_parsers_init_uses_static_imports_without_importlib(self):
+        import rag.parsers as parsers_pkg
+
+        source = Path(parsers_pkg.__file__).read_text(encoding="utf-8")
+        assert "importlib" not in source
+        assert parsers_pkg.SUPPORTED_EXTENSIONS == {".md", ".txt", ".pdf", ".docx", ".pptx"}
+        for ext in (".md", ".txt", ".pdf", ".docx", ".pptx"):
+            mod = parsers_pkg._PARSER_MODULES[ext]
+            assert callable(getattr(mod, "parse", None))
+

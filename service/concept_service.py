@@ -54,6 +54,15 @@ class ConceptService:
         self._workspace = workspace
         self._store = _store(workspace)
 
+    def close(self) -> None:
+        self._store.close()
+
+    def __enter__(self) -> "ConceptService":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
     # ------------------------------------------------------------------
     # Graph state
     # ------------------------------------------------------------------

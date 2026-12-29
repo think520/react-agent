@@ -4,7 +4,7 @@ import type {
   ChatReference,
 } from "../../types";
 import type {  } from "../chatStreamEvents";
-import { ApiError, getActiveLibraryId, json, type ErrorEnvelope } from "./http";
+import { ApiError, applyApiHeadersAsync, getActiveLibraryId, json, resolveApiToken, type ErrorEnvelope } from "./http";
 import type { ChatStreamEvent } from "./types";
 
 export const RESUME_DELAYS_MS = [300, 900, 2000];
@@ -35,8 +35,9 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
  */
 /** The original file's text, for the in-page original view (md/txt only). */
 export async function fetchDocumentRawText(documentId: string): Promise<string> {
-  const response = await fetch(documentRawUrl(documentId), {
-    headers: getActiveLibraryId() ? { "X-Bobodan-Library-ID": getActiveLibraryId() } : undefined,
+  const url = documentRawUrl(documentId);
+  const response = await fetch(url, {
+    headers: await applyApiHeadersAsync(url),
   });
   if (!response.ok) {
     throw new ApiError(
@@ -72,8 +73,9 @@ export function splitFrontmatter(text: string): { meta: string; body: string } {
  * pretends the browser can lay the document out.
  */
 export async function downloadDocumentRaw(documentId: string, filename: string): Promise<void> {
-  const response = await fetch(documentRawUrl(documentId), {
-    headers: getActiveLibraryId() ? { "X-Bobodan-Library-ID": getActiveLibraryId() } : undefined,
+  const rawUrl = documentRawUrl(documentId);
+  const response = await fetch(rawUrl, {
+    headers: await applyApiHeadersAsync(rawUrl),
   });
   if (!response.ok) {
     throw new ApiError(
@@ -113,6 +115,29 @@ export function documentRawUrl(documentId: string): string {
 }
 
 /**
+ * Fetch an uploaded custom reading font via authenticated request so
+ * `BOBODAN_API_TOKEN` works cleanly when loading dynamic FontFace buffers.
+ */
+export async function fetchCustomFontBuffer(
+  fontId: string,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const fontPath = `/api/settings/fonts/${encodeURIComponent(fontId)}`;
+  const response = await fetch(fontPath, {
+    headers: await applyApiHeadersAsync(fontPath),
+    signal,
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      `无法加载自定义字体 (${response.status})`,
+      "custom_font_unavailable",
+      response.status,
+    );
+  }
+  return response.arrayBuffer();
+}
+
+/**
  * Open the original file in a new tab (原文查看).
  *
  * Parsing loses images and flattens tables, so the reader has to be able to see
@@ -130,8 +155,9 @@ export async function openDocumentRaw(documentId: string): Promise<void> {
   }
   target.opener = null;
   try {
-    const response = await fetch(documentRawUrl(documentId), {
-      headers: getActiveLibraryId() ? { "X-Bobodan-Library-ID": getActiveLibraryId() } : undefined,
+    const rawUrl = documentRawUrl(documentId);
+    const response = await fetch(rawUrl, {
+      headers: await applyApiHeadersAsync(rawUrl),
     });
     if (!response.ok) {
       throw new ApiError(
@@ -191,7 +217,8 @@ export async function streamQuestionPipeline(
   signal?: AbortSignal,
 ): Promise<void> {
   const libraryId = getActiveLibraryId();
-  const response = await fetch("/api/quiz/pipeline/stream", {
+  const pipelineUrl = "/api/quiz/pipeline/stream";
+  const response = await fetch(pipelineUrl, {
     ...json({
       topic: body.topic,
       count: body.count ?? 5,
@@ -199,9 +226,7 @@ export async function streamQuestionPipeline(
       // W1 E5：课程范围可选（界面暂时只发资料范围）。
       ...(body.course ? { course: body.course } : {}),
     }),
-    headers: libraryId
-      ? { "Content-Type": "application/json", "X-Bobodan-Library-ID": libraryId }
-      : { "Content-Type": "application/json" },
+    headers: await applyApiHeadersAsync(pipelineUrl, { "Content-Type": "application/json" }, libraryId),
     signal,
   });
   if (!response.ok || !response.body) {
@@ -283,7 +308,8 @@ export async function streamChat(
   // Wave C1: snapshot library scope once per stream so reconnect/replay never
   // drifts across libraries if the user switches library mid-run.
   const libraryId = getActiveLibraryId();
-  const response = await fetch("/api/chat/runs", {
+  const runsUrl = "/api/chat/runs";
+  const response = await fetch(runsUrl, {
     ...json({
       message,
       resume_interaction_id: preferences.resumeInteractionId || null,
@@ -302,10 +328,7 @@ export async function streamChat(
       attachments: preferences.attachments || [],
       save: true,
     }),
-    headers: libraryId ? {
-      "Content-Type": "application/json",
-      "X-Bobodan-Library-ID": libraryId,
-    } : { "Content-Type": "application/json" },
+    headers: await applyApiHeadersAsync(runsUrl, { "Content-Type": "application/json" }, libraryId),
     signal,
   });
   if (!response.ok || !response.body) {
@@ -401,12 +424,12 @@ export async function streamChat(
     after: number,
   ): Promise<ReadableStream<Uint8Array> | null> => {
     try {
+      const replayUrl = "/api/chat/streams/" + encodeURIComponent(id) + "/replay?after_seq=" + after;
       const headers: Record<string, string> = { "Last-Event-ID": String(after) };
       if (libraryId) headers["X-Bobodan-Library-ID"] = libraryId;
-      const resumed = await fetch(
-        "/api/chat/streams/" + encodeURIComponent(id) + "/replay?after_seq=" + after,
-        { headers, signal },
-      );
+      const token = await resolveApiToken();
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const resumed = await fetch(replayUrl, { headers, signal });
       return resumed.ok && resumed.body ? resumed.body : null;
     } catch (error) {
       if (signal?.aborted) throw error;

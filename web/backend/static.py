@@ -13,8 +13,10 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 
-# web/backend/static.py → web → root → web/frontend/dist
-FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+from core.paths import resolve_frontend_dist
+
+# web/backend/static.py → web → root → web/frontend/dist (or sys._MEIPASS when frozen)
+FRONTEND_DIST = resolve_frontend_dist()
 
 
 def _spa_index(dist: Path) -> HTMLResponse:
@@ -33,8 +35,7 @@ def _spa_index(dist: Path) -> HTMLResponse:
 def mount_frontend(app: FastAPI, dist_dir: Path | None = None) -> None:
     """Mount the SPA build. Safe to call once per app; no-op ordering with
     /api routes is guaranteed because catch-all is registered last."""
-    dist = Path(dist_dir) if dist_dir else FRONTEND_DIST
-    dist = dist.resolve()
+    dist = Path(dist_dir).resolve() if dist_dir is not None else resolve_frontend_dist()
 
     @app.get("/", include_in_schema=False, response_model=None)
     def index() -> FileResponse | HTMLResponse:

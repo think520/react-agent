@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import Request
 from dotenv import load_dotenv
 
+from core.paths import resolve_config_path
 from providers.factory import ProviderFactory
 from service.runtime_service import RuntimeContext, RuntimeService
 from service.library_service import LibraryService
@@ -22,7 +23,7 @@ from service.library_service import LibraryService
 @lru_cache(maxsize=1)
 def get_config() -> dict[str, Any]:
     load_dotenv(os.path.join(get_workspace(), ".env"), override=False)
-    config_path = os.getenv("BOBODAN_CONFIG", "config.yaml")
+    config_path = str(resolve_config_path())
     return ProviderFactory.load_config(config_path)
 
 

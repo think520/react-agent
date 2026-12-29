@@ -17,6 +17,8 @@ import os
 import shutil
 from typing import Any
 
+from core.atomic_io import workspace_write_lock
+from core.db import open_readonly_connection
 from knowledge.paths import knowledge_path
 from service._result import err as _err, ok as _ok
 
@@ -166,38 +168,35 @@ class LibraryFilesMixin:
         indexed: dict[str, tuple[str, float]] = {}
         db_path = knowledge_path(self.workspace, "knowledge.db")
         if os.path.isfile(db_path):
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-            conn.row_factory = sqlite3.Row
             try:
-                rows = conn.execute(
-                    "SELECT path, content_hash, updated_at FROM documents WHERE path IS NOT NULL"
-                ).fetchall()
-                for row in rows:
-                    stored = str(row["path"] or "")
-                    if not stored:
-                        continue
-                    candidate = stored if os.path.isabs(stored) else os.path.join(self.workspace, stored)
-                    candidate = os.path.abspath(candidate)
-                    if not self._is_within_workspace(candidate, self.workspace):
-                        continue
-                    relative = os.path.relpath(candidate, self.workspace).replace(os.sep, "/")
-                    if relative.startswith("wiki/") or relative == "wiki":
-                        continue
-                    updated_ts = 0.0
-                    raw_updated = str(row["updated_at"] or "").strip()
-                    if raw_updated:
-                        try:
-                            parsed = datetime.fromisoformat(raw_updated.replace("Z", "+00:00"))
-                            if parsed.tzinfo is None:
-                                parsed = parsed.replace(tzinfo=timezone.utc)
-                            updated_ts = parsed.timestamp()
-                        except ValueError:
-                            updated_ts = 0.0
-                    indexed[relative] = (str(row["content_hash"] or ""), updated_ts)
+                with open_readonly_connection(db_path) as conn:
+                    rows = conn.execute(
+                        "SELECT path, content_hash, updated_at FROM documents WHERE path IS NOT NULL"
+                    ).fetchall()
+                    for row in rows:
+                        stored = str(row["path"] or "")
+                        if not stored:
+                            continue
+                        candidate = stored if os.path.isabs(stored) else os.path.join(self.workspace, stored)
+                        candidate = os.path.abspath(candidate)
+                        if not self._is_within_workspace(candidate, self.workspace):
+                            continue
+                        relative = os.path.relpath(candidate, self.workspace).replace(os.sep, "/")
+                        if relative.startswith("wiki/") or relative == "wiki":
+                            continue
+                        updated_ts = 0.0
+                        raw_updated = str(row["updated_at"] or "").strip()
+                        if raw_updated:
+                            try:
+                                parsed = datetime.fromisoformat(raw_updated.replace("Z", "+00:00"))
+                                if parsed.tzinfo is None:
+                                    parsed = parsed.replace(tzinfo=timezone.utc)
+                                updated_ts = parsed.timestamp()
+                            except ValueError:
+                                updated_ts = 0.0
+                        indexed[relative] = (str(row["content_hash"] or ""), updated_ts)
             except sqlite3.Error:
                 indexed = {}
-            finally:
-                conn.close()
 
         hidden_names = set(_LIBRARY_INTERNAL_DIRS) | {"BOBODAN_LIBRARY.yaml", "WIKI_SCHEMA.md"}
         disk_files: dict[str, tuple[str, float, int]] = {}
@@ -307,6 +306,7 @@ class LibraryFilesMixin:
         config: dict | None = None,
         *,
         sync: bool = True,
+        rollback_on_error: bool = True,
     ) -> dict[str, Any]:
         """重命名或移动一份资料：文件搬走，**身份保留**，引用与证据跟着迁移（E17 ③）。
 
@@ -317,104 +317,108 @@ class LibraryFilesMixin:
         from rag.chunker_v2 import _make_chunk_id
         from rag.sqlite_store import KBSQLiteStore
 
-        db_path = knowledge_path(self.workspace, "knowledge.db")
-        if not os.path.exists(db_path):
-            return _err(f"Document not found: {document_id}", code="document_not_found")
-        store = KBSQLiteStore(self.workspace)
-        store.init_db()
-        try:
-            document = store.get_document(document_id)
-        finally:
-            store.close()
-        if document is None:
-            return _err(f"Document not found: {document_id}", code="document_not_found")
+        with workspace_write_lock(self.workspace):
+            db_path = knowledge_path(self.workspace, "knowledge.db")
+            if not os.path.exists(db_path):
+                return _err(f"Document not found: {document_id}", code="document_not_found")
+            store = KBSQLiteStore(self.workspace)
+            store.init_db()
+            try:
+                document = store.get_document(document_id)
+                if document is None:
+                    return _err(f"Document not found: {document_id}", code="document_not_found")
 
-        path = document.get("path")
-        if not path or not self._is_within_workspace(path, self.workspace) or self._is_internal_path(path):
-            return _err("只能移动资料库里的资料", code="document_read_only")
+                path = document.get("path")
+                if not path or not self._is_within_workspace(path, self.workspace) or self._is_internal_path(path):
+                    return _err("只能移动资料库里的资料", code="document_read_only")
 
-        cleaned = str(new_relative_path or "").strip().replace("\\", "/").lstrip("/")
-        if not cleaned or ".." in cleaned.split("/") or ":" in cleaned:
-            return _err("目标路径不合法", code="invalid_target")
-        from rag.parsers import SUPPORTED_EXTENSIONS
+                cleaned = str(new_relative_path or "").strip().replace("\\", "/").lstrip("/")
+                if not cleaned or ".." in cleaned.split("/") or ":" in cleaned:
+                    return _err("目标路径不合法", code="invalid_target")
+                from rag.parsers import SUPPORTED_EXTENSIONS
 
-        if os.path.splitext(cleaned)[1].lower() not in SUPPORTED_EXTENSIONS:
-            return _err("目标扩展名不是资料类型", code="unsupported_file_type")
-        target = os.path.abspath(os.path.join(self.workspace, cleaned))
-        if not self._is_within_workspace(target, self.workspace) or self._is_internal_path(target):
-            return _err("目标路径不合法", code="invalid_target")
-        if os.path.abspath(target) == os.path.abspath(path):
-            return _err("新位置和原位置一样", code="target_unchanged")
-        if os.path.exists(target):
-            return _err("目标位置已经有同名文件", code="target_exists")
+                if os.path.splitext(cleaned)[1].lower() not in SUPPORTED_EXTENSIONS:
+                    return _err("目标扩展名不是资料类型", code="unsupported_file_type")
+                target = os.path.abspath(os.path.join(self.workspace, cleaned))
+                if not self._is_within_workspace(target, self.workspace) or self._is_internal_path(target):
+                    return _err("目标路径不合法", code="invalid_target")
+                if os.path.abspath(target) == os.path.abspath(path):
+                    return _err("新位置和原位置一样", code="target_unchanged")
+                if os.path.exists(target):
+                    return _err("目标位置已经有同名文件", code="target_exists")
 
-        new_source = self._scan_prefix_for(target)
-        if not new_source:
-            return _err("目标不在资料库的扫描范围内", code="invalid_target")
+                new_source = self._scan_prefix_for(target)
+                if not new_source:
+                    return _err("目标不在资料库的扫描范围内", code="invalid_target")
 
-        # 1) 先算 chunk 身份映射：chunk_id 由 (source, index, text) 派生，改名就换身份。
-        store = KBSQLiteStore(self.workspace)
-        store.init_db()
-        try:
-            mapping = {
-                chunk["id"]: _make_chunk_id(
-                    new_source,
-                    int(chunk.get("chunk_index_in_section") or 0),
-                    chunk.get("text") or "",
-                )
-                for chunk in store.get_chunks_by_document(document_id)
-            }
-        finally:
-            store.close()
+                # 1) 先算 chunk 身份映射：chunk_id 由 (source, index, text) 派生，改名就换身份。
+                mapping = {
+                    chunk["id"]: _make_chunk_id(
+                        new_source,
+                        int(chunk.get("chunk_index_in_section") or 0),
+                        chunk.get("text") or "",
+                    )
+                    for chunk in store.get_chunks_by_document(document_id)
+                }
 
-        # 2) 搬文件
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.move(path, target)
+                # 2) 搬文件
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.move(path, target)
 
-        # 3) 就地改写位置（id 不变）+ 迁移 chunk 身份
-        store = KBSQLiteStore(self.workspace)
-        store.init_db()
-        try:
-            chunks_remapped = store.remap_chunk_ids(document_id, mapping, new_source)
-            store.update_document_location(document_id, new_source, target, vector_status="pending")
-        finally:
-            store.close()
+                # 3) 单事务就地改写位置（id 不变）+ 迁移 chunk 身份；失败时回滚 SQLite 与磁盘移动
+                try:
+                    with store.transaction():
+                        chunks_remapped = store.remap_chunk_ids(document_id, mapping, new_source)
+                        store.update_document_location(document_id, new_source, target, vector_status="pending")
+                except Exception:
+                    if rollback_on_error and os.path.isfile(target) and not os.path.exists(path):
+                        try:
+                            os.makedirs(os.path.dirname(path), exist_ok=True)
+                            shutil.move(target, path)
+                        except OSError:
+                            logger.exception("移动资料回滚原文件失败：%s -> %s", target, path)
+                    raise
+            finally:
+                store.close()
 
-        # 4) 迁移挂在 chunk_id 上的引用：概念证据与笔记关联
-        from knowledge.paths import knowledge_dir
-        from graph.concept_store import ConceptStore
-        from memory.personal_store import PersonalKnowledgeStore
+            # 4) 迁移挂在 chunk_id 上的引用：概念证据与笔记关联
+            from knowledge.paths import knowledge_dir
+            from graph.concept_store import ConceptStore
+            from memory.personal_store import PersonalKnowledgeStore
 
-        # ConceptStore 要的是**数据库路径**（不是工作区），且图谱是可选能力。
-        concept_db_path = os.path.join(knowledge_dir(self.workspace), "concept_graph.db")
-        evidence_remapped = (
-            ConceptStore(concept_db_path).remap_evidence_chunk_ids(mapping)
-            if os.path.exists(concept_db_path)
-            else 0
-        )
-        references_remapped = PersonalKnowledgeStore(self.workspace).remap_reference_chunk_ids(mapping)
+            # ConceptStore 要的是**数据库路径**（不是工作区），且图谱是可选能力。
+            concept_db_path = os.path.join(knowledge_dir(self.workspace), "concept_graph.db")
+            evidence_remapped = 0
+            if os.path.exists(concept_db_path):
+                with ConceptStore(concept_db_path) as concept_store:
+                    evidence_remapped = concept_store.remap_evidence_chunk_ids(mapping)
+            pk_store = PersonalKnowledgeStore(self.workspace)
+            try:
+                references_remapped = pk_store.remap_reference_chunk_ids(mapping)
+            finally:
+                pk_store.close()
 
-        # 5) chunk 身份变了 → 旧向量作废；标 pending 让下一次同步重新嵌入
-        try:
-            from rag.qdrant_store import shared_qdrant_store
+            # 5) chunk 身份变了 → 旧向量作废；标 pending 让下一次同步重新嵌入
+            try:
+                from rag.qdrant_store import shared_qdrant_store
 
-            shared_qdrant_store(self.workspace).delete_by_filter(document_id)
-        except Exception as exc:  # noqa: BLE001 - 向量是可选能力，删不掉不影响迁移
-            logger.warning("移动资料时清理旧向量失败（不影响引用迁移）：%s", exc)
+                shared_qdrant_store(self.workspace).delete_by_filter(document_id)
+            except Exception as exc:  # noqa: BLE001 - 向量是可选能力，删不掉不影响迁移
+                logger.warning("移动资料时清理旧向量失败（不影响引用迁移）：%s", exc)
 
-        summary = self._sync_registered_sources(mode="incremental", config=config or {}) if sync else None
-        return _ok(
-            migration={
-                "document_id": document_id,
-                "old_source": document.get("source") or "",
-                "new_source": new_source,
-                "relative_path": cleaned,
-                "chunks_remapped": chunks_remapped,
-                "evidence_remapped": evidence_remapped,
-                "references_remapped": references_remapped,
-            },
-            sync=summary.to_dict() if summary is not None else None,
-        )
+            summary = self._sync_registered_sources(mode="incremental", config=config or {}) if sync else None
+            return _ok(
+                migration={
+                    "document_id": document_id,
+                    "old_source": document.get("source") or "",
+                    "new_source": new_source,
+                    "relative_path": cleaned,
+                    "chunks_remapped": chunks_remapped,
+                    "evidence_remapped": evidence_remapped,
+                    "references_remapped": references_remapped,
+                },
+                sync=summary.to_dict() if summary is not None else None,
+            )
 
     # --- 文件夹写操作：新建 / 删除（只删容器）（E17 ③）-------------------
 
@@ -450,8 +454,9 @@ class LibraryFilesMixin:
                 )
                 for chunk in store.get_chunks_by_document(document_id)
             }
-            chunks_remapped = store.remap_chunk_ids(document_id, mapping, new_source)
-            store.update_document_location(document_id, new_source, destination, vector_status="pending")
+            with store.transaction():
+                chunks_remapped = store.remap_chunk_ids(document_id, mapping, new_source)
+                store.update_document_location(document_id, new_source, destination, vector_status="pending")
         finally:
             store.close()
 
@@ -727,8 +732,9 @@ class LibraryFilesMixin:
         return index
 
     def apply_organization(self, items: list[str], target_folder: str, config: dict | None = None) -> dict[str, Any]:
-        result = self._apply_organization(items, target_folder, config=config)
-        return self._with_batch_sync(result, config)
+        with workspace_write_lock(self.workspace):
+            result = self._apply_organization(items, target_folder, config=config)
+            return self._with_batch_sync(result, config)
 
     def _with_batch_sync(self, result: dict[str, Any], config: dict | None) -> dict[str, Any]:
         """批量搬运结束后统一同步一次（逐份搬运时已跳过，见 ``move_document(sync=False)``）。
@@ -842,13 +848,25 @@ class LibraryFilesMixin:
             result: dict[str, Any]
             try:
                 if document is not None:
-                    result = self.move_document(str(document.get("id")), destination_relative, config=config, sync=False)
+                    result = self.move_document(
+                        str(document.get("id")),
+                        destination_relative,
+                        config=config,
+                        sync=False,
+                        rollback_on_error=False,
+                    )
                     if not result.get("ok") and str(result.get("code") or "") == "document_not_found":
                         # 真机（2026-09-28）撞到过：计划到执行之间索引重建了身份，计划里记的 id
                         # 已经查不到 —— 按**现在的路径**重新解析一次，别让资料因为过期 id 搬不动。
                         fresh = self._document_by_path(str(plan["source"]))
                         if fresh is not None:
-                            result = self.move_document(str(fresh.get("id")), destination_relative, config=config, sync=False)
+                            result = self.move_document(
+                                str(fresh.get("id")),
+                                destination_relative,
+                                config=config,
+                                sync=False,
+                                rollback_on_error=False,
+                            )
                         if not result.get("ok") and str(result.get("code") or "") == "document_not_found":
                             # 索引里彻底没有这条记录了：按未索引文件直接搬（身份已无从谈起）。
                             shutil.move(str(plan["source"]), str(plan["destination"]))
@@ -981,8 +999,9 @@ class LibraryFilesMixin:
         batch_id: str = "",
         config: dict | None = None,
     ) -> dict[str, Any]:
-        result = self._undo_organization(moves, batch_id=batch_id, config=config)
-        return self._with_batch_sync(result, config)
+        with workspace_write_lock(self.workspace):
+            result = self._undo_organization(moves, batch_id=batch_id, config=config)
+            return self._with_batch_sync(result, config)
 
     def _undo_organization(
         self,
@@ -1090,9 +1109,10 @@ class LibraryFilesMixin:
         target = os.path.abspath(os.path.join(self.workspace, cleaned))
         if not self._is_within_workspace(target, self.workspace) or self._is_internal_path(target):
             return _err("文件夹路径不合法", code="invalid_target")
-        if os.path.exists(target):
-            return _err("这里已经有同名文件夹或文件", code="target_exists")
-        os.makedirs(target, exist_ok=False)
+        with workspace_write_lock(self.workspace):
+            if os.path.exists(target):
+                return _err("这里已经有同名文件夹或文件", code="target_exists")
+            os.makedirs(target, exist_ok=False)
         return _ok(folder={"name": os.path.basename(target), "path": cleaned})
 
     def delete_folder(self, relative_path: str, mode: str = "ungroup", config: dict | None = None) -> dict[str, Any]:
@@ -1114,55 +1134,56 @@ class LibraryFilesMixin:
         from obsidian.scan_policy import is_repo_metadata
         from rag.parsers import SUPPORTED_EXTENSIONS
 
-        moved: list[str] = []
-        # 先取索引里已知的 (真实路径 → 文档)，搬完要按同一个身份迁移引用。
-        from rag.sqlite_store import KBSQLiteStore
+        with workspace_write_lock(self.workspace):
+            moved: list[str] = []
+            # 先取索引里已知的 (真实路径 → 文档)，搬完要按同一个身份迁移引用。
+            from rag.sqlite_store import KBSQLiteStore
 
-        probe = KBSQLiteStore(self.workspace)
-        probe.init_db()
-        try:
-            indexed_by_path = {
-                os.path.abspath(str(item.get("path") or "")): item
-                for item in probe.list_documents()
-                if item.get("path")
-            }
-        finally:
-            probe.close()
+            probe = KBSQLiteStore(self.workspace)
+            probe.init_db()
+            try:
+                indexed_by_path = {
+                    os.path.abspath(str(item.get("path") or "")): item
+                    for item in probe.list_documents()
+                    if item.get("path")
+                }
+            finally:
+                probe.close()
 
-        for root, _dirs, files in os.walk(target):
-            for filename in files:
-                extension = os.path.splitext(filename)[1].lower()
-                if extension not in SUPPORTED_EXTENSIONS or is_repo_metadata(filename):
-                    continue
-                source_path = os.path.join(root, filename)
-                destination = os.path.join(self.workspace, filename)
-                stem, suffix = os.path.splitext(filename)
-                counter = 2
-                while os.path.exists(destination):
-                    destination = os.path.join(self.workspace, f"{stem} ({counter}){suffix}")
-                    counter += 1
-                document = indexed_by_path.get(os.path.abspath(source_path))
-                shutil.move(source_path, destination)
-                if document is not None:
-                    # 与 move_document 完全相同的身份迁移（别再走一遍"当成新资料"）
-                    self._migrate_relocated_document(document, destination)
-                moved.append(self._relative_to_workspace(source_path))
+            for root, _dirs, files in os.walk(target):
+                for filename in files:
+                    extension = os.path.splitext(filename)[1].lower()
+                    if extension not in SUPPORTED_EXTENSIONS or is_repo_metadata(filename):
+                        continue
+                    source_path = os.path.join(root, filename)
+                    destination = os.path.join(self.workspace, filename)
+                    stem, suffix = os.path.splitext(filename)
+                    counter = 2
+                    while os.path.exists(destination):
+                        destination = os.path.join(self.workspace, f"{stem} ({counter}){suffix}")
+                        counter += 1
+                    document = indexed_by_path.get(os.path.abspath(source_path))
+                    shutil.move(source_path, destination)
+                    if document is not None:
+                        # 与 move_document 完全相同的身份迁移（别再走一遍"当成新资料"）
+                        self._migrate_relocated_document(document, destination)
+                    moved.append(self._relative_to_workspace(source_path))
 
-        # 自底向上收掉空目录；还有东西就留着（不静默丢东西）。
-        for root, dirs, _files in os.walk(target, topdown=False):
-            for name in dirs:
-                try:
-                    os.rmdir(os.path.join(root, name))
-                except OSError:
-                    pass
-        try:
-            os.rmdir(target)
-            kept = False
-        except OSError:
-            kept = True
+            # 自底向上收掉空目录；还有东西就留着（不静默丢东西）。
+            for root, dirs, _files in os.walk(target, topdown=False):
+                for name in dirs:
+                    try:
+                        os.rmdir(os.path.join(root, name))
+                    except OSError:
+                        pass
+            try:
+                os.rmdir(target)
+                kept = False
+            except OSError:
+                kept = True
 
-        # 必须带真实配置：空配置会让移回根目录的资料用默认 embedding 重新索引（2026-11-11 审查）。
-        summary = self._sync_registered_sources(mode="incremental", config=config or {})
+            # 必须带真实配置：空配置会让移回根目录的资料用默认 embedding 重新索引（2026-11-11 审查）。
+            summary = self._sync_registered_sources(mode="incremental", config=config or {})
         return _ok(folder=cleaned, moved=sorted(moved), kept_directory=kept, sync=summary.to_dict())
 
     # --- 归档：所有资料都能归档，且永远可恢复（E17 ③）--------------------
@@ -1243,50 +1264,52 @@ class LibraryFilesMixin:
             or self._is_internal_path(absolute)
         ):
             return _err("只能归档资料库里的资料", code="document_read_only")
-        if not os.path.isfile(absolute):
-            return _err("文件已经不在磁盘上", code="document_file_missing")
+        with workspace_write_lock(self.workspace):
+            if not os.path.isfile(absolute):
+                return _err("文件已经不在磁盘上", code="document_file_missing")
 
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        original_relative = self._relative_to_workspace(absolute)
-        destination = os.path.join(self._archive_root(), stamp, original_relative)
-        os.makedirs(os.path.dirname(destination), exist_ok=True)
-        shutil.move(absolute, destination)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            original_relative = self._relative_to_workspace(absolute)
+            destination = os.path.join(self._archive_root(), stamp, original_relative)
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            shutil.move(absolute, destination)
 
-        entry = {
-            "entry_id": uuid.uuid4().hex[:12],
-            "archived_at": datetime.now(timezone.utc).isoformat(),
-            "reason": reason,
-            "document_id": (document or {}).get("id") or "",
-            "source": (document or {}).get("source") or "",
-            "title": (document or {}).get("title") or os.path.basename(absolute),
-            "original_path": original_relative,
-            "archived_path": self._relative_to_workspace(destination),
-            "size": os.path.getsize(destination),
-        }
-        entries = self._load_archive_index()
-        entries.append(entry)
-        self._save_archive_index(entries)
+            entry = {
+                "entry_id": uuid.uuid4().hex[:12],
+                "archived_at": datetime.now(timezone.utc).isoformat(),
+                "reason": reason,
+                "document_id": (document or {}).get("id") or "",
+                "source": (document or {}).get("source") or "",
+                "title": (document or {}).get("title") or os.path.basename(absolute),
+                "original_path": original_relative,
+                "archived_path": self._relative_to_workspace(destination),
+                "size": os.path.getsize(destination),
+            }
+            entries = self._load_archive_index()
+            entries.append(entry)
+            self._save_archive_index(entries)
         return _ok(entry=entry)
 
     def restore_archived(self, entry_id: str, config: dict | None = None) -> dict[str, Any]:
         """把一份已归档的资料放回**原来的位置**并重新索引。"""
-        entries = self._load_archive_index()
-        entry = next((item for item in entries if item.get("entry_id") == entry_id), None)
-        if entry is None:
-            return _err("找不到这条归档记录", code="archive_entry_not_found")
+        with workspace_write_lock(self.workspace):
+            entries = self._load_archive_index()
+            entry = next((item for item in entries if item.get("entry_id") == entry_id), None)
+            if entry is None:
+                return _err("找不到这条归档记录", code="archive_entry_not_found")
 
-        archived = os.path.join(self.workspace, str(entry.get("archived_path") or ""))
-        if not os.path.isfile(archived):
-            return _err("归档文件已经不在磁盘上", code="archive_file_missing")
+            archived = os.path.join(self.workspace, str(entry.get("archived_path") or ""))
+            if not os.path.isfile(archived):
+                return _err("归档文件已经不在磁盘上", code="archive_file_missing")
 
-        target = os.path.join(self.workspace, str(entry.get("original_path") or ""))
-        if os.path.exists(target):
-            return _err("原位置已经有同名文件了，请先处理它", code="restore_target_exists")
+            target = os.path.join(self.workspace, str(entry.get("original_path") or ""))
+            if os.path.exists(target):
+                return _err("原位置已经有同名文件了，请先处理它", code="restore_target_exists")
 
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.move(archived, target)
-        self._save_archive_index(
-            [item for item in entries if item.get("entry_id") != entry_id]
-        )
-        summary = self._sync_registered_sources(mode="incremental", config=config or {})
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.move(archived, target)
+            self._save_archive_index(
+                [item for item in entries if item.get("entry_id") != entry_id]
+            )
+            summary = self._sync_registered_sources(mode="incremental", config=config or {})
         return _ok(restored=entry, sync=summary.to_dict())

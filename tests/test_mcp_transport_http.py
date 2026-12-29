@@ -115,6 +115,22 @@ def test_connect_initializes_session():
     session.initialize.assert_awaited_once()
 
 
+def test_connect_raises_install_hint_when_mcp_sdk_missing(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def blocked_import(name, *args, **kwargs):
+        if name == "mcp" or name.startswith("mcp."):
+            raise ImportError("No module named 'mcp'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", blocked_import)
+    transport = StreamableHttpTransport(_make_cfg(), timeout=10)
+    with pytest.raises(RuntimeError, match="requirements-mcp.txt"):
+        AsyncEventLoop.get().run_sync(transport.connect())
+
+
 def test_list_tools_returns_dicts():
     cfg = _make_cfg()
     transport = StreamableHttpTransport(cfg, timeout=10)

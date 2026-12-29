@@ -3,6 +3,7 @@ import { ExternalLink, RefreshCw, Search, Upload, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { api, type KnowledgeTree, type KnowledgeTreeFile, type KnowledgeTreeFolder, type LibrarySyncStatus } from "../../lib/api";
+import { resolveDroppedFiles } from "../../lib/dropFiles";
 import { setReferences, useChatUiStore } from "../../stores/chatStore";
 import { notifyError, notifyInfo } from "../../stores/noticeStore";
 import { collectFiles, LibraryTree } from "../LibraryTree";
@@ -181,10 +182,11 @@ export function ChatWorkspaceFilesTab({
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer?.files?.length) return;
+    const dt = event.dataTransfer;
+    if (!dt?.types?.includes("Files") && !dt?.files?.length && !dt?.items?.length) return;
     event.preventDefault();
     setDragging(false);
-    onDropFiles(Array.from(event.dataTransfer.files));
+    resolveDroppedFiles(dt, onDropFiles);
   }
 
   const hasFiles = Boolean(tree && (tree.children.length > 0 || tree.files.length > 0));

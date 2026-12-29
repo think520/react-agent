@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+pytest.importorskip("mcp")
+
 from mcp_client.config import MCPServerConfig
 from mcp_client.event_loop import AsyncEventLoop
 from mcp_client.transport_stdio import StdioTransport

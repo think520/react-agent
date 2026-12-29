@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 
 import pytest
 
@@ -101,8 +102,10 @@ def test_upsert_keeps_existing_key_when_blank(tmp_path, monkeypatch):
         "models": [{"id": "deepseek-chat", "name": "DeepSeek Chat"}],
         "model_default": "deepseek-chat",
     })
-    saved = json.loads((tmp_path / "home" / "provider.json").read_text(encoding="utf-8"))
-    assert saved["providers"]["deepseek"]["api_key"] == "sk-secret"
+    saved_raw = json.loads((tmp_path / "home" / "provider.json").read_text(encoding="utf-8"))
+    if sys.platform == "win32":
+        assert saved_raw["providers"]["deepseek"]["api_key"].startswith("dpapi:")
+    assert catalog.load_catalog()["providers"]["deepseek"]["api_key"] == "sk-secret"
 
 
 def test_list_providers_exposes_models_and_default(monkeypatch, tmp_path):

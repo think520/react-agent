@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 
+import { fetchCustomFontBuffer } from "../lib/api/transport";
 import { resolveTheme, systemPrefersDark, watchSystemTheme } from "../lib/theme";
 import type { SettingsSummary } from "../types";
 
@@ -56,21 +57,28 @@ export function useAppearanceSync(settings: SettingsSummary | null) {
     }
 
     if (customFile && customFile !== loadedCustomFontFile && typeof FontFace !== "undefined" && document.fonts) {
+      const controller = new AbortController();
       loadedCustomFontFile = customFile;
       if (activeCustomFace) {
         try { document.fonts.delete(activeCustomFace); } catch { /* 忽略旧字体移除失败 */ }
         activeCustomFace = null;
       }
-      const face = new FontFace(
-        CUSTOM_FONT_FACE_NAME,
-        `url("/api/settings/fonts/${encodeURIComponent(customFile)}")`,
-        { display: "swap" },
-      );
-      activeCustomFace = face;
-      document.fonts.add(face);
-      void face.load().catch(() => {
-        if (loadedCustomFontFile === customFile) loadedCustomFontFile = "";
-      });
+      // Fetch font bytes via authenticated API transport so BOBODAN_API_TOKEN works cleanly.
+      void fetchCustomFontBuffer(customFile, controller.signal)
+        .then(async (buffer) => {
+          if (controller.signal.aborted || loadedCustomFontFile !== customFile) return;
+          const face = new FontFace(CUSTOM_FONT_FACE_NAME, buffer, { display: "swap" });
+          await face.load();
+          if (controller.signal.aborted || loadedCustomFontFile !== customFile) return;
+          activeCustomFace = face;
+          document.fonts.add(face);
+        })
+        .catch(() => {
+          if (loadedCustomFontFile === customFile) loadedCustomFontFile = "";
+        });
+      return () => {
+        controller.abort();
+      };
     }
   }, [settings]);
 

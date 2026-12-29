@@ -27,15 +27,22 @@ describe("CSS 分层契约（M1）", () => {
     expect(readAppCss()).not.toContain("@font-face");
   });
 
-  it("字体声明只在 fonts.css，且全部本地 URL、无公共 CDN", () => {
+  it("字体声明只在 fonts.css，且全部本地 URL、无公共 CDN、不含未授权字体", () => {
     const fonts = read("styles/fonts.css");
-    expect((fonts.match(/@font-face/g) || []).length).toBeGreaterThanOrEqual(3);
+    const wenkai = read("lxgw-wenkai.css");
+    expect((fonts.match(/@font-face/g) || []).length).toBeGreaterThanOrEqual(1);
     expect(fonts).toContain("Luo-Regular.woff2");
-    expect(fonts).toContain("TsangerJinKai02");
-    for (const banned of ["fonts.googleapis.com", "fonts.gstatic.com", "jsdelivr", "unpkg"]) {
-      expect(fonts.includes(banned)).toBe(false);
+    expect(fonts).toContain('../lxgw-wenkai.css');
+    expect(fonts).toContain('../noto-serif-sc.css');
+    expect(fonts).not.toContain("TsangerJinKai02");
+    expect(fonts).not.toContain("kami-reading");
+    expect((wenkai.match(/@font-face/g) || []).length).toBeGreaterThanOrEqual(10);
+    for (const css of [fonts, wenkai]) {
+      for (const banned of ["fonts.googleapis.com", "fonts.gstatic.com", "jsdelivr", "unpkg"]) {
+        expect(css.includes(banned)).toBe(false);
+      }
+      expect(/url\(\s*["']?https?:/i.test(css)).toBe(false);
     }
-    expect(/url\(\s*["']?https?:/i.test(fonts)).toBe(false);
   });
 
   it("字体是异步加载的，不在 main.tsx 静态导入", () => {

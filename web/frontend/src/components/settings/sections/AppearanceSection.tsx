@@ -11,7 +11,6 @@ type ReadingFontId = Appearance["reading_font"];
 
 const FONT_OPTIONS: Array<{ value: ReadingFontId; label: string }> = [
   { value: "lxgw-wenkai", label: "霞鹜文楷" },
-  { value: "jin-kai", label: "今楷" },
   { value: "noto-serif", label: "宋体" },
   { value: "system-sans", label: "黑体" },
   { value: "custom", label: "自定义" },
@@ -22,11 +21,6 @@ const FONT_META: Record<ReadingFontId, { title: string; badge: string; note: str
     title: "霞鹜文楷（LXGW WenKai）",
     badge: "SIL OFL 1.1 · 内置默认",
     note: "温润硬笔楷书，已内置 Regular + Bold 双字重离线打包，无需本机安装。",
-  },
-  "jin-kai": {
-    title: "仓耳今楷（TsangerJinKai02）",
-    badge: "仅作视觉对比",
-    note: "当前仓库内置对照字体；打包发布前将按合规方案替换为开源字体。",
   },
   "noto-serif": {
     title: "思源宋体（Noto Serif SC）",
@@ -55,8 +49,8 @@ const QUICK_SYSTEM_FONTS = [
 
 const COMPARE_SPECIMENS: Array<{ id: ReadingFontId; label: string; sampleFamily: string }> = [
   { id: "lxgw-wenkai", label: "霞鹜文楷", sampleFamily: '"LXGW WenKai", serif' },
-  { id: "jin-kai", label: "仓耳今楷", sampleFamily: '"TsangerJinKai02", serif' },
   { id: "noto-serif", label: "思源宋体", sampleFamily: '"Noto Serif SC", serif' },
+  { id: "system-sans", label: "系统黑体", sampleFamily: "var(--font-ui)" },
 ];
 
 function formatBytes(bytes: number): string {

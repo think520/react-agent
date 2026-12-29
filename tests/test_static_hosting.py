@@ -105,3 +105,22 @@ def test_absolute_path_cannot_escape_dist(client, tmp_path):
     assert response.status_code == 404
     assert _CANARY not in response.text
 
+
+def test_mount_frontend_uses_frozen_meipass_dist(monkeypatch, tmp_path):
+    meipass = tmp_path / "meipass"
+    dist = meipass / "web" / "frontend" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("<html><body>FROZEN_INDEX_OK</body></html>", encoding="utf-8")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
+    monkeypatch.delenv("BOBODAN_FRONTEND_DIST", raising=False)
+
+    app = create_app()
+    mount_frontend(app)
+    tc = TestClient(app)
+    resp = tc.get("/")
+    assert resp.status_code == 200
+    assert "FROZEN_INDEX_OK" in resp.text
+
+

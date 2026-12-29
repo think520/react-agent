@@ -31,6 +31,7 @@ import { MENTION_TABS, parseMentionDraft, type MentionTab } from "../lib/mention
 import {} from "../lib/settingsIntent";
 import { useHandoffStore } from "../stores/handoffStore";
 import { isOcrCapableFile, MAX_CHAT_ATTACHMENTS, prepareChatAttachment } from "../lib/chatAttachments";
+import { resolveDroppedFiles } from "../lib/dropFiles";
 import {
   clearSessionUnread, setAttachments, setHasUnsentDraft, setMentionDismissed, setMentionIndex, setMentionTab, setPaletteDismissed, setPaletteIndex,
   setReferences, setStopActiveRun, setWebOnce, setInlineError, useChatUiStore,
@@ -738,10 +739,13 @@ export function ChatPage() {
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer?.files?.length) return;
+    const dt = event.dataTransfer;
+    if (!dt?.types?.includes("Files") && !dt?.files?.length && !dt?.items?.length) return;
     event.preventDefault();
     setComposerDragging(false);
-    void addFiles(Array.from(event.dataTransfer.files));
+    resolveDroppedFiles(dt, (files) => {
+      void addFiles(files);
+    });
   }
 
   function removeAttachment(index: number) {

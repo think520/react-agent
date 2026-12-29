@@ -67,7 +67,7 @@
   --font-brand: "Luo", "Noto Serif SC", serif;
   --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --font-reading: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
-  --font-article: "TsangerJinKai02", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
+  --font-article: "LXGW WenKai", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
   --font-mono: ui-monospace, "Cascadia Code", monospace;
   /* 仅首帧兜底：运行时由 AppShell 按偏好内联覆盖（AppShell.tsx:263 设置 --body-font-size）；
      默认值与后端偏好默认值一致（service/preference_service.py:46 → 16，可选 15/16/17/18）。 */

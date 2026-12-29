@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+from core.paths import resolve_config_path, resolve_skills_dir
 from core.skills import build_skills_system_prompt, list_skills
 from core.trace import TraceWriter
 from providers.factory import ProviderFactory
@@ -52,9 +53,9 @@ class RuntimeService:
 
         skills_config = config.get("skills", {})
         skills_enabled = skills_config.get("enabled", True)
-        skills_dir = skills_config.get("dir", "skills")
-        if not os.path.isabs(skills_dir):
-            skills_dir = os.path.join(workspace, skills_dir)
+        skills_dir = str(
+            resolve_skills_dir(skills_config.get("dir", "skills"), workspace=workspace)
+        )
         skills_prompt = build_skills_system_prompt(skills_dir) if skills_enabled else None
         skill_count = len(list_skills(skills_dir)) if skills_enabled else 0
 
@@ -78,4 +79,4 @@ class RuntimeService:
 
     @staticmethod
     def load_default_config() -> dict[str, Any]:
-        return ProviderFactory.load_config(os.getenv("BOBODAN_CONFIG", "config.yaml"))
+        return ProviderFactory.load_config(str(resolve_config_path()))

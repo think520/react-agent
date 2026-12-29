@@ -1,6 +1,7 @@
-import { Children, Fragment, isValidElement, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, type AnchorHTMLAttributes, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 
+import { SafeMarkdownLink } from "../../lib/markdownLinks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../../lib/markdownMath";
 
 const UNCLEAR_SPLIT_RE = /(\[\s*模糊\s*\]|【\s*模糊\s*】)/g;
@@ -52,6 +53,9 @@ function highlightUnclear(children: ReactNode): ReactNode {
 }
 
 const PREVIEW_COMPONENTS = {
+  a: ({ href, children, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <SafeMarkdownLink {...rest} href={href}>{highlightUnclear(children)}</SafeMarkdownLink>
+  ),
   p: ({ children }: { children?: ReactNode }) => <p>{highlightUnclear(children)}</p>,
   li: ({ children }: { children?: ReactNode }) => <li>{highlightUnclear(children)}</li>,
   blockquote: ({ children }: { children?: ReactNode }) => <blockquote>{highlightUnclear(children)}</blockquote>,

@@ -29,14 +29,316 @@ v1 schema::
 
 from __future__ import annotations
 
+import base64
+import copy
+import ctypes
+import inspect
+import ipaddress
 import json
+import logging
 import os
 import re
+import socket
+import sys
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+
 from core.atomic_io import atomic_write_json
 from rag.embedding_provider import PRESETS as EMBEDDING_PRESETS
+
+logger = logging.getLogger(__name__)
+_ORIGINAL_HTTPX_GET = httpx.get
+
+MASKED_SECRET_SENTINEL = "********"
+DPAPI_PREFIX = "dpapi:"
+_CRYPTPROTECT_UI_FORBIDDEN = 0x01
+_BLOCKED_METADATA_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+    "instance-data",
+    "metadata.azure.com",
+})
+_BLOCKED_METADATA_IPS = frozenset({
+    "169.254.169.254",
+    "100.100.100.200",
+    "192.0.0.192",
+    "fd00:ec2::254",
+})
+
+
+def is_masked_secret(value: Any) -> bool:
+    """Return True when a client echoed back the masked-key placeholder sentinel."""
+    return isinstance(value, str) and value.strip() == MASKED_SECRET_SENTINEL
+
+
+def _dpapi_available() -> bool:
+    return sys.platform == "win32"
+
+
+def _win32_dpapi_protect(plaintext_bytes: bytes) -> bytes:
+    import ctypes.wintypes as wt
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wt.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_char)),
+        ]
+
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB),
+        wt.LPCWSTR,
+        ctypes.POINTER(_DATA_BLOB),
+        wt.LPVOID,
+        wt.LPVOID,
+        wt.DWORD,
+        ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptProtectData.restype = wt.BOOL
+    kernel32.LocalFree.argtypes = [wt.HLOCAL]
+    kernel32.LocalFree.restype = wt.HLOCAL
+
+    buf = ctypes.create_string_buffer(plaintext_bytes, len(plaintext_bytes))
+    blob_in = _DATA_BLOB(len(plaintext_bytes), buf)
+    blob_out = _DATA_BLOB()
+    ok = crypt32.CryptProtectData(
+        ctypes.byref(blob_in),
+        "bobodan-provider-secret",
+        None,
+        None,
+        None,
+        _CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(blob_out),
+    )
+    if not ok:
+        raise OSError(f"CryptProtectData failed with error {ctypes.GetLastError()}")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        if blob_out.pbData:
+            kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
+
+
+def _win32_dpapi_unprotect(cipher_bytes: bytes) -> bytes:
+    import ctypes.wintypes as wt
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wt.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_char)),
+        ]
+
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB),
+        ctypes.POINTER(wt.LPWSTR),
+        ctypes.POINTER(_DATA_BLOB),
+        wt.LPVOID,
+        wt.LPVOID,
+        wt.DWORD,
+        ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptUnprotectData.restype = wt.BOOL
+    kernel32.LocalFree.argtypes = [wt.HLOCAL]
+    kernel32.LocalFree.restype = wt.HLOCAL
+
+    buf = ctypes.create_string_buffer(cipher_bytes, len(cipher_bytes))
+    blob_in = _DATA_BLOB(len(cipher_bytes), buf)
+    blob_out = _DATA_BLOB()
+    ok = crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in),
+        None,
+        None,
+        None,
+        None,
+        _CRYPTPROTECT_UI_FORBIDDEN,
+        ctypes.byref(blob_out),
+    )
+    if not ok:
+        raise OSError(f"CryptUnprotectData failed with error {ctypes.GetLastError()}")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        if blob_out.pbData:
+            kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
+
+
+def encrypt_secret(plaintext: str) -> str:
+    """Encrypt an API key using Windows DPAPI (`dpapi:` prefix); no-op on non-Windows."""
+    if not plaintext or not isinstance(plaintext, str):
+        return ""
+    if is_masked_secret(plaintext):
+        return ""
+    if plaintext.startswith(DPAPI_PREFIX):
+        return plaintext
+    if not _dpapi_available():
+        return plaintext
+    try:
+        protected = _win32_dpapi_protect(plaintext.encode("utf-8"))
+        encoded = base64.b64encode(protected).decode("ascii")
+        return f"{DPAPI_PREFIX}{encoded}"
+    except Exception as exc:
+        logger.warning("DPAPI encryption failed; keeping plaintext fallback: %s", exc)
+        return plaintext
+
+
+def decrypt_secret(stored: str) -> str:
+    """Decrypt a `dpapi:` secret on Windows; pass through legacy plaintext transparently."""
+    if not stored or not isinstance(stored, str):
+        return ""
+    if is_masked_secret(stored):
+        return ""
+    if not stored.startswith(DPAPI_PREFIX):
+        return stored
+    if not _dpapi_available():
+        logger.warning("Encountered DPAPI-protected secret on a non-Windows platform.")
+        return ""
+    encoded = stored[len(DPAPI_PREFIX) :].strip()
+    try:
+        cipher_bytes = base64.b64decode(encoded.encode("ascii"), validate=True)
+        raw = _win32_dpapi_unprotect(cipher_bytes)
+        return raw.decode("utf-8")
+    except Exception as exc:
+        logger.warning("Failed to decrypt DPAPI secret: %s", exc)
+        return ""
+
+
+def _parse_ip_literal(hostname: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    # Catch decimal / hex / C-octal obfuscated IPv4 literals (e.g. 2852039166, 0xa9fea9fe, 025177524776, 0251.0376.0251.0376).
+    parts = hostname.split(".")
+    if 1 <= len(parts) <= 4 and all(
+        part and (part.isdigit() or (len(part) > 2 and part.startswith("0x") and all(c in "0123456789abcdef" for c in part[2:])))
+        for part in parts
+    ):
+        try:
+            packed = socket.inet_aton(hostname)
+            return ipaddress.IPv4Address(packed)
+        except OSError:
+            pass
+        if len(parts) == 1:
+            try:
+                if hostname.startswith("0") and len(hostname) > 1 and all(c in "01234567" for c in hostname):
+                    value = int(hostname, 8)
+                else:
+                    value = int(hostname, 0)
+                if 0 <= value <= 0xFFFFFFFF:
+                    return ipaddress.IPv4Address(value)
+            except ValueError:
+                pass
+    return None
+
+
+def is_loopback_url(url: str) -> bool:
+    """Return True when `url` targets a local loopback host (127.0.0.1 / localhost / ::1)."""
+    try:
+        host = (urlparse((url or "").strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def safe_http_get(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: float = 10.0,
+) -> httpx.Response:
+    """Perform a no-redirect GET bypassing env proxies on loopback hosts.
+
+    Prevents 30x redirect SSRF pivots to metadata endpoints and keeps local
+    Ollama/LM Studio probes working when Clash/v2rayN sets system proxy vars.
+    """
+    if httpx.get is not _ORIGINAL_HTTPX_GET:
+        kwargs: dict[str, Any] = {"timeout": timeout}
+        if headers is not None:
+            kwargs["headers"] = headers
+        try:
+            params = inspect.signature(httpx.get).parameters
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            if has_var_kw or "follow_redirects" in params:
+                kwargs["follow_redirects"] = False
+        except (TypeError, ValueError):
+            pass
+        return httpx.get(url, **kwargs)
+
+    with httpx.Client(
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=not is_loopback_url(url),
+    ) as client:
+        return client.get(url, headers=headers)
+
+
+def validate_outbound_url(url: str, *, allow_loopback: bool = True) -> str:
+    """Validate user-supplied outbound model/embedding URLs against SSRF vectors.
+
+    Allows http/https and user-configured loopback model servers (Ollama/LM Studio/vLLM),
+    while blocking non-HTTP schemes, cloud metadata IPs/hosts, 0.0.0.0/::, link-local,
+    and multicast addresses.
+    """
+    trimmed = (url or "").strip()
+    if not trimmed:
+        raise ValueError("接口地址不能为空。")
+    try:
+        parsed = urlparse(trimmed)
+    except ValueError as exc:
+        raise ValueError("接口地址格式无效。") from exc
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError("仅支持 http 或 https 协议的接口地址。")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("接口地址不得包含内嵌账号密码。")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("接口地址端口号无效。") from exc
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not hostname:
+        raise ValueError("接口地址缺少有效主机名。")
+    if hostname in _BLOCKED_METADATA_HOSTS:
+        raise ValueError("不允许访问云元数据服务地址。")
+    ip = _parse_ip_literal(hostname)
+    if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if str(ip) in _BLOCKED_METADATA_IPS or ip.is_link_local:
+            raise ValueError("不允许访问云元数据或链路本地地址。")
+        if ip.is_unspecified:
+            raise ValueError("不允许访问未指定地址（0.0.0.0 / ::）。")
+        if ip.is_multicast:
+            raise ValueError("不允许访问组播地址。")
+        if ip.is_loopback and not allow_loopback:
+            raise ValueError("不允许访问本地回环地址。")
+    elif hostname == "localhost" and not allow_loopback:
+        raise ValueError("不允许访问本地回环地址。")
+    return trimmed
+
+
+def _transform_catalog_secrets(payload: dict[str, Any], transform) -> dict[str, Any]:
+    """Deep-copy catalog payload and apply `transform` to all 3 secret fields."""
+    cloned = copy.deepcopy(payload)
+    providers = cloned.get("providers")
+    if isinstance(providers, dict):
+        for entry in providers.values():
+            if isinstance(entry, dict) and entry.get("api_key"):
+                entry["api_key"] = transform(str(entry["api_key"]))
+    embedding = cloned.get("embedding")
+    if isinstance(embedding, dict):
+        if embedding.get("api_key"):
+            embedding["api_key"] = transform(str(embedding["api_key"]))
+        saved_custom = embedding.get("saved_custom")
+        if isinstance(saved_custom, dict) and saved_custom.get("api_key"):
+            saved_custom["api_key"] = transform(str(saved_custom["api_key"]))
+    return cloned
 
 _RERANK_MODEL_PATTERNS = (
     "rerank",
@@ -545,7 +847,7 @@ def _normalize_provider(name: str, raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_catalog() -> dict[str, Any]:
-    """读取 provider.json；不存在返回空目录。"""
+    """读取 provider.json 并透明解密 DPAPI 密钥；不存在返回空目录。"""
     try:
         with open(catalog_path(), "r", encoding="utf-8") as handle:
             data = json.load(handle)
@@ -557,19 +859,20 @@ def load_catalog() -> dict[str, Any]:
         }
         if isinstance(data.get("embedding"), dict):
             result["embedding"] = dict(data["embedding"])
-        return result
+        return _transform_catalog_secrets(result, decrypt_secret)
     except (OSError, ValueError):
         return {"version": 1, "providers": {}}
 
 
 def save_catalog(catalog: dict[str, Any]) -> None:
-    """写回 provider.json（含密钥）。目录不存在时创建。"""
+    """写回 provider.json（Windows 上自动用 DPAPI 加密全部密钥字段）。目录不存在时创建。"""
     directory = resolve_home()
     os.makedirs(directory, exist_ok=True)
     payload: dict[str, Any] = {"version": 1, "providers": catalog.get("providers", {})}
     if isinstance(catalog.get("embedding"), dict) and catalog["embedding"]:
         payload["embedding"] = catalog["embedding"]
-    atomic_write_json(catalog_path(), payload)
+    protected = _transform_catalog_secrets(payload, encrypt_secret)
+    atomic_write_json(catalog_path(), protected)
 
 
 def migrate_from_config(config: dict[str, Any]) -> bool:
@@ -619,9 +922,12 @@ def _ensure_catalog() -> dict[str, Any]:
 def upsert_provider(name: str, entry: dict[str, Any]) -> None:
     """新增或编辑一个供应商并写盘。不存在的旧条目保留。
 
-    api_key 为空且该供应商已存在时保留原 key（编辑表单留空 = 不改密钥）。
+    api_key 为空或为脱敏占位符 `"********"` 且该供应商已存在时保留原 key（编辑表单留空/脱敏 = 不改密钥）。
     """
     catalog = _ensure_catalog()
+    entry = dict(entry)
+    if is_masked_secret(entry.get("api_key")):
+        entry["api_key"] = ""
     # 从模板添加时继承模板的 auth_type / keyless / api_key_env —— 否则本地服务
     # （ollama / lmstudio / vllm）保存一次就会丢掉「免 key」语义。
     if entry.get("base_url"):
@@ -635,6 +941,8 @@ def upsert_provider(name: str, entry: dict[str, Any]) -> None:
         merged.setdefault("preset", preset)
         entry = merged
     normalized = _normalize_provider(name, entry)
+    if is_masked_secret(normalized.get("api_key")):
+        normalized["api_key"] = ""
     existing = catalog["providers"].get(name)
     if existing and not normalized.get("api_key"):
         normalized["api_key"] = existing.get("api_key", "")
@@ -656,7 +964,7 @@ def _normalize_saved_custom(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     api_key = str(raw.get("api_key") or "").strip()
-    if not api_key:
+    if not api_key or is_masked_secret(api_key):
         return None
     cleaned_url, _ = normalize_openai_base_url(str(raw.get("base_url") or ""))
     dim_raw = raw.get("dim")
@@ -681,13 +989,16 @@ def _normalize_embedding(raw: dict[str, Any]) -> dict[str, Any]:
     if dim is not None and dim <= 0:
         dim = None
     cleaned_url, _ = normalize_openai_base_url(str(raw.get("base_url") or ""))
+    raw_api_key = str(raw.get("api_key") or "").strip()
+    if is_masked_secret(raw_api_key):
+        raw_api_key = ""
     normalized: dict[str, Any] = {
         "mode": mode,
         "provider_name": str(raw.get("provider_name") or "").strip(),
         "preset": str(raw.get("preset") or "").strip().lower(),
         "base_url": cleaned_url,
         "model": str(raw.get("model") or "").strip(),
-        "api_key": str(raw.get("api_key") or "").strip(),
+        "api_key": raw_api_key,
         "dim": dim,
         "ollama_url": str(raw.get("ollama_url") or "http://localhost:11434").strip() or "http://localhost:11434",
         "ollama_model": str(raw.get("ollama_model") or "qwen3-embedding:0.6b").strip() or "qwen3-embedding:0.6b",
@@ -865,8 +1176,9 @@ def apply_to_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def resolve_api_key(provider_config: dict[str, Any]) -> str:
-    """api_key 为空时回退 api_key_env 环境变量（迁移兼容层）。"""
-    api_key = provider_config.get("api_key")
+    """api_key 为空时回退 api_key_env 环境变量（迁移兼容层），并透明解密 DPAPI 密文。"""
+    raw_key = provider_config.get("api_key")
+    api_key = decrypt_secret(str(raw_key)) if raw_key else ""
     if not api_key:
         api_key_env = provider_config.get("api_key_env", "")
         if api_key_env:

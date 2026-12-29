@@ -21,8 +21,11 @@ from providers.catalog import (
     classify_model_kind,
     find_matching_provider_key,
     get_embedding_config,
+    is_masked_secret,
     normalize_openai_base_url,
     resolve_api_key,
+    safe_http_get,
+    validate_outbound_url,
 )
 from rag.embedding_provider import (
     PRESETS as EMBEDDING_PRESETS,
@@ -538,8 +541,9 @@ class RagSettingsService:
         rag_cfg = (config or {}).get("rag", {}) or {}
         raw_url = ollama_url or saved.get("ollama_url") or rag_cfg.get("ollama_url") or "http://localhost:11434"
         clean_url = _strip_v1_suffix(str(raw_url))
+        validate_outbound_url(clean_url, allow_loopback=True)
         try:
-            response = httpx.get(f"{clean_url}/api/tags", timeout=2.0)
+            response = safe_http_get(f"{clean_url}/api/tags", timeout=2.0)
             response.raise_for_status()
             payload = response.json()
         except Exception as exc:
@@ -613,6 +617,7 @@ class RagSettingsService:
 
         if mode == "ollama":
             url = _strip_v1_suffix(str(payload.get("ollama_url") or "http://localhost:11434"))
+            validate_outbound_url(url, allow_loopback=True)
             model = str(payload.get("ollama_model") or "qwen3-embedding:0.6b").strip() or "qwen3-embedding:0.6b"
             return OllamaEmbeddingProvider(base_url=url, model=model, probe_timeout=3, request_timeout=12), url, False
 
@@ -625,6 +630,7 @@ class RagSettingsService:
             preset = str(pcfg.get("preset") or "").strip().lower()
             if pname == "ollama" or preset == "ollama":
                 url = _strip_v1_suffix(str(pcfg.get("base_url") or ""))
+                validate_outbound_url(url, allow_loopback=True)
                 return (
                     OllamaEmbeddingProvider(
                         base_url=url,
@@ -643,6 +649,7 @@ class RagSettingsService:
             model = str(payload.get("model") or emb_defaults.get("model") or "").strip()
             if not base_url or not model:
                 raise ValueError("请填写或选择该供应商下的向量模型 ID。")
+            validate_outbound_url(base_url, allow_loopback=True)
             dim_val = payload.get("dim")
             dim = int(dim_val) if dim_val not in (None, "", 0, "0") else None
             return (
@@ -667,9 +674,11 @@ class RagSettingsService:
             model = str(payload.get("model") or preset_meta.get("model") or "").strip()
             if not base_url:
                 raise ValueError("请填写向量接口根路径（base_url）。")
+            validate_outbound_url(base_url, allow_loopback=True)
             if not model:
                 raise ValueError("请填写向量模型 ID（如 BAAI/bge-m3）。")
-            api_key = str(payload.get("api_key") or "").strip()
+            raw_key = payload.get("api_key")
+            api_key = "" if is_masked_secret(raw_key) else str(raw_key or "").strip()
             if not api_key:
                 saved = get_embedding_config()
                 candidates: list[dict[str, Any]] = [saved]

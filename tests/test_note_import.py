@@ -406,7 +406,9 @@ def test_backup_and_restore_preserves_handwritten_note_assets(tmp_path):
     created = backup_svc.create_backup(str(src_lib), include_global=False)
     assert created["ok"] is True
 
-    restored = backup_svc.restore_backup(created["archive_path"], str(dst_lib), restore_global=False)
+    restored = backup_svc.restore_backup(
+        created["archive_path"], str(dst_lib), restore_global=False, new_library_id=True
+    )
     assert restored["ok"] is True
 
     restored_store = PersonalKnowledgeStore(str(dst_lib), home=str(home))

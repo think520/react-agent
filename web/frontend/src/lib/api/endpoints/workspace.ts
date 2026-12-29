@@ -1,5 +1,5 @@
 /** workspace 域的 API 方法（2026-10-17 从 lib/api.ts 逐块搬出，行为不变）。 */
-import { ApiError, getActiveLibraryId, json, request } from "../http";
+import { ApiError, applyApiHeadersAsync, getActiveLibraryId, json, request } from "../http";
 import { } from "../transport";
 import type {
   CustomFontItem,
@@ -152,10 +152,9 @@ export const workspaceApi = {
     if (options.provider) form.append("provider", options.provider);
     form.append("scope", options.scope || "library");
     form.append("confirmed", options.confirmed ? "true" : "false");
-    const headers = new Headers();
-    const libraryId = getActiveLibraryId();
-    if (libraryId) headers.set("X-Bobodan-Library-ID", libraryId);
-    const response = await fetch("/api/memory/notes/transcribe", {
+    const transcribeUrl = "/api/memory/notes/transcribe";
+    const headers = await applyApiHeadersAsync(transcribeUrl);
+    const response = await fetch(transcribeUrl, {
       method: "POST",
       headers,
       body: form,
@@ -182,10 +181,9 @@ export const workspaceApi = {
     { method: "DELETE" },
   ),
   exportSingleNote: async (itemId: string): Promise<{ filename: string; content: string }> => {
-    const headers = new Headers();
-    const libraryId = getActiveLibraryId();
-    if (libraryId) headers.set("X-Bobodan-Library-ID", libraryId);
-    const response = await fetch(`/api/memory/knowledge/${encodeURIComponent(itemId)}/export`, { headers });
+    const exportUrl = `/api/memory/knowledge/${encodeURIComponent(itemId)}/export`;
+    const headers = await applyApiHeadersAsync(exportUrl);
+    const response = await fetch(exportUrl, { headers });
     if (!response.ok) throw new ApiError(`导出笔记失败 (${response.status})`, "note_export_failed", response.status);
     const disposition = response.headers.get("Content-Disposition") || "";
     const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -236,9 +234,9 @@ export const workspaceApi = {
     "/api/memory/legacy/import", json({ selections }),
   ),
   exportMemory: async (scope: "global" | "library" | "all" = "all") => {
-    const headers = new Headers();
-    if (getActiveLibraryId()) headers.set("X-Bobodan-Library-ID", getActiveLibraryId());
-    const response = await fetch(`/api/memory/export?scope=${scope}`, { headers });
+    const exportUrl = `/api/memory/export?scope=${scope}`;
+    const headers = await applyApiHeadersAsync(exportUrl);
+    const response = await fetch(exportUrl, { headers });
     if (!response.ok) throw new ApiError(`导出失败 (${response.status})`, "memory_export_failed", response.status);
     return response.text();
   },

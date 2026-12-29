@@ -526,17 +526,14 @@ def _disambiguated_source_expectation(raw_source: str, basename_counts: Counter[
 def cases_from_workspace(workspace: str, *, limit: int = 25) -> list[EvalCase]:
     # 盲区 A：从工作区**确定性**生成用例（标题 + 该资料的一个关键词 → 期望命中这份资料的来源文件）。
     # 只读打开索引；真实资料正文不会因此进仓库 —— 用例是运行时产物，不进 git。
-    import sqlite3
-
+    from core.db import open_readonly_connection
     from knowledge.paths import knowledge_path
 
     db_path = os.path.join(knowledge_path(workspace), "knowledge.db")
     if not os.path.exists(db_path):
         raise FileNotFoundError(f"没有可评测的索引：{db_path}")
 
-    con = sqlite3.connect("file:" + db_path.replace(chr(92), "/") + "?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
-    try:
+    with open_readonly_connection(db_path) as con:
         # 只要有分段就能评"能不能检索到"（不要求已建向量：fts_only 也是要评的模式之一）。
         rows = list(con.execute(
             "SELECT id, source, title FROM documents "
@@ -547,8 +544,6 @@ def cases_from_workspace(workspace: str, *, limit: int = 25) -> list[EvalCase]:
             row["document_id"]: row["keywords_json"]
             for row in con.execute("SELECT document_id, keywords_json FROM directory_entries")
         }
-    finally:
-        con.close()
 
     basename_counts = Counter(
         os.path.basename(normalize_source_path(str(row["source"] or "")))

@@ -9,8 +9,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .errors import APIError
-from .routers import backup, chat, graph, kb, learning, libraries, memory, quiz, research, settings
+from .routers import backup, chat, diagnostics, graph, kb, learning, libraries, memory, quiz, research, settings
 from .deps import get_config, get_library_service, get_session_save_dir, get_workspace
+from .security import register_security_middleware
 
 
 def create_app() -> FastAPI:
@@ -81,6 +82,10 @@ def create_app() -> FastAPI:
             request.state.library_workspace = record["path"] if record else get_workspace()
         return await call_next(request)
 
+    # Starlette LIFO middleware ordering: register security guards AFTER resolve_library
+    # so OriginGuard (403) and AuthGuard (401) execute BEFORE library resolution (409).
+    register_security_middleware(app)
+
     @app.exception_handler(APIError)
     async def api_error_handler(_request, exc: APIError) -> JSONResponse:
         return JSONResponse(
@@ -127,6 +132,7 @@ def create_app() -> FastAPI:
     app.include_router(settings.router, prefix="/api/settings", tags=["settings"])
     app.include_router(libraries.router, prefix="/api/libraries", tags=["libraries"])
     app.include_router(backup.router, prefix="/api/backup", tags=["backup"])
+    app.include_router(diagnostics.router)
 
     @app.get("/api/health")
     def health() -> dict[str, bool]:

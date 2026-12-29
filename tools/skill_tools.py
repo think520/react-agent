@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 
+from core.paths import resolve_skills_dir
 from core.skills import find_skill_by_name, strip_frontmatter
 from .base import ToolResult, register_tool
 
@@ -28,9 +29,15 @@ def load_skill(name: str, session=None) -> ToolResult:
     skills_dir = str(getattr(session, "active_skills_dir", "") or "").strip()
     enabled_names = getattr(session, "active_skill_names", None)
 
-    if not skills_dir:
+    if not skills_dir or not os.path.isdir(skills_dir):
         workspace_root = str(getattr(session, "workspace_root", "") or "").strip()
-        if workspace_root:
+        resolved = resolve_skills_dir(
+            skills_dir if (skills_dir and not os.path.isabs(skills_dir)) else "skills",
+            workspace=workspace_root or None,
+        )
+        if resolved.is_dir():
+            skills_dir = str(resolved)
+        elif workspace_root and not skills_dir:
             skills_dir = os.path.join(workspace_root, "skills")
 
     if enabled_names is not None and cleaned not in enabled_names:

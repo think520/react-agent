@@ -6,6 +6,10 @@ the run cleared in its `finally`, including on disconnect. So a reconnect could
 never replay anything, and a restart lost the lot. Events now land in SQLite
 keyed by (stream_id, seq); growth is bounded by a retention policy instead of
 by wiping the log when a turn ends.
+
+Hot-path streaming lives in ``StreamStore``'s in-memory bounded ring (Wave C1),
+so ``EventLog`` is hit only on checkpoint / 1 Hz batch flushes and prompts
+immediate close on exit so ephemeral workspaces never hit ``WinError 32``.
 """
 
 from __future__ import annotations
@@ -14,7 +18,12 @@ import json
 import os
 import time
 
-from core.db import begin_immediate, open_connection
+from core.db import (
+    begin_immediate,
+    mark_schema_migrated,
+    open_connection,
+    schema_migrated,
+)
 from knowledge.paths import knowledge_dir
 
 EVENTS_FILENAME = "events.db"
@@ -36,7 +45,7 @@ CREATE INDEX IF NOT EXISTS ix_stream_events_created ON stream_events (created_at
 
 
 class EventLog:
-    """Persistent per-workspace event log with bounded growth."""
+    """Persistent per-workspace event log with bounded growth and prompt handle close."""
 
     def __init__(
         self,
@@ -50,8 +59,14 @@ class EventLog:
         self.max_streams = max_streams
         self.path = os.path.join(knowledge_dir(workspace), EVENTS_FILENAME)
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        if schema_migrated("event_log", self.path):
+            return
         with self._connect() as connection:
             connection.executescript(_DDL)
+        mark_schema_migrated("event_log", self.path)
 
     def _connect(self):
         return open_connection(self.path, busy_timeout_ms=15000)
@@ -121,6 +136,7 @@ class EventLog:
 
     def clear(self, stream_id: str) -> None:
         with self._connect() as connection:
+            begin_immediate(connection)
             connection.execute("DELETE FROM stream_events WHERE stream_id = ?", (stream_id,))
 
     def prune(self, *, now: float | None = None, exempt=()) -> int:
@@ -142,6 +158,7 @@ class EventLog:
             guard_args = list(protected)
         removed = 0
         with self._connect() as connection:
+            begin_immediate(connection)
             cursor = connection.execute(
                 "DELETE FROM stream_events WHERE created_at < ?" + guard,
                 tuple([cutoff, *guard_args]),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
@@ -12,9 +13,13 @@ from typing import Any
 
 import yaml
 
+from core.atomic_io import atomic_write_json, path_lock, workspace_write_lock
+
 
 LIBRARY_SCHEMA_VERSION = 1
 LIBRARY_DESCRIPTOR = "BOBODAN_LIBRARY.yaml"
+_FOLDERID_DOCUMENTS = "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"
+_FOLDERID_PROFILE = "{5E6C858F-0E22-4760-9AFE-EA3317B67173}"
 
 
 def _now() -> str:
@@ -22,10 +27,72 @@ def _now() -> str:
 
 
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(f"{path.suffix}.tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    atomic_write_json(path, payload)
+
+
+def _windows_known_folder_path(folder_id: str) -> str | None:
+    """Resolve a Windows Shell Known Folder via ``SHGetKnownFolderPath``."""
+    if os.name != "nt":
+        return None
+    try:
+        from ctypes import wintypes
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        parsed = uuid.UUID(folder_id)
+        guid = _GUID(
+            parsed.time_low,
+            parsed.time_mid,
+            parsed.time_hi_version,
+            (ctypes.c_ubyte * 8)(*parsed.bytes[8:]),
+        )
+        shell32 = ctypes.windll.shell32
+        ole32 = ctypes.windll.ole32
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.POINTER(_GUID),
+            wintypes.DWORD,
+            wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole32.CoTaskMemFree.restype = None
+
+        ptr = ctypes.c_void_p()
+        hr = shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(ptr))
+        try:
+            if hr != 0 or not ptr.value:
+                return None
+            resolved = ctypes.wstring_at(ptr.value)
+            return resolved or None
+        finally:
+            if ptr.value:
+                ole32.CoTaskMemFree(ptr)
+    except Exception:
+        return None
+
+
+def _windows_documents_dir() -> str | None:
+    """Return Windows Documents path via Known Folder API (OneDrive-aware).
+
+    Honors explicit ``USERPROFILE`` overrides (e.g. isolated test environments)
+    by verifying the current ``USERPROFILE`` matches ``FOLDERID_Profile`` before
+    consulting ``FOLDERID_Documents``.
+    """
+    if os.name != "nt":
+        return None
+    env_profile = os.environ.get("USERPROFILE", "").strip()
+    real_profile = _windows_known_folder_path(_FOLDERID_PROFILE)
+    if env_profile and real_profile:
+        if os.path.normcase(os.path.abspath(env_profile)) != os.path.normcase(os.path.abspath(real_profile)):
+            return None
+    return _windows_known_folder_path(_FOLDERID_DOCUMENTS)
 
 
 def _safe_folder_name(name: str) -> str:
@@ -242,11 +309,14 @@ class LibraryService:
 
     def default_library_path(self) -> str:
         """The default "throw files in here" folder (2026-08-12 design):
-        `Documents/Bobodan 资料库` on Windows, `~/Documents/Bobodan 资料库`
-        elsewhere. Appends a number if the folder already exists.
+        `Documents/Bobodan 资料库` on Windows (OneDrive-aware via
+        ``SHGetKnownFolderPath(FOLDERID_Documents)`` with safe fallback),
+        `~/Documents/Bobodan 资料库` elsewhere. Appends a number if it exists.
         """
         if os.name == "nt":
-            documents = os.path.join(os.path.expanduser("~"), "Documents")
+            documents = _windows_documents_dir() or os.path.join(
+                os.path.expanduser("~"), "Documents"
+            )
         else:
             documents = os.path.expanduser("~/Documents")
         base = os.path.join(documents, "Bobodan 资料库")
@@ -281,61 +351,62 @@ class LibraryService:
     ) -> dict[str, Any]:
         path = Path(root).expanduser().resolve()
         path.mkdir(parents=True, exist_ok=True)
-        legacy_source_dirs = [
-            child.resolve() for child in path.iterdir()
-            if child.is_dir()
-            and child.name not in INTERNAL_DIRECTORIES
-            and not child.name.startswith(".")
-        ]
-        descriptor_path = path / LIBRARY_DESCRIPTOR
-        if descriptor_path.exists():
-            descriptor = self._descriptor(path)
-        else:
-            descriptor = {
-                "schema_version": LIBRARY_SCHEMA_VERSION,
-                "library_id": str(uuid.uuid4()),
-                "name": (name or path.name).strip() or path.name,
-                "created_at": _now(),
-            }
-            descriptor_path.write_text(
-                yaml.safe_dump(descriptor, allow_unicode=True, sort_keys=False),
-                encoding="utf-8",
-            )
-
-        for relative in (
-            "raw/inbox", "raw/assets", "raw/articles", "raw/papers", "raw/books", "raw/misc",
-            "wiki/templates", "wiki/sources", "wiki/entities", "wiki/concepts", "wiki/analyses", "wiki/questions",
-            ".bobodan/checkpoints", ".bobodan/archive/raw", ".bobodan/archive/wiki",
-        ):
-            (path / relative).mkdir(parents=True, exist_ok=True)
-
-        schema_path = path / "WIKI_SCHEMA.md"
-        if not schema_path.exists():
-            schema_path.write_text(WIKI_SCHEMA, encoding="utf-8")
-        raw_readme = path / "raw" / "README.md"
-        if not raw_readme.exists():
-            raw_readme.write_text(RAW_README, encoding="utf-8")
-        index_path = path / "wiki" / "index.md"
-        if not index_path.exists():
-            index_path.write_text("# Wiki Index\n\n", encoding="utf-8")
-        log_path = path / "wiki" / "log.md"
-        if not log_path.exists():
-            log_path.write_text(f"# Wiki Log\n\n## [{_now()}] 初始化 | 创建资料库结构\n\n", encoding="utf-8")
-        for filename, page_type in TEMPLATES.items():
-            template = path / "wiki" / "templates" / filename
-            if not template.exists():
-                template.write_text(
-                    "---\n"
-                    f"type: {page_type}\n"
-                    "title: \"\"\nsummary: \"\"\nschema_version: 1\ngenerated_by: bobodan\n"
-                    "created: \"\"\nupdated: \"\"\nsources: []\nsource_refs: []\n"
-                    "status: draft\nindexable: true\n---\n\n# 页面标题\n",
+        with workspace_write_lock(str(path)):
+            legacy_source_dirs = [
+                child.resolve() for child in path.iterdir()
+                if child.is_dir()
+                and child.name not in INTERNAL_DIRECTORIES
+                and not child.name.startswith(".")
+            ]
+            descriptor_path = path / LIBRARY_DESCRIPTOR
+            if descriptor_path.exists():
+                descriptor = self._descriptor(path)
+            else:
+                descriptor = {
+                    "schema_version": LIBRARY_SCHEMA_VERSION,
+                    "library_id": str(uuid.uuid4()),
+                    "name": (name or path.name).strip() or path.name,
+                    "created_at": _now(),
+                }
+                descriptor_path.write_text(
+                    yaml.safe_dump(descriptor, allow_unicode=True, sort_keys=False),
                     encoding="utf-8",
                 )
-        manifest = path / ".bobodan" / "manifest.json"
-        if not manifest.exists():
-            _atomic_json(manifest, {"schema_version": 1, "last_sync": None, "sources": []})
-        self._normalize_source_roots(path, legacy_source_dirs)
+
+            for relative in (
+                "raw/inbox", "raw/assets", "raw/articles", "raw/papers", "raw/books", "raw/misc",
+                "wiki/templates", "wiki/sources", "wiki/entities", "wiki/concepts", "wiki/analyses", "wiki/questions",
+                ".bobodan/checkpoints", ".bobodan/archive/raw", ".bobodan/archive/wiki",
+            ):
+                (path / relative).mkdir(parents=True, exist_ok=True)
+
+            schema_path = path / "WIKI_SCHEMA.md"
+            if not schema_path.exists():
+                schema_path.write_text(WIKI_SCHEMA, encoding="utf-8")
+            raw_readme = path / "raw" / "README.md"
+            if not raw_readme.exists():
+                raw_readme.write_text(RAW_README, encoding="utf-8")
+            index_path = path / "wiki" / "index.md"
+            if not index_path.exists():
+                index_path.write_text("# Wiki Index\n\n", encoding="utf-8")
+            log_path = path / "wiki" / "log.md"
+            if not log_path.exists():
+                log_path.write_text(f"# Wiki Log\n\n## [{_now()}] 初始化 | 创建资料库结构\n\n", encoding="utf-8")
+            for filename, page_type in TEMPLATES.items():
+                template = path / "wiki" / "templates" / filename
+                if not template.exists():
+                    template.write_text(
+                        "---\n"
+                        f"type: {page_type}\n"
+                        "title: \"\"\nsummary: \"\"\nschema_version: 1\ngenerated_by: bobodan\n"
+                        "created: \"\"\nupdated: \"\"\nsources: []\nsource_refs: []\n"
+                        "status: draft\nindexable: true\n---\n\n# 页面标题\n",
+                        encoding="utf-8",
+                    )
+            manifest = path / ".bobodan" / "manifest.json"
+            if not manifest.exists():
+                _atomic_json(manifest, {"schema_version": 1, "last_sync": None, "sources": []})
+            self._normalize_source_roots(path, legacy_source_dirs)
         return self.register(str(path), activate=activate)
 
     def migrate(self, root: str, name: str | None = None, config: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -433,50 +504,54 @@ class LibraryService:
     def register(self, root: str, activate: bool = True) -> dict[str, Any]:
         path = Path(root).expanduser().resolve()
         descriptor = self._descriptor(path)
-        self._normalize_source_roots(path)
-        registry = self._load()
-        now = _now()
-        record = {
-            "library_id": descriptor["library_id"],
-            "name": str(descriptor.get("name") or path.name),
-            "path": str(path),
-            "created_at": str(descriptor.get("created_at") or now),
-            "last_opened_at": now,
-        }
-        registry["libraries"] = [
-            item for item in registry["libraries"]
-            if item.get("library_id") != record["library_id"] and Path(item.get("path", "")) != path
-        ] + [record]
-        if activate:
-            registry["active_library_id"] = record["library_id"]
-        self._save(registry)
-        return self._public(record, registry.get("active_library_id"))
+        with workspace_write_lock(str(path)):
+            self._normalize_source_roots(path)
+        with path_lock(self.registry_path):
+            registry = self._load()
+            now = _now()
+            record = {
+                "library_id": descriptor["library_id"],
+                "name": str(descriptor.get("name") or path.name),
+                "path": str(path),
+                "created_at": str(descriptor.get("created_at") or now),
+                "last_opened_at": now,
+            }
+            registry["libraries"] = [
+                item for item in registry["libraries"]
+                if item.get("library_id") != record["library_id"] and Path(item.get("path", "")) != path
+            ] + [record]
+            if activate:
+                registry["active_library_id"] = record["library_id"]
+            self._save(registry)
+            return self._public(record, registry.get("active_library_id"))
 
     def activate(self, library_id: str) -> dict[str, Any]:
         record = self.resolve(library_id)
         if record is None:
             raise ValueError("Library not found")
-        registry = self._load()
-        registry["active_library_id"] = library_id
-        now = _now()
-        for item in registry["libraries"]:
-            if item.get("library_id") == library_id:
-                item["last_opened_at"] = now
-                record = item
-                break
-        self._save(registry)
-        return self._public(record, library_id)
+        with path_lock(self.registry_path):
+            registry = self._load()
+            registry["active_library_id"] = library_id
+            now = _now()
+            for item in registry["libraries"]:
+                if item.get("library_id") == library_id:
+                    item["last_opened_at"] = now
+                    record = item
+                    break
+            self._save(registry)
+            return self._public(record, library_id)
 
     def unregister(self, library_id: str) -> bool:
-        registry = self._load()
-        before = len(registry["libraries"])
-        registry["libraries"] = [item for item in registry["libraries"] if item.get("library_id") != library_id]
-        if len(registry["libraries"]) == before:
-            return False
-        if registry.get("active_library_id") == library_id:
-            registry["active_library_id"] = registry["libraries"][0]["library_id"] if registry["libraries"] else None
-        self._save(registry)
-        return True
+        with path_lock(self.registry_path):
+            registry = self._load()
+            before = len(registry["libraries"])
+            registry["libraries"] = [item for item in registry["libraries"] if item.get("library_id") != library_id]
+            if len(registry["libraries"]) == before:
+                return False
+            if registry.get("active_library_id") == library_id:
+                registry["active_library_id"] = registry["libraries"][0]["library_id"] if registry["libraries"] else None
+            self._save(registry)
+            return True
 
     def sync_status(self, library_id: str) -> dict[str, Any]:
         from service.kb_service import KBService
@@ -492,13 +567,14 @@ class LibraryService:
         record = self.resolve(library_id)
         if record is None:
             raise ValueError("Library not found")
-        result = KBService(record["path"]).sync(record["path"], mode="incremental", config=config or {})
-        if not result.get("ok"):
-            raise ValueError(result.get("error") or "Library sync failed")
-        manifest_path = Path(record["path"]) / ".bobodan" / "manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
-        manifest["last_sync"] = _now()
-        _atomic_json(manifest_path, manifest)
+        with workspace_write_lock(record["path"]):
+            result = KBService(record["path"]).sync(record["path"], mode="incremental", config=config or {})
+            if not result.get("ok"):
+                raise ValueError(result.get("error") or "Library sync failed")
+            manifest_path = Path(record["path"]) / ".bobodan" / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+            manifest["last_sync"] = _now()
+            _atomic_json(manifest_path, manifest)
         return {
             key: value for key, value in result.items()
             if key not in {"rag_index_path", "graph_store_path"}

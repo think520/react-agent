@@ -424,7 +424,7 @@ export interface UserPreferences {
     long_term_goal: string;
   };
   appearance: {
-    reading_font: "lxgw-wenkai" | "jin-kai" | "noto-serif" | "system-sans" | "custom";
+    reading_font: "lxgw-wenkai" | "noto-serif" | "system-sans" | "custom";
     custom_font_family?: string;
     custom_font_file?: string;
     body_font_size: 15 | 16 | 17 | 18;

@@ -10,10 +10,6 @@ body { margin: 0; overflow: hidden; background: var(--paper); }
 [data-reading-font="custom"] {
   font-synthesis: weight;
 }
-[data-reading-font="jin-kai"] {
-  --font-reading: "TsangerJinKai02", "Noto Serif SC", "Source Han Serif SC", serif;
-  --font-article: "TsangerJinKai02", "Noto Serif SC", "Source Han Serif SC", serif;
-}
 [data-reading-font="noto-serif"] {
   --font-reading: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif;
   --font-article: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif;

@@ -99,9 +99,11 @@ class ProviderFactory:
         presets fill gaps; first run migrates legacy providers. Side
         effect: migration may write the catalog file once.
         """
+        from core.paths import resolve_config_path
         from providers.catalog import apply_to_config
 
-        with open(config_path, "r", encoding="utf-8") as f:
+        resolved = resolve_config_path(config_path)
+        with open(resolved, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f) or {}
         return apply_to_config(config)
 

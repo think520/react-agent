@@ -6,7 +6,7 @@ import type { UserPreferences } from "../../../types";
 import { AppearanceSection } from "./AppearanceSection";
 
 const baseAppearance: UserPreferences["appearance"] = {
-  reading_font: "jin-kai",
+  reading_font: "noto-serif",
   custom_font_family: "",
   custom_font_file: "",
   body_font_size: 16,

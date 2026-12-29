@@ -1,11 +1,58 @@
-from collections import deque
+from __future__ import annotations
+
 import json
+import os
+import threading
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Optional
 
 from core.atomic_io import atomic_write_json
+
+_SESSION_LOCKS_GUARD = threading.Lock()
+_SESSION_LOCKS: dict[str, threading.RLock] = {}
+
+_SUMMARY_CACHE_LOCK = threading.Lock()
+_SUMMARY_CACHE_LIMIT = 4096
+# Maps normalized session file path -> (st_size, st_mtime_ns, summary_dict)
+_SUMMARY_CACHE: dict[str, tuple[int, int, dict]] = {}
+
+
+def _canonical_session_key(key: str | os.PathLike[str]) -> str:
+    raw = os.fspath(key)
+    if os.sep in raw or "/" in raw or raw.endswith(".json"):
+        return os.path.normcase(os.path.abspath(raw))
+    return raw.strip()
+
+
+def session_write_lock(key: str | os.PathLike[str]) -> threading.RLock:
+    """Return a re-entrant per-session write mutex keyed by session path or ID."""
+    canonical = _canonical_session_key(key)
+    with _SESSION_LOCKS_GUARD:
+        lock = _SESSION_LOCKS.get(canonical)
+        if lock is None:
+            lock = threading.RLock()
+            _SESSION_LOCKS[canonical] = lock
+        return lock
+
+
+def clear_session_summary_cache(save_dir: str | os.PathLike[str] | None = None) -> None:
+    """Evict cached ``list_session_summaries`` projections (all or for one directory)."""
+    with _SUMMARY_CACHE_LOCK:
+        if save_dir is None:
+            _SUMMARY_CACHE.clear()
+            return
+        prefix = os.path.normcase(os.path.abspath(os.fspath(save_dir)))
+        for key in list(_SUMMARY_CACHE.keys()):
+            if os.path.dirname(key) == prefix:
+                _SUMMARY_CACHE.pop(key, None)
+
+
+def _invalidate_summary_cache_path(path: str | os.PathLike[str]) -> None:
+    key = os.path.normcase(os.path.abspath(os.fspath(path)))
+    with _SUMMARY_CACHE_LOCK:
+        _SUMMARY_CACHE.pop(key, None)
 
 
 @dataclass
@@ -202,16 +249,17 @@ class Session:
         self._trim_messages()
 
     def save_to_file(self, path: str) -> None:
-        # P1-8: temp file + fsync + replace under a per-path lock. A bare
-        # open(path, "w") could be observed half-written (two tabs, or a crash
-        # mid-save); preferences and the library registry already used the
-        # atomic pattern, the session file was the last bare JSON write left.
-        atomic_write_json(path, asdict(self))
+        # P1-8 + Wave C2: serialize per-session writes under a re-entrant mutex,
+        # write atomically with fsync+replace, and drop any stale summary projection.
+        with session_write_lock(path):
+            atomic_write_json(path, asdict(self))
+            _invalidate_summary_cache_path(path)
 
     @staticmethod
     def load_from_file(path: str) -> "Session":
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        with session_write_lock(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
         if "max_messages" not in data:
             data["max_messages"] = None
         if "workspace_root" not in data:
@@ -236,7 +284,6 @@ class Session:
 
     @staticmethod
     def list_sessions(save_dir: str) -> list[str]:
-        import os
         if not os.path.exists(save_dir):
             return []
         sessions = []
@@ -249,26 +296,54 @@ class Session:
     def list_session_summaries(save_dir: str, kind: str = "chat") -> list[dict]:
         """Return session metadata sorted by last_active descending.
 
+        Uses a ``(size, mtime_ns)`` projection cache keyed by normalized file path
+        so repeated sidebar listings avoid re-reading and re-parsing unchanged
+        session JSON files.
+
         W1 E14: «kind» filters by session category — the default is the main chat
         list, which must not contain practice/review tutor sessions. Pass
         «kind="all"» when you really want everything.
         """
-        import os
-        if not os.path.exists(save_dir):
+        if not os.path.isdir(save_dir):
             return []
-        summaries = []
-        for file_name in os.listdir(save_dir):
-            if not file_name.endswith(".json"):
+        dir_key = os.path.normcase(os.path.abspath(save_dir))
+        seen_keys: set[str] = set()
+        summaries: list[dict] = []
+        try:
+            entries = list(os.scandir(save_dir))
+        except OSError:
+            return []
+
+        for entry in entries:
+            if not entry.name.endswith(".json") or not entry.is_file():
                 continue
-            path = os.path.join(save_dir, file_name)
+            path = entry.path
+            cache_key = os.path.normcase(os.path.abspath(path))
+            seen_keys.add(cache_key)
             try:
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                record_kind = data.get("kind") or "chat"
-                if kind != "all" and record_kind != kind:
+                st = entry.stat()
+                sig_size = int(st.st_size)
+                sig_mtime = int(st.st_mtime_ns)
+            except OSError:
+                continue
+
+            cached_summary: dict | None = None
+            with _SUMMARY_CACHE_LOCK:
+                hit = _SUMMARY_CACHE.get(cache_key)
+                if hit is not None and hit[0] == sig_size and hit[1] == sig_mtime:
+                    cached_summary = dict(hit[2])
+
+            if cached_summary is None:
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                except (json.JSONDecodeError, OSError):
                     continue
-                summaries.append({
-                    "session_id": data.get("session_id", file_name[:-5]),
+                if not isinstance(data, dict):
+                    continue
+                record_kind = data.get("kind") or "chat"
+                projection = {
+                    "session_id": data.get("session_id", entry.name[:-5]),
                     "name": data.get("name", ""),
                     "kind": record_kind,
                     "name_source": data.get(
@@ -280,8 +355,24 @@ class Session:
                     "library_id": data.get("library_id"),
                     "provider_name": data.get("provider_name"),
                     "model_name": data.get("model_name"),
-                })
-            except (json.JSONDecodeError, OSError):
+                }
+                with _SUMMARY_CACHE_LOCK:
+                    if len(_SUMMARY_CACHE) >= _SUMMARY_CACHE_LIMIT:
+                        # Drop oldest ~25% to bound memory in long-lived servers.
+                        for victim in list(_SUMMARY_CACHE.keys())[: _SUMMARY_CACHE_LIMIT // 4]:
+                            _SUMMARY_CACHE.pop(victim, None)
+                    _SUMMARY_CACHE[cache_key] = (sig_size, sig_mtime, projection)
+                cached_summary = dict(projection)
+
+            if kind != "all" and cached_summary["kind"] != kind:
                 continue
+            summaries.append(cached_summary)
+
+        # Prune cache entries for deleted files in this directory.
+        with _SUMMARY_CACHE_LOCK:
+            for key in list(_SUMMARY_CACHE.keys()):
+                if os.path.dirname(key) == dir_key and key not in seen_keys:
+                    _SUMMARY_CACHE.pop(key, None)
+
         summaries.sort(key=lambda s: s["last_active"], reverse=True)
         return summaries

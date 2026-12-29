@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Upload } from "lucide-react";
 
+import { resolveDroppedFiles } from "../lib/dropFiles";
+
 interface ImportDropZoneProps {
   onFiles: (files: File[]) => void;
   /** 没有资料库时不该摆热区（先让用户建/接资料库）。 */
@@ -56,10 +58,10 @@ export function ImportDropZone({ onFiles, enabled = true, children }: ImportDrop
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
-    const files = Array.from(event.dataTransfer?.files || []);
+    const dt = event.dataTransfer;
     reset();
-    if (!enabled || !files.length) return;
-    onFiles(files);
+    if (!enabled) return;
+    resolveDroppedFiles(dt, onFiles);
   }
 
   return (

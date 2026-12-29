@@ -1,8 +1,11 @@
 import json
 import logging
+import threading
 import time
+import weakref
 from collections.abc import Iterator
 from typing import List
+from urllib.parse import urlparse
 
 import httpx
 
@@ -36,6 +39,24 @@ def _retry_pause(attempt: int, cancel_token: CancelToken | None) -> None:
     time.sleep(retry_delay(attempt))
 
 
+def _is_loopback_url(url: str) -> bool:
+    """Return True when url points to a local loopback host (bypass system proxy for Ollama/LM Studio/vLLM)."""
+    try:
+        host = (urlparse((url or "").strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def _safe_close_client(client) -> None:
+    close = getattr(client, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            pass
+
+
 class OpenAICompatibleProvider:
     """Base provider for OpenAI-compatible APIs (Deepseek, OpenAI, etc.)."""
 
@@ -50,6 +71,55 @@ class OpenAICompatibleProvider:
         self.temperature = temperature
         self.timeout = timeout
         self.max_retries = max_retries
+        self._client_lock = threading.Lock()
+        self._client = None
+        self._finalizer = None
+
+    def _get_client(self):
+        """Lazily create and reuse a pooled httpx.Client with system/SOCKS proxy support."""
+        with self._client_lock:
+            if self._client is not None and not getattr(self._client, "is_closed", False):
+                return self._client
+            trust_env = not _is_loopback_url(self.base_url)
+            try:
+                client = httpx.Client(
+                    base_url=self.base_url,
+                    timeout=self.timeout,
+                    trust_env=trust_env,
+                    limits=httpx.Limits(
+                        max_connections=20,
+                        max_keepalive_connections=10,
+                        keepalive_expiry=30.0,
+                    ),
+                )
+            except ImportError as exc:
+                if "socksio" in str(exc).lower():
+                    raise ProviderConnectionError(
+                        "检测到系统设置了 SOCKS 代理（如 Clash / v2rayN），但缺少 socksio 依赖。"
+                        "请运行 `pip install httpx[socks]` 或关闭 SOCKS 代理后重试。"
+                    ) from exc
+                raise
+            self._client = client
+            self._finalizer = weakref.finalize(self, _safe_close_client, client)
+            return client
+
+    def close(self) -> None:
+        """Close the pooled httpx.Client and release underlying sockets."""
+        with self._client_lock:
+            client = self._client
+            self._client = None
+            if self._finalizer is not None:
+                self._finalizer.detach()
+                self._finalizer = None
+        if client is not None:
+            _safe_close_client(client)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+        return False
 
     @staticmethod
     def _format_user_content(
@@ -365,23 +435,23 @@ class OpenAICompatibleProvider:
             if cancel_token is not None and cancel_token.is_cancelled():
                 raise RunCancelled(cancel_token.reason)
             try:
-                with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
-                    response = client.post("/chat/completions", headers=headers, json=payload)
+                client = self._get_client()
+                response = client.post("/chat/completions", headers=headers, json=payload)
 
-                    if response.status_code == 200:
-                        content_type = str(response.headers.get("content-type") or "").lower()
-                        raw_text = response.text
-                        if "text/event-stream" in content_type or raw_text.lstrip().startswith("data:"):
-                            return self._fold_sse_body(raw_text)
-                        return self._parse_response(response.json())
+                if response.status_code == 200:
+                    content_type = str(response.headers.get("content-type") or "").lower()
+                    raw_text = response.text
+                    if "text/event-stream" in content_type or raw_text.lstrip().startswith("data:"):
+                        return self._fold_sse_body(raw_text)
+                    return self._parse_response(response.json())
 
-                    if is_retryable_status(response.status_code):
-                        last_error = f"{self.name} API error: {response.status_code}"
-                        logger.warning(f"[{self.name}] {last_error} — retry {attempt + 1}/{self.max_retries}")
-                        _retry_pause(attempt, cancel_token)
-                        continue
+                if is_retryable_status(response.status_code):
+                    last_error = f"{self.name} API error: {response.status_code}"
+                    logger.warning(f"[{self.name}] {last_error} — retry {attempt + 1}/{self.max_retries}")
+                    _retry_pause(attempt, cancel_token)
+                    continue
 
-                    raise self._api_error(response.status_code, response.text, payload)
+                raise self._api_error(response.status_code, response.text, payload)
 
             except httpx.TimeoutException:
                 last_error = f"{self.name} API timeout"
@@ -415,53 +485,53 @@ class OpenAICompatibleProvider:
             if cancel_token is not None and cancel_token.is_cancelled():
                 raise RunCancelled(cancel_token.reason)
             try:
-                with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
-                    with client.stream("POST", "/chat/completions", headers=headers, json=payload) as response:
-                        if response.status_code == 200:
-                            emitted_useful = False
-                            for line in response.iter_lines():
-                                # A4 batch 3: leaving the loop lets the `with`
-                                # blocks close the response and the connection,
-                                # so the provider really stops generating.
-                                if cancel_token is not None and cancel_token.is_cancelled():
-                                    break
-                                if isinstance(line, bytes):
-                                    line = line.decode("utf-8", errors="replace")
-                                line = line.strip()
-                                if not line.startswith("data:"):
-                                    continue
-                                data = line[5:].strip()
-                                if data == "[DONE]":
-                                    break
-                                if not data:
-                                    continue
-                                chunk = self._parse_stream_chunk(json.loads(data))
-                                if chunk.content_delta or chunk.tool_call_deltas:
-                                    emitted_useful = True
-                                    started = True
-                                yield chunk
+                client = self._get_client()
+                with client.stream("POST", "/chat/completions", headers=headers, json=payload) as response:
+                    if response.status_code == 200:
+                        emitted_useful = False
+                        for line in response.iter_lines():
+                            # A4 batch 3: leaving the loop lets the `with`
+                            # block close the streaming response immediately,
+                            # so the provider really stops generating.
                             if cancel_token is not None and cancel_token.is_cancelled():
-                                return
-                            if emitted_useful:
-                                return
-                            # Alma PM-004: HTTP 200 returning [DONE] with zero content/tool_calls
-                            # must surface an error rather than finishing silently blank.
-                            last_error = f"{self.name} 模型返回了空流响应，请重试或检查供应商状态。"
-                            if not started and attempt + 1 < self.max_retries:
-                                logger.warning(f"[{self.name}] empty stream - retry {attempt + 1}/{self.max_retries}")
-                                _retry_pause(attempt, cancel_token)
+                                break
+                            if isinstance(line, bytes):
+                                line = line.decode("utf-8", errors="replace")
+                            line = line.strip()
+                            if not line.startswith("data:"):
                                 continue
-                            raise ProviderError(last_error, retryable=True)
-
-                        if is_retryable_status(response.status_code):
-                            response.read()
-                            last_error = f"{self.name} API error: {response.status_code}"
-                            logger.warning(f"[{self.name}] {last_error} - retry {attempt + 1}/{self.max_retries}")
+                            data = line[5:].strip()
+                            if data == "[DONE]":
+                                break
+                            if not data:
+                                continue
+                            chunk = self._parse_stream_chunk(json.loads(data))
+                            if chunk.content_delta or chunk.tool_call_deltas:
+                                emitted_useful = True
+                                started = True
+                            yield chunk
+                        if cancel_token is not None and cancel_token.is_cancelled():
+                            return
+                        if emitted_useful:
+                            return
+                        # Alma PM-004: HTTP 200 returning [DONE] with zero content/tool_calls
+                        # must surface an error rather than finishing silently blank.
+                        last_error = f"{self.name} 模型返回了空流响应，请重试或检查供应商状态。"
+                        if not started and attempt + 1 < self.max_retries:
+                            logger.warning(f"[{self.name}] empty stream - retry {attempt + 1}/{self.max_retries}")
                             _retry_pause(attempt, cancel_token)
                             continue
+                        raise ProviderError(last_error, retryable=True)
 
+                    if is_retryable_status(response.status_code):
                         response.read()
-                        raise self._api_error(response.status_code, response.text, payload)
+                        last_error = f"{self.name} API error: {response.status_code}"
+                        logger.warning(f"[{self.name}] {last_error} - retry {attempt + 1}/{self.max_retries}")
+                        _retry_pause(attempt, cancel_token)
+                        continue
+
+                    response.read()
+                    raise self._api_error(response.status_code, response.text, payload)
 
             except httpx.TimeoutException:
                 last_error = f"{self.name} API timeout"

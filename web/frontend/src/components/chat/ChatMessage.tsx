@@ -9,6 +9,7 @@ import { buildFollowUpSuggestions } from "../../lib/chatFollowUps";
 import { remarkCitations, type CitationTarget } from "../../lib/citations";
 import { readerLocation } from "../../lib/documentLinks";
 import { getOrComputeDerived, splitMarkdownBlocks } from "../../lib/markdownBlocks";
+import { SafeMarkdownLink } from "../../lib/markdownLinks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../../lib/markdownMath";
 import { BobodanProcess, PersonalizationChip, RunSummary } from "../../pages/chat/chatPrimitives";
 import { useUiStore } from "../../stores/uiStore";
@@ -229,17 +230,12 @@ const AnswerMarkdownBlock = memo(function AnswerMarkdownBlock({
     [remarkCitations, { sources, targets }],
   ], [sources, targets]);
   const components = useMemo<Components>(() => ({
-    a: ({ href, children }) => {
+    a: ({ href, children, ...rest }) => {
       if (href?.startsWith("cite:")) {
         const target = targets.get(href.slice(5));
         return target ? <CitationMark target={target} onOpenCitation={onOpenCitation} /> : <>{children}</>;
       }
-      const isExternal = Boolean(href && /^https?:\/\//i.test(href));
-      return (
-        <a href={href} target={isExternal ? "_blank" : undefined} rel={isExternal ? "noreferrer noopener" : undefined}>
-          {children}
-        </a>
-      );
+      return <SafeMarkdownLink {...rest} href={href}>{children}</SafeMarkdownLink>;
     },
   }), [targets, onOpenCitation]);
   return (

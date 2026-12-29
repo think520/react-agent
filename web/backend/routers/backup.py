@@ -156,16 +156,16 @@ async def restore_backup(
         else:
             raise APIError(400, "invalid_request", "请上传备份文件或指定 backup_id。")
 
-        result = unwrap_service_result(
-            await run_in_threadpool(
-                service.restore_backup,
-                str(target_archive),
-                target_dir,
-                restore_global=restore_global,
-                activate=activate,
-                new_library_id=new_library_id,
-            )
+        raw_result = await run_in_threadpool(
+            service.restore_backup,
+            str(target_archive),
+            target_dir,
+            restore_global=restore_global,
+            activate=activate,
+            new_library_id=new_library_id,
         )
+        conflict_status = 409 if raw_result.get("code") == "restore_library_id_conflict" else None
+        result = unwrap_service_result(raw_result, status_code=conflict_status)
         reset_dependency_caches()
         return {key: value for key, value in result.items() if key != "ok"}
     finally:

@@ -1,4 +1,4 @@
-"""bobodan diagnose — read-only health report for bug reports (R0.5).
+"""bobodan diagnose — read-only health report & redacted ZIP exporter (R0.5 / W5-RC-01).
 
 Prints a redacted, one-screen summary of the local installation: app data
 home, provider catalog (names + configured flags, never keys), library
@@ -9,12 +9,16 @@ report. Output is safe to paste into an issue.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import platform
 import sys
 from pathlib import Path
 from typing import Any
+
+from knowledge.paths import knowledge_dir
+from service.diagnostics_service import DiagnosticsService, sqlite_readonly_uri
 
 SECTION_RULE = "-" * 62
 
@@ -34,7 +38,7 @@ def _sqlite_counts(db_path: Path, queries: dict[str, str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if not db_path.exists():
         return {"status": "missing"}
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    con = sqlite3.connect(sqlite_readonly_uri(db_path), uri=True)
     try:
         for label, query in queries.items():
             try:
@@ -92,21 +96,40 @@ def _diagnose_libraries() -> None:
     for record, path in resolved:
         name = record.get("name") or path.name
         _section(f"Library「{name}」 stores")
-        knowledge = _sqlite_counts(path / ".bobodan" / "knowledge.db" if (path / ".bobodan" / "knowledge.db").exists() else path / "knowledge.db", {
-            "documents": "SELECT COUNT(*) FROM documents",
-            "chunks": "SELECT COUNT(*) FROM chunks",
-        })
+        knowledge = _sqlite_counts(
+            _find_knowledge_db(path),
+            {
+                "documents": "SELECT COUNT(*) FROM documents",
+                "chunks": "SELECT COUNT(*) FROM chunks",
+            },
+        )
         _kv("knowledge.db", knowledge)
-        graph_counts = _sqlite_counts(_find_concept_db(path), {
-            "concepts": "SELECT COUNT(*) FROM concepts",
-            "relationships": "SELECT COUNT(*) FROM relationships",
-        })
+        graph_counts = _sqlite_counts(
+            _find_concept_db(path),
+            {
+                "concepts": "SELECT COUNT(*) FROM concepts",
+                "relationships": "SELECT COUNT(*) FROM relationships",
+            },
+        )
         _kv("concept_graph.db", graph_counts)
         sessions_dir = path / ".bobodan" / "sessions"
         if not sessions_dir.exists():
             sessions_dir = path / ".session"
         session_count = len(list(sessions_dir.glob("*.json"))) if sessions_dir.exists() else "n/a"
         _kv("chat sessions", session_count)
+
+
+def _find_knowledge_db(library_path: Path) -> Path:
+    authoritative = Path(knowledge_dir(str(library_path))) / "knowledge.db"
+    for candidate in (
+        authoritative,
+        library_path / ".bobodan" / "knowledge.db",
+        library_path / ".knowledge" / "knowledge.db",
+        library_path / "knowledge.db",
+    ):
+        if candidate.exists():
+            return candidate
+    return authoritative
 
 
 def _find_concept_db(library_path: Path) -> Path:
@@ -143,7 +166,28 @@ def _diagnose_runtime() -> None:
         _kv("logs", f"none found in {logs_dir}")
 
 
-def run_diagnose() -> int:
+def build_parser(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--bundle",
+        metavar="OUT_ZIP",
+        default=None,
+        help="导出脱敏诊断 ZIP 包到指定路径（不含原文资料与 API 密钥）",
+    )
+
+
+def run_diagnose(bundle_path: str | None = None) -> int:
+    if bundle_path:
+        try:
+            result = DiagnosticsService().write_bundle(bundle_path)
+            print(
+                f"已导出脱敏诊断包：{result['path']} "
+                f"({result['size_bytes']} bytes, {len(result['files'])} files)"
+            )
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            print(f"导出诊断包失败：{exc}", file=sys.stderr)
+            return 1
+
     print("Bobodan diagnose — paste everything below into your issue report.")
     print("(No API keys or library contents are included.)")
     _diagnose_runtime()

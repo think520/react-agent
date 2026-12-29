@@ -5,21 +5,16 @@ from rag.citations import cite_label, format_search_results, hit_source_id
 
 from .base import ToolResult, register_tool
 
-_config_cache = None
-
-
 def _load_config() -> dict:
-    global _config_cache
-    if _config_cache is not None:
-        return _config_cache
+    """Read live configuration on demand so Settings changes apply without restart."""
     try:
         from providers.factory import ProviderFactory
-        _config_cache = ProviderFactory.load_config(
+
+        return ProviderFactory.load_config(
             os.getenv("BOBODAN_CONFIG", "config.yaml")
         )
     except Exception:
-        _config_cache = {}
-    return _config_cache
+        return {}
 
 
 def rag_search(

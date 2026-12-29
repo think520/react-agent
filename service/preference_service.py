@@ -79,7 +79,7 @@ _ENUMS = {
     "assistant.teaching_style": {"guided", "explanatory", "practice"},
     "assistant.answer_depth": {"concise", "standard", "deep"},
     "assistant.feedback_strength": {"gentle", "direct"},
-    "appearance.reading_font": {"lxgw-wenkai", "jin-kai", "noto-serif", "system-sans", "custom"},
+    "appearance.reading_font": {"lxgw-wenkai", "noto-serif", "system-sans", "custom"},
     "appearance.body_font_size": {15, 16, 17, 18},
     "appearance.content_width": {640, 720, 800},
     "appearance.session_density": {"comfortable", "compact"},
@@ -163,6 +163,8 @@ class PreferenceService:
         except (OSError, json.JSONDecodeError):
             stored = {}
         for path, raw in _flatten_patch(stored):
+            if path == "appearance.reading_font" and raw == "jin-kai":
+                raw = "lxgw-wenkai"
             if path in {"schema_version", "revision"}:
                 value[path] = raw
             elif self._valid(path, raw):

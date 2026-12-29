@@ -17,9 +17,7 @@ from pathlib import Path
 from rag.schema import RetrievalHit
 from knowledge.paths import knowledge_path
 from core.db import (
-    _track_connection,
-    _untrack_and_close,
-    create_connection,
+    SQLiteStoreMixin,
     mark_schema_migrated,
     schema_migrated,
 )
@@ -36,31 +34,20 @@ def _stable_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-class KBSQLiteStore:
-    """SQLite + FTS5 knowledge base storage."""
+class KBSQLiteStore(SQLiteStoreMixin):
+    """SQLite + FTS5 knowledge base storage backed by the process-wide pool."""
 
-    def __init__(self, workspace: str, *, check_same_thread: bool = True):
+    def __init__(self, workspace: str, *, check_same_thread: bool = False):
         self.workspace = Path(workspace)
         self.db_path = Path(knowledge_path(str(self.workspace), "knowledge.db"))
-        self._conn: sqlite3.Connection | None = None
         self.check_same_thread = check_same_thread
+        self._init_sqlite_pool(str(self.db_path))
 
     # ── connection ──────────────────────────────────────────────────────
 
     def _get_conn(self) -> sqlite3.Connection:
-        if self._conn is None:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = create_connection(
-                str(self.db_path),
-                check_same_thread=self.check_same_thread,
-            )
-            _track_connection(str(self.db_path), self._conn)
-        return self._conn
-
-    def close(self) -> None:
-        if self._conn:
-            _untrack_and_close(self._conn)
-            self._conn = None
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        return self._get_pooled_conn()
 
     # ── schema ──────────────────────────────────────────────────────────
 
@@ -68,42 +55,40 @@ class KBSQLiteStore:
         """Create tables if they don't exist (and migrate old databases once per file)."""
         # 迁移按库文件只跑一次（见 core.db.schema_migrated）。
         if schema_migrated("kb", str(self.db_path)):
-            self._get_conn()
             return
-        conn = self._get_conn()
-        conn.executescript(_SCHEMA_SQL)
-        fts_columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks_fts)")}
-        needs_fts_rebuild = "search_text" not in fts_columns
-        if needs_fts_rebuild:
-            # A previous/legacy schema may have the old five-column FTS table
-            # but missing triggers. The current schema script would recreate
-            # new triggers against that old table, so disable them before the
-            # search_text backfill and rebuild the FTS table afterwards.
-            for trigger in ("chunks_ai", "chunks_ad", "chunks_au"):
-                conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks)")}
-        if "search_text" not in columns:
-            conn.execute("ALTER TABLE chunks ADD COLUMN search_text TEXT NOT NULL DEFAULT ''")
-        rows = conn.execute(
-            "SELECT rowid, text, title, heading_text FROM chunks WHERE search_text = ''"
-        ).fetchall()
-        if rows:
-            conn.executemany(
-                "UPDATE chunks SET search_text = ? WHERE rowid = ?",
-                [
-                    (_search_text(row["text"], row["title"], row["heading_text"]), row["rowid"])
-                    for row in rows
-                ],
-            )
-        if needs_fts_rebuild:
-            self.rebuild_fts()
+        with self._managed_conn() as conn:
+            conn.executescript(_SCHEMA_SQL)
+            fts_columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks_fts)")}
+            needs_fts_rebuild = "search_text" not in fts_columns
+            if needs_fts_rebuild:
+                # A previous/legacy schema may have the old five-column FTS table
+                # but missing triggers. The current schema script would recreate
+                # new triggers against that old table, so disable them before the
+                # search_text backfill and rebuild the FTS table afterwards.
+                for trigger in ("chunks_ai", "chunks_ad", "chunks_au"):
+                    conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks)")}
+            if "search_text" not in columns:
+                conn.execute("ALTER TABLE chunks ADD COLUMN search_text TEXT NOT NULL DEFAULT ''")
+            rows = conn.execute(
+                "SELECT rowid, text, title, heading_text FROM chunks WHERE search_text = ''"
+            ).fetchall()
+            if rows:
+                conn.executemany(
+                    "UPDATE chunks SET search_text = ? WHERE rowid = ?",
+                    [
+                        (_search_text(row["text"], row["title"], row["heading_text"]), row["rowid"])
+                        for row in rows
+                    ],
+                )
+            if needs_fts_rebuild:
+                self.rebuild_fts()
 
-        # P5G.0: extraction status columns on documents (added for old DBs).
-        doc_columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
-        for col, ddl in _EXTRACTION_COLUMNS.items():
-            if col not in doc_columns:
-                conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {ddl}")
-        conn.commit()
+            # P5G.0: extraction status columns on documents (added for old DBs).
+            doc_columns = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
+            for col, ddl in _EXTRACTION_COLUMNS.items():
+                if col not in doc_columns:
+                    conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {ddl}")
         mark_schema_migrated("kb", str(self.db_path))
 
     # ── document CRUD ───────────────────────────────────────────────────
@@ -125,59 +110,58 @@ class KBSQLiteStore:
     ) -> None:
         extraction = extraction or {}
         warnings_json = json.dumps(extraction.get("warnings", []), ensure_ascii=False)
-        conn = self._get_conn()
-        conn.execute(
-            """INSERT INTO documents
-                (id, source, path, kind, title, course, tags_json, summary,
-                 content_hash, vector_status,
-                 extraction_status, extraction_parser,
-                 extraction_total_units, extraction_extracted_units,
-                 extraction_empty_units, extraction_characters,
-                 extraction_image_count, extraction_warnings_json,
-                 updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-               ON CONFLICT(id) DO UPDATE SET
-                 source=excluded.source, path=excluded.path, kind=excluded.kind,
-                 title=excluded.title, course=excluded.course,
-                 tags_json=excluded.tags_json, summary=excluded.summary,
-                 content_hash=excluded.content_hash,
-                 vector_status=excluded.vector_status,
-                 extraction_status=excluded.extraction_status,
-                 extraction_parser=excluded.extraction_parser,
-                 extraction_total_units=excluded.extraction_total_units,
-                 extraction_extracted_units=excluded.extraction_extracted_units,
-                 extraction_empty_units=excluded.extraction_empty_units,
-                 extraction_characters=excluded.extraction_characters,
-                 extraction_image_count=excluded.extraction_image_count,
-                 extraction_warnings_json=excluded.extraction_warnings_json,
-                 updated_at=datetime('now')""",
-            (
-                document_id, source, path, kind, title, course,
-                json.dumps(tags or []), summary, content_hash, vector_status,
-                extraction.get("status", "complete"),
-                extraction.get("parser"),
-                extraction.get("total_units", 0),
-                extraction.get("extracted_units", 0),
-                extraction.get("empty_units", 0),
-                extraction.get("extracted_characters", 0),
-                extraction.get("image_count", 0),
-                warnings_json,
-            ),
-        )
-        conn.commit()
+        with self._managed_conn() as conn:
+            conn.execute(
+                """INSERT INTO documents
+                    (id, source, path, kind, title, course, tags_json, summary,
+                     content_hash, vector_status,
+                     extraction_status, extraction_parser,
+                     extraction_total_units, extraction_extracted_units,
+                     extraction_empty_units, extraction_characters,
+                     extraction_image_count, extraction_warnings_json,
+                     updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                     ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                   ON CONFLICT(id) DO UPDATE SET
+                     source=excluded.source, path=excluded.path, kind=excluded.kind,
+                     title=excluded.title, course=excluded.course,
+                     tags_json=excluded.tags_json, summary=excluded.summary,
+                     content_hash=excluded.content_hash,
+                     vector_status=excluded.vector_status,
+                     extraction_status=excluded.extraction_status,
+                     extraction_parser=excluded.extraction_parser,
+                     extraction_total_units=excluded.extraction_total_units,
+                     extraction_extracted_units=excluded.extraction_extracted_units,
+                     extraction_empty_units=excluded.extraction_empty_units,
+                     extraction_characters=excluded.extraction_characters,
+                     extraction_image_count=excluded.extraction_image_count,
+                     extraction_warnings_json=excluded.extraction_warnings_json,
+                     updated_at=datetime('now')""",
+                (
+                    document_id, source, path, kind, title, course,
+                    json.dumps(tags or []), summary, content_hash, vector_status,
+                    extraction.get("status", "complete"),
+                    extraction.get("parser"),
+                    extraction.get("total_units", 0),
+                    extraction.get("extracted_units", 0),
+                    extraction.get("empty_units", 0),
+                    extraction.get("extracted_characters", 0),
+                    extraction.get("image_count", 0),
+                    warnings_json,
+                ),
+            )
 
     def get_extraction_report(self, document_id: str) -> dict | None:
         """Return the stored extraction report for a document, or None."""
-        conn = self._get_conn()
-        row = conn.execute(
-            """SELECT extraction_status, extraction_parser,
-                      extraction_total_units, extraction_extracted_units,
-                      extraction_empty_units, extraction_characters,
-                      extraction_image_count, extraction_warnings_json
-               FROM documents WHERE id = ?""",
-            (document_id,),
-        ).fetchone()
+        with self._managed_conn() as conn:
+            row = conn.execute(
+                """SELECT extraction_status, extraction_parser,
+                          extraction_total_units, extraction_extracted_units,
+                          extraction_empty_units, extraction_characters,
+                          extraction_image_count, extraction_warnings_json
+                   FROM documents WHERE id = ?""",
+                (document_id,),
+            ).fetchone()
         if row is None:
             return None
         return {
@@ -193,22 +177,21 @@ class KBSQLiteStore:
 
     def delete_document(self, document_id: str) -> None:
         """Delete document and cascade to chunks, fts, directory entries."""
-        conn = self._get_conn()
-        conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
-        conn.commit()
+        with self._managed_conn() as conn:
+            conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
 
     def get_document_id_by_source(self, source: str) -> str | None:
-        conn = self._get_conn()
-        row = conn.execute(
-            "SELECT id FROM documents WHERE source = ?", (source,)
-        ).fetchone()
+        with self._managed_conn() as conn:
+            row = conn.execute(
+                "SELECT id FROM documents WHERE source = ?", (source,)
+            ).fetchone()
         return row["id"] if row else None
 
     def get_document(self, document_id: str) -> dict | None:
-        conn = self._get_conn()
-        row = conn.execute(
-            "SELECT * FROM documents WHERE id = ?", (document_id,)
-        ).fetchone()
+        with self._managed_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM documents WHERE id = ?", (document_id,)
+            ).fetchone()
         if row is None:
             return None
         return dict(row)
@@ -218,39 +201,39 @@ class KBSQLiteStore:
         unique = list(dict.fromkeys(str(item) for item in sources if item))
         if not unique:
             return []
-        conn = self._get_conn()
         rows: list[dict] = []
-        for start in range(0, len(unique), 500):
-            batch = unique[start:start + 500]
-            placeholders = ",".join("?" for _ in batch)
-            rows.extend(dict(row) for row in conn.execute(
-                f"{_DOCUMENT_SELECT} WHERE source IN ({placeholders})", batch,
-            ).fetchall())
+        with self._managed_conn() as conn:
+            for start in range(0, len(unique), 500):
+                batch = unique[start:start + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows.extend(dict(row) for row in conn.execute(
+                    f"{_DOCUMENT_SELECT} WHERE source IN ({placeholders})", batch,
+                ).fetchall())
         return rows
 
     def list_wiki_documents(self) -> list[dict]:
         """所有 Wiki 文档行（判定口径与 ``kb_service._document_classification`` 相同）。"""
-        conn = self._get_conn()
         # char(92) 是反斜杠：Windows 下 source 可能带 \，写成字面量会被 Python 字符串转义吃掉。
-        rows = conn.execute(
-            f"""{_DOCUMENT_SELECT}
-               WHERE lower(replace(source, char(92), '/')) LIKE 'obsidian/wiki/%'
-                  OR instr(lower(replace(source, char(92), '/')), '/wiki/') > 0"""
-        ).fetchall()
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                f"""{_DOCUMENT_SELECT}
+                   WHERE lower(replace(source, char(92), '/')) LIKE 'obsidian/wiki/%'
+                      OR instr(lower(replace(source, char(92), '/')), '/wiki/') > 0"""
+            ).fetchall()
         return [dict(row) for row in rows]
 
     def list_documents(self, course: str | None = None) -> list[dict]:
-        conn = self._get_conn()
         select = _DOCUMENT_SELECT
-        if course:
-            rows = conn.execute(
-                f"{select} WHERE course = ? ORDER BY source",
-                (course,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                f"{select} ORDER BY source"
-            ).fetchall()
+        with self._managed_conn() as conn:
+            if course:
+                rows = conn.execute(
+                    f"{select} WHERE course = ? ORDER BY source",
+                    (course,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"{select} ORDER BY source"
+                ).fetchall()
         return [dict(r) for r in rows]
 
     # ── chunk CRUD ──────────────────────────────────────────────────────
@@ -265,56 +248,53 @@ class KBSQLiteStore:
         Optional: title, course (denormalized from documents for FTS5).
         If not provided, looked up from the documents table.
         """
-        conn = self._get_conn()
+        with self._managed_conn() as conn:
+            # Pre-fetch document title/course for denormalization
+            doc_cache: dict[str, tuple[str, str]] = {}
 
-        # Pre-fetch document title/course for denormalization
-        doc_cache: dict[str, tuple[str, str]] = {}
+            rows = []
+            for c in chunks:
+                doc_id = c["document_id"]
+                if doc_id not in doc_cache:
+                    doc = conn.execute(
+                        "SELECT title, course FROM documents WHERE id = ?", (doc_id,)
+                    ).fetchone()
+                    doc_cache[doc_id] = (
+                        doc["title"] if doc else "",
+                        doc["course"] if doc else "",
+                    )
 
-        rows = []
-        for c in chunks:
-            doc_id = c["document_id"]
-            if doc_id not in doc_cache:
-                doc = conn.execute(
-                    "SELECT title, course FROM documents WHERE id = ?", (doc_id,)
-                ).fetchone()
-                doc_cache[doc_id] = (
-                    doc["title"] if doc else "",
-                    doc["course"] if doc else "",
-                )
+                title = c.get("title") or doc_cache[doc_id][0]
+                course = c.get("course") or doc_cache[doc_id][1]
 
-            title = c.get("title") or doc_cache[doc_id][0]
-            course = c.get("course") or doc_cache[doc_id][1]
+                rows.append((
+                    c["id"], c["document_id"], c["source"], c["chunk_index"],
+                    c["text"], title, course,
+                    _search_text(c["text"], title, c.get("heading_text", "")),
+                    c.get("heading_path_json", "[]"),
+                    c.get("heading_text", ""), c.get("heading_level", 0),
+                    c.get("section_id", ""), c.get("chunk_index_in_section", 0),
+                    c.get("page_start"), c.get("page_end"),
+                    c.get("slide_start"), c.get("slide_end"),
+                    c.get("char_start"), c.get("char_end"),
+                    c.get("metadata_json", "{}"),
+                ))
 
-            rows.append((
-                c["id"], c["document_id"], c["source"], c["chunk_index"],
-                c["text"], title, course,
-                _search_text(c["text"], title, c.get("heading_text", "")),
-                c.get("heading_path_json", "[]"),
-                c.get("heading_text", ""), c.get("heading_level", 0),
-                c.get("section_id", ""), c.get("chunk_index_in_section", 0),
-                c.get("page_start"), c.get("page_end"),
-                c.get("slide_start"), c.get("slide_end"),
-                c.get("char_start"), c.get("char_end"),
-                c.get("metadata_json", "{}"),
-            ))
-
-        conn.executemany(
-            """INSERT OR REPLACE INTO chunks
-                (id, document_id, source, chunk_index, text, title, course, search_text,
-                 heading_path_json, heading_text, heading_level, section_id,
-                 chunk_index_in_section, page_start, page_end,
-                 slide_start, slide_end, char_start, char_end, metadata_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            rows,
-        )
-        conn.commit()
+            conn.executemany(
+                """INSERT OR REPLACE INTO chunks
+                    (id, document_id, source, chunk_index, text, title, course, search_text,
+                     heading_path_json, heading_text, heading_level, section_id,
+                     chunk_index_in_section, page_start, page_end,
+                     slide_start, slide_end, char_start, char_end, metadata_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                rows,
+            )
 
     def delete_chunks_by_document(self, document_id: str) -> None:
-        conn = self._get_conn()
-        conn.execute(
-            "DELETE FROM chunks WHERE document_id = ?", (document_id,)
-        )
-        conn.commit()
+        with self._managed_conn() as conn:
+            conn.execute(
+                "DELETE FROM chunks WHERE document_id = ?", (document_id,)
+            )
 
     def update_document_location(
         self,
@@ -329,18 +309,17 @@ class KBSQLiteStore:
         document_id 是概念证据、题目来源、笔记 references 和阅读进度共同引用的
         身份；位置变了但身份不变，那些引用才不用重写。
         """
-        conn = self._get_conn()
-        if vector_status:
-            conn.execute(
-                "UPDATE documents SET source = ?, path = ?, vector_status = ?, updated_at = datetime('now') WHERE id = ?",
-                (source, path, vector_status, document_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE documents SET source = ?, path = ?, updated_at = datetime('now') WHERE id = ?",
-                (source, path, document_id),
-            )
-        conn.commit()
+        with self._managed_conn() as conn:
+            if vector_status:
+                conn.execute(
+                    "UPDATE documents SET source = ?, path = ?, vector_status = ?, updated_at = datetime('now') WHERE id = ?",
+                    (source, path, vector_status, document_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE documents SET source = ?, path = ?, updated_at = datetime('now') WHERE id = ?",
+                    (source, path, document_id),
+                )
 
     def remap_chunk_ids(self, document_id: str, mapping: dict[str, str], source: str) -> int:
         """把一份资料的 chunk 身份整体搬到新 source 派生出的 id 上。
@@ -351,59 +330,57 @@ class KBSQLiteStore:
         """
         if not mapping:
             return 0
-        conn = self._get_conn()
-        # Two-phase rename prevents UNIQUE/PK collisions on cyclic swaps (e.g. a <-> b).
-        pairs = [(old_id, new_id) for old_id, new_id in mapping.items() if old_id != new_id]
-        if not pairs:
-            # Even if IDs are unchanged, update source when requested.
-            updated = 0
-            for old_id in mapping:
+        with self.transaction() as conn:
+            # Two-phase rename prevents UNIQUE/PK collisions on cyclic swaps (e.g. a <-> b).
+            pairs = [(old_id, new_id) for old_id, new_id in mapping.items() if old_id != new_id]
+            if not pairs:
+                # Even if IDs are unchanged, update source when requested.
+                updated = 0
+                for old_id in mapping:
+                    cursor = conn.execute(
+                        "UPDATE chunks SET source = ? WHERE document_id = ? AND id = ?",
+                        (source, document_id, old_id),
+                    )
+                    updated += cursor.rowcount or 0
+                if updated:
+                    conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+                return updated
+
+            sentinel_prefix = f"__remap_{_stable_hash(document_id + ':' + str(len(pairs)))}_"
+            staged: list[tuple[str, str]] = []
+            for idx, (old_id, new_id) in enumerate(pairs):
+                temp_id = f"{sentinel_prefix}{idx}"
                 cursor = conn.execute(
-                    "UPDATE chunks SET source = ? WHERE document_id = ? AND id = ?",
-                    (source, document_id, old_id),
+                    "UPDATE chunks SET id = ? WHERE document_id = ? AND id = ?",
+                    (temp_id, document_id, old_id),
+                )
+                if cursor.rowcount:
+                    staged.append((temp_id, new_id))
+
+            updated = 0
+            for temp_id, new_id in staged:
+                cursor = conn.execute(
+                    "UPDATE chunks SET id = ?, source = ? WHERE document_id = ? AND id = ?",
+                    (new_id, source, document_id, temp_id),
                 )
                 updated += cursor.rowcount or 0
-            if updated:
-                conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
-                conn.commit()
+
+            for old_id, new_id in mapping.items():
+                if old_id == new_id:
+                    cursor = conn.execute(
+                        "UPDATE chunks SET source = ? WHERE document_id = ? AND id = ?",
+                        (source, document_id, old_id),
+                    )
+                    updated += cursor.rowcount or 0
+
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
             return updated
 
-        sentinel_prefix = f"__remap_{_stable_hash(document_id + ':' + str(len(pairs)))}_"
-        staged: list[tuple[str, str]] = []
-        for idx, (old_id, new_id) in enumerate(pairs):
-            temp_id = f"{sentinel_prefix}{idx}"
-            cursor = conn.execute(
-                "UPDATE chunks SET id = ? WHERE document_id = ? AND id = ?",
-                (temp_id, document_id, old_id),
-            )
-            if cursor.rowcount:
-                staged.append((temp_id, new_id))
-
-        updated = 0
-        for temp_id, new_id in staged:
-            cursor = conn.execute(
-                "UPDATE chunks SET id = ?, source = ? WHERE document_id = ? AND id = ?",
-                (new_id, source, document_id, temp_id),
-            )
-            updated += cursor.rowcount or 0
-
-        for old_id, new_id in mapping.items():
-            if old_id == new_id:
-                cursor = conn.execute(
-                    "UPDATE chunks SET source = ? WHERE document_id = ? AND id = ?",
-                    (source, document_id, old_id),
-                )
-                updated += cursor.rowcount or 0
-
-        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
-        conn.commit()
-        return updated
-
     def get_chunk_by_id(self, chunk_id: str) -> dict | None:
-        conn = self._get_conn()
-        row = conn.execute(
-            "SELECT * FROM chunks WHERE id = ?", (chunk_id,)
-        ).fetchone()
+        with self._managed_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM chunks WHERE id = ?", (chunk_id,)
+            ).fetchone()
         return dict(row) if row else None
 
     def get_chunks_by_ids(self, chunk_ids: list[str]) -> dict[str, dict]:
@@ -412,25 +389,25 @@ class KBSQLiteStore:
         if not unique_ids:
             return {}
 
-        conn = self._get_conn()
         result: dict[str, dict] = {}
-        for start in range(0, len(unique_ids), 500):
-            batch = unique_ids[start:start + 500]
-            placeholders = ",".join("?" for _ in batch)
-            rows = conn.execute(
-                f"SELECT * FROM chunks WHERE id IN ({placeholders})",
-                batch,
-            ).fetchall()
-            for row in rows:
-                result[row["id"]] = dict(row)
+        with self._managed_conn() as conn:
+            for start in range(0, len(unique_ids), 500):
+                batch = unique_ids[start:start + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows = conn.execute(
+                    f"SELECT * FROM chunks WHERE id IN ({placeholders})",
+                    batch,
+                ).fetchall()
+                for row in rows:
+                    result[row["id"]] = dict(row)
         return result
 
     def get_chunks_by_document(self, document_id: str) -> list[dict]:
-        conn = self._get_conn()
-        rows = conn.execute(
-            "SELECT * FROM chunks WHERE document_id = ? ORDER BY chunk_index",
-            (document_id,),
-        ).fetchall()
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chunks WHERE document_id = ? ORDER BY chunk_index",
+                (document_id,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def get_chunks_for_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
@@ -438,31 +415,31 @@ class KBSQLiteStore:
         unique_ids = list(dict.fromkeys(document_ids))
         if not unique_ids:
             return {}
-        conn = self._get_conn()
         grouped: dict[str, list[dict]] = {document_id: [] for document_id in unique_ids}
-        for start in range(0, len(unique_ids), 500):
-            batch = unique_ids[start:start + 500]
-            placeholders = ",".join("?" for _ in batch)
-            rows = conn.execute(
-                f"""SELECT * FROM chunks WHERE document_id IN ({placeholders})
-                    ORDER BY document_id, chunk_index""",
-                batch,
-            ).fetchall()
-            for row in rows:
-                grouped[str(row["document_id"])].append(dict(row))
+        with self._managed_conn() as conn:
+            for start in range(0, len(unique_ids), 500):
+                batch = unique_ids[start:start + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows = conn.execute(
+                    f"""SELECT * FROM chunks WHERE document_id IN ({placeholders})
+                        ORDER BY document_id, chunk_index""",
+                    batch,
+                ).fetchall()
+                for row in rows:
+                    grouped[str(row["document_id"])].append(dict(row))
         return grouped
 
     def count_chunks(self, course: str | None = None) -> int:
-        conn = self._get_conn()
-        if course:
-            row = conn.execute(
-                """SELECT COUNT(*) as cnt FROM chunks c
-                   JOIN documents d ON c.document_id = d.id
-                   WHERE d.course = ?""",
-                (course,),
-            ).fetchone()
-        else:
-            row = conn.execute("SELECT COUNT(*) as cnt FROM chunks").fetchone()
+        with self._managed_conn() as conn:
+            if course:
+                row = conn.execute(
+                    """SELECT COUNT(*) as cnt FROM chunks c
+                       JOIN documents d ON c.document_id = d.id
+                       WHERE d.course = ?""",
+                    (course,),
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) as cnt FROM chunks").fetchone()
         return row["cnt"]
 
     # ── FTS5 search ─────────────────────────────────────────────────────
@@ -473,37 +450,37 @@ class KBSQLiteStore:
         """Full-text search using FTS5 BM25 ranking."""
         if int(top_k) <= 0:
             return []
-        conn = self._get_conn()
 
         # Build FTS5 query — escape special chars, support multi-word
         fts_query = _build_fts_query(query)
         if not fts_query:
             return []
 
-        if course:
-            rows = conn.execute(
-                """SELECT c.*, d.title as doc_title, d.course as doc_course,
-                          rank as bm25_rank
-                   FROM chunks_fts fts
-                   JOIN chunks c ON c.rowid = fts.rowid
-                   JOIN documents d ON c.document_id = d.id
-                   WHERE chunks_fts MATCH ? AND d.course = ?
-                   ORDER BY rank
-                   LIMIT ?""",
-                (fts_query, course, top_k),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """SELECT c.*, d.title as doc_title, d.course as doc_course,
-                          rank as bm25_rank
-                   FROM chunks_fts fts
-                   JOIN chunks c ON c.rowid = fts.rowid
-                   JOIN documents d ON c.document_id = d.id
-                   WHERE chunks_fts MATCH ?
-                   ORDER BY rank
-                   LIMIT ?""",
-                (fts_query, top_k),
-            ).fetchall()
+        with self._managed_conn() as conn:
+            if course:
+                rows = conn.execute(
+                    """SELECT c.*, d.title as doc_title, d.course as doc_course,
+                              rank as bm25_rank
+                       FROM chunks_fts fts
+                       JOIN chunks c ON c.rowid = fts.rowid
+                       JOIN documents d ON c.document_id = d.id
+                       WHERE chunks_fts MATCH ? AND d.course = ?
+                       ORDER BY rank
+                       LIMIT ?""",
+                    (fts_query, course, top_k),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT c.*, d.title as doc_title, d.course as doc_course,
+                              rank as bm25_rank
+                       FROM chunks_fts fts
+                       JOIN chunks c ON c.rowid = fts.rowid
+                       JOIN documents d ON c.document_id = d.id
+                       WHERE chunks_fts MATCH ?
+                       ORDER BY rank
+                       LIMIT ?""",
+                    (fts_query, top_k),
+                ).fetchall()
 
         hits = []
         for i, row in enumerate(rows):
@@ -532,53 +509,50 @@ class KBSQLiteStore:
     # ── vector status ───────────────────────────────────────────────────
 
     def mark_vector_indexed(self, document_id: str, content_hash: str) -> None:
-        conn = self._get_conn()
-        conn.execute(
-            """UPDATE documents
-               SET vector_status = 'indexed', vector_indexed_hash = ?, vector_error = NULL
-               WHERE id = ?""",
-            (content_hash, document_id),
-        )
-        conn.commit()
+        with self._managed_conn() as conn:
+            conn.execute(
+                """UPDATE documents
+                   SET vector_status = 'indexed', vector_indexed_hash = ?, vector_error = NULL
+                   WHERE id = ?""",
+                (content_hash, document_id),
+            )
 
     def mark_vector_error(self, document_id: str, error: str) -> None:
-        conn = self._get_conn()
-        conn.execute(
-            """UPDATE documents
-               SET vector_status = 'error', vector_error = ?
-               WHERE id = ?""",
-            (error, document_id),
-        )
-        conn.commit()
+        with self._managed_conn() as conn:
+            conn.execute(
+                """UPDATE documents
+                   SET vector_status = 'error', vector_error = ?
+                   WHERE id = ?""",
+                (error, document_id),
+            )
 
     def get_pending_vector_documents(self) -> list[dict]:
         """Documents where vector_status != 'indexed' (pending or error)."""
-        conn = self._get_conn()
-        rows = conn.execute(
-            "SELECT * FROM documents WHERE vector_status != 'indexed'"
-        ).fetchall()
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM documents WHERE vector_status != 'indexed'"
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def reset_all_vector_status(self) -> int:
         """Mark all indexed documents pending again before rebuilding the vector index."""
-        conn = self._get_conn()
-        cursor = conn.execute(
-            "UPDATE documents SET vector_status = 'pending', vector_indexed_hash = NULL, vector_error = NULL"
-        )
-        conn.commit()
-        return int(cursor.rowcount or 0)
+        with self._managed_conn() as conn:
+            cursor = conn.execute(
+                "UPDATE documents SET vector_status = 'pending', vector_indexed_hash = NULL, vector_error = NULL"
+            )
+            return int(cursor.rowcount or 0)
 
     def get_vector_error_samples(self, limit: int = 3) -> list[dict[str, str]]:
         """Return bounded error samples for UI diagnostics."""
-        conn = self._get_conn()
-        rows = conn.execute(
-            """SELECT title, source, vector_error
-               FROM documents
-               WHERE vector_status = 'error' AND COALESCE(vector_error, '') != ''
-               ORDER BY updated_at DESC
-               LIMIT ?""",
-            (max(1, min(int(limit), 10)),),
-        ).fetchall()
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                """SELECT title, source, vector_error
+                   FROM documents
+                   WHERE vector_status = 'error' AND COALESCE(vector_error, '') != ''
+                   ORDER BY updated_at DESC
+                   LIMIT ?""",
+                (max(1, min(int(limit), 10)),),
+            ).fetchall()
         return [
             {
                 "title": str(row["title"] or row["source"] or ""),
@@ -590,14 +564,14 @@ class KBSQLiteStore:
 
     def get_sample_titles(self, limit: int = 8) -> list[str]:
         """Return distinct document titles/filenames for sample hit-test suggestions."""
-        conn = self._get_conn()
-        rows = conn.execute(
-            """SELECT DISTINCT COALESCE(NULLIF(TRIM(title), ''), source) AS label
-               FROM documents
-               ORDER BY updated_at DESC
-               LIMIT ?""",
-            (max(1, min(int(limit), 20)),),
-        ).fetchall()
+        with self._managed_conn() as conn:
+            rows = conn.execute(
+                """SELECT DISTINCT COALESCE(NULLIF(TRIM(title), ''), source) AS label
+                   FROM documents
+                   ORDER BY updated_at DESC
+                   LIMIT ?""",
+                (max(1, min(int(limit), 20)),),
+            ).fetchall()
         return [str(row["label"]) for row in rows if row["label"]]
 
     # ── directory entries ────────────────────────────────────────────────
@@ -614,22 +588,21 @@ class KBSQLiteStore:
         course: str | None = None,
         chunk_count: int = 0,
     ) -> None:
-        conn = self._get_conn()
-        conn.execute(
-            """INSERT INTO directory_entries
-                (document_id, title, summary, keywords_json, source, path, course, chunk_count)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(document_id) DO UPDATE SET
-                 title=excluded.title, summary=excluded.summary,
-                 keywords_json=excluded.keywords_json, source=excluded.source,
-                 path=excluded.path, course=excluded.course,
-                 chunk_count=excluded.chunk_count""",
-            (
-                document_id, title, summary,
-                json.dumps(keywords or []), source, path, course, chunk_count,
-            ),
-        )
-        conn.commit()
+        with self._managed_conn() as conn:
+            conn.execute(
+                """INSERT INTO directory_entries
+                    (document_id, title, summary, keywords_json, source, path, course, chunk_count)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(document_id) DO UPDATE SET
+                     title=excluded.title, summary=excluded.summary,
+                     keywords_json=excluded.keywords_json, source=excluded.source,
+                     path=excluded.path, course=excluded.course,
+                     chunk_count=excluded.chunk_count""",
+                (
+                    document_id, title, summary,
+                    json.dumps(keywords or []), source, path, course, chunk_count,
+                ),
+            )
 
     def search_directory(
         self, query: str, top_k: int = 8, course: str | None = None
@@ -637,84 +610,80 @@ class KBSQLiteStore:
         """Search directory entries by metadata (title, summary, keywords, source)."""
         if int(top_k) <= 0:
             return []
-        conn = self._get_conn()
         fts_query = _build_fts_query(query)
         if not fts_query:
             return []
 
-        # Try FTS5 on directory_entries_fts first; fall back to LIKE on error OR empty CJK substring miss
-        try:
+        with self._managed_conn() as conn:
+            # Try FTS5 on directory_entries_fts first; fall back to LIKE on error OR empty CJK substring miss
+            try:
+                if course:
+                    rows = conn.execute(
+                        """SELECT de.*, rank as bm25_rank
+                           FROM directory_entries_fts fts
+                           JOIN directory_entries de ON de.rowid = fts.rowid
+                           WHERE directory_entries_fts MATCH ? AND de.course = ?
+                           ORDER BY rank
+                           LIMIT ?""",
+                        (fts_query, course, int(top_k)),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """SELECT de.*, rank as bm25_rank
+                           FROM directory_entries_fts fts
+                           JOIN directory_entries de ON de.rowid = fts.rowid
+                           WHERE directory_entries_fts MATCH ?
+                           ORDER BY rank
+                           LIMIT ?""",
+                        (fts_query, int(top_k)),
+                    ).fetchall()
+                if rows:
+                    return [dict(r) for r in rows]
+            except Exception:
+                # FTS query syntax error — fall back to LIKE
+                pass
+
+            # LIKE fallback (escapes NUL bytes and covers CJK substring recall)
+            cleaned_query = _CONTROL_CHARS.sub("", query or "").strip()
+            if not cleaned_query:
+                return []
+            like_pattern = f"%{cleaned_query}%"
             if course:
                 rows = conn.execute(
-                    """SELECT de.*, rank as bm25_rank
-                       FROM directory_entries_fts fts
-                       JOIN directory_entries de ON de.rowid = fts.rowid
-                       WHERE directory_entries_fts MATCH ? AND de.course = ?
-                       ORDER BY rank
+                    """SELECT * FROM directory_entries
+                       WHERE course = ?
+                         AND (title LIKE ? OR summary LIKE ? OR keywords_json LIKE ? OR source LIKE ?)
                        LIMIT ?""",
-                    (fts_query, course, int(top_k)),
+                    (course, like_pattern, like_pattern, like_pattern, like_pattern, int(top_k)),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    """SELECT de.*, rank as bm25_rank
-                       FROM directory_entries_fts fts
-                       JOIN directory_entries de ON de.rowid = fts.rowid
-                       WHERE directory_entries_fts MATCH ?
-                       ORDER BY rank
+                    """SELECT * FROM directory_entries
+                       WHERE title LIKE ? OR summary LIKE ? OR keywords_json LIKE ? OR source LIKE ?
                        LIMIT ?""",
-                    (fts_query, int(top_k)),
+                    (like_pattern, like_pattern, like_pattern, like_pattern, int(top_k)),
                 ).fetchall()
-            if rows:
-                return [dict(r) for r in rows]
-        except Exception:
-            # FTS query syntax error — fall back to LIKE
-            pass
-
-        # LIKE fallback (escapes NUL bytes and covers CJK substring recall)
-        cleaned_query = _CONTROL_CHARS.sub("", query or "").strip()
-        if not cleaned_query:
-            return []
-        like_pattern = f"%{cleaned_query}%"
-        if course:
-            rows = conn.execute(
-                """SELECT * FROM directory_entries
-                   WHERE course = ?
-                     AND (title LIKE ? OR summary LIKE ? OR keywords_json LIKE ? OR source LIKE ?)
-                   LIMIT ?""",
-                (course, like_pattern, like_pattern, like_pattern, like_pattern, int(top_k)),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """SELECT * FROM directory_entries
-                   WHERE title LIKE ? OR summary LIKE ? OR keywords_json LIKE ? OR source LIKE ?
-                   LIMIT ?""",
-                (like_pattern, like_pattern, like_pattern, like_pattern, int(top_k)),
-            ).fetchall()
         return [dict(r) for r in rows]
 
     # ── retrieval log ───────────────────────────────────────────────────
 
     def log_retrieval(self, query: str, mode: str, result_count: int) -> None:
-        conn = self._get_conn()
-        conn.execute(
-            """INSERT INTO retrieval_runs (query, mode, result_count, created_at)
-               VALUES (?, ?, ?, datetime('now'))""",
-            (query, mode, result_count),
-        )
-        conn.commit()
+        with self._managed_conn() as conn:
+            conn.execute(
+                """INSERT INTO retrieval_runs (query, mode, result_count, created_at)
+                   VALUES (?, ?, ?, datetime('now'))""",
+                (query, mode, result_count),
+            )
 
     # ── bulk operations ─────────────────────────────────────────────────
 
     def clear_all(self) -> None:
         """Delete all data from all tables (for full reindex)."""
-        conn = self._get_conn()
-        conn.executescript(
-            """DELETE FROM retrieval_runs;
-               DELETE FROM directory_entries;
-               DELETE FROM chunks;
-               DELETE FROM documents;"""
-        )
-        conn.commit()
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM retrieval_runs")
+            conn.execute("DELETE FROM directory_entries")
+            conn.execute("DELETE FROM chunks")
+            conn.execute("DELETE FROM documents")
 
     def rebuild_fts(self) -> None:
         """Rebuild FTS5 index from chunks table.
@@ -722,39 +691,38 @@ class KBSQLiteStore:
         Drops and recreates the FTS5 table, then re-populates from chunks.
         Title and course are denormalized in chunks table.
         """
-        conn = self._get_conn()
-        # Drop triggers first (they reference chunks_fts)
-        for trig in ("chunks_ai", "chunks_ad", "chunks_au"):
-            conn.execute(f"DROP TRIGGER IF EXISTS {trig}")
-        conn.execute("DROP TABLE IF EXISTS chunks_fts")
-        conn.execute(
-            """CREATE VIRTUAL TABLE chunks_fts USING fts5(
-                text, title, heading_text, source, course, search_text,
-                content='chunks',
-                content_rowid='rowid'
-            )"""
-        )
-        conn.execute(
-            """INSERT INTO chunks_fts(rowid, text, title, heading_text, source, course, search_text)
-               SELECT rowid, text, title, heading_text, source, course, search_text FROM chunks"""
-        )
-        # Recreate triggers
-        conn.execute(_CHUNKS_AI_TRIGGER)
-        conn.execute(_CHUNKS_AD_TRIGGER)
-        conn.execute(_CHUNKS_AU_TRIGGER)
-        conn.commit()
+        with self._managed_conn() as conn:
+            # Drop triggers first (they reference chunks_fts)
+            for trig in ("chunks_ai", "chunks_ad", "chunks_au"):
+                conn.execute(f"DROP TRIGGER IF EXISTS {trig}")
+            conn.execute("DROP TABLE IF EXISTS chunks_fts")
+            conn.execute(
+                """CREATE VIRTUAL TABLE chunks_fts USING fts5(
+                    text, title, heading_text, source, course, search_text,
+                    content='chunks',
+                    content_rowid='rowid'
+                )"""
+            )
+            conn.execute(
+                """INSERT INTO chunks_fts(rowid, text, title, heading_text, source, course, search_text)
+                   SELECT rowid, text, title, heading_text, source, course, search_text FROM chunks"""
+            )
+            # Recreate triggers
+            conn.execute(_CHUNKS_AI_TRIGGER)
+            conn.execute(_CHUNKS_AD_TRIGGER)
+            conn.execute(_CHUNKS_AU_TRIGGER)
 
     def get_stats(self) -> dict:
-        conn = self._get_conn()
-        doc_count = conn.execute("SELECT COUNT(*) as cnt FROM documents").fetchone()["cnt"]
-        chunk_count = conn.execute("SELECT COUNT(*) as cnt FROM chunks").fetchone()["cnt"]
-        dir_count = conn.execute("SELECT COUNT(*) as cnt FROM directory_entries").fetchone()["cnt"]
-        indexed = conn.execute(
-            "SELECT COUNT(*) as cnt FROM documents WHERE vector_status = 'indexed'"
-        ).fetchone()["cnt"]
-        errored = conn.execute(
-            "SELECT COUNT(*) as cnt FROM documents WHERE vector_status = 'error'"
-        ).fetchone()["cnt"]
+        with self._managed_conn() as conn:
+            doc_count = conn.execute("SELECT COUNT(*) as cnt FROM documents").fetchone()["cnt"]
+            chunk_count = conn.execute("SELECT COUNT(*) as cnt FROM chunks").fetchone()["cnt"]
+            dir_count = conn.execute("SELECT COUNT(*) as cnt FROM directory_entries").fetchone()["cnt"]
+            indexed = conn.execute(
+                "SELECT COUNT(*) as cnt FROM documents WHERE vector_status = 'indexed'"
+            ).fetchone()["cnt"]
+            errored = conn.execute(
+                "SELECT COUNT(*) as cnt FROM documents WHERE vector_status = 'error'"
+            ).fetchone()["cnt"]
         return {
             "documents": doc_count,
             "chunks": chunk_count,

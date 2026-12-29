@@ -15,7 +15,9 @@ import re
 import unicodedata
 from typing import Any
 
+from core.atomic_io import atomic_write_bytes, atomic_write_json, workspace_write_lock
 from core.cancellation import RunCancelled
+from core.db import clear_schema_migrated_cache
 from knowledge.paths import knowledge_dir, knowledge_path
 from service._result import err as _err, ok as _ok
 from service.library_files import LibraryFilesMixin
@@ -98,9 +100,7 @@ class KBService(LibraryFilesMixin):
         }
 
     def _save_source_roots(self, roots: dict[str, Any]) -> None:
-        os.makedirs(os.path.dirname(self.source_roots_path), exist_ok=True)
-        with open(self.source_roots_path, "w", encoding="utf-8") as handle:
-            json.dump(roots, handle, ensure_ascii=False, indent=2)
+        atomic_write_json(self.source_roots_path, roots)
 
     def _registered_roots(self) -> tuple[str, list[str]]:
         if self.is_portable_library:
@@ -164,17 +164,18 @@ class KBService(LibraryFilesMixin):
             if not os.path.isdir(course_dir):
                 return _err(f"Course directory not found: {course_dir}")
 
-        roots = self._load_source_roots()
-        roots["vault_path"] = None if self.is_portable_library else os.path.abspath(vault_path)
-        if course_dir:
-            course_dirs = [os.path.abspath(path) for path in roots.get("course_dirs", [])]
-            abs_course_dir = os.path.abspath(course_dir)
-            if abs_course_dir not in course_dirs:
-                course_dirs.append(abs_course_dir)
-            roots["course_dirs"] = course_dirs
-        self._save_source_roots(roots)
+        with workspace_write_lock(self.workspace):
+            roots = self._load_source_roots()
+            roots["vault_path"] = None if self.is_portable_library else os.path.abspath(vault_path)
+            if course_dir:
+                course_dirs = [os.path.abspath(path) for path in roots.get("course_dirs", [])]
+                abs_course_dir = os.path.abspath(course_dir)
+                if abs_course_dir not in course_dirs:
+                    course_dirs.append(abs_course_dir)
+                roots["course_dirs"] = course_dirs
+            self._save_source_roots(roots)
 
-        summary = self._sync_registered_sources(mode=mode, config=config or {})
+            summary = self._sync_registered_sources(mode=mode, config=config or {})
         data = summary.to_dict()
         return _ok(**data)
 
@@ -243,7 +244,39 @@ class KBService(LibraryFilesMixin):
                 code="invalid_duplicate_strategy",
             )
         allowed = {".md", ".txt", ".pdf", ".docx", ".pptx"}
+        with workspace_write_lock(self.workspace):
+            return self._import_files_locked(
+                files,
+                allowed=allowed,
+                config=config,
+                duplicate_strategy=duplicate_strategy,
+                cancel_token=cancel_token,
+                progress=progress,
+            )
+
+    @staticmethod
+    def _sha256_file_stream(path: str) -> str:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            while True:
+                chunk = handle.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _import_files_locked(
+        self,
+        files: list[tuple[str, bytes]],
+        *,
+        allowed: set[str],
+        config: dict | None = None,
+        duplicate_strategy: str = "keep_existing",
+        cancel_token=None,
+        progress=None,
+    ) -> dict[str, Any]:
         os.makedirs(self.managed_sources_dir, exist_ok=True)
+        upload_sizes = {len(content) for _filename, content in files}
         upload_hashes = {
             hashlib.sha256(content).hexdigest()
             for _filename, content in files
@@ -258,16 +291,18 @@ class KBService(LibraryFilesMixin):
             else {}
         )
         inbox_hashes: dict[str, str] = {}
-        if duplicate_strategy == "keep_existing":
+        if duplicate_strategy == "keep_existing" and upload_sizes:
             for root, _dirs, names in os.walk(self.managed_sources_dir):
                 for name in names:
                     path = os.path.join(root, name)
                     try:
-                        with open(path, "rb") as handle:
-                            inbox_hashes.setdefault(
-                                hashlib.sha256(handle.read()).hexdigest(),
-                                os.path.relpath(path, self.managed_sources_dir).replace(os.sep, "/"),
-                            )
+                        # Short-circuit by file size before opening & hashing large files.
+                        if os.path.getsize(path) not in upload_sizes:
+                            continue
+                        inbox_hashes.setdefault(
+                            self._sha256_file_stream(path),
+                            os.path.relpath(path, self.managed_sources_dir).replace(os.sep, "/"),
+                        )
                     except OSError:
                         continue
 
@@ -351,8 +386,7 @@ class KBService(LibraryFilesMixin):
             while os.path.exists(target):
                 target = os.path.join(self.managed_sources_dir, f"{stem} ({counter}){extension}")
                 counter += 1
-            with open(target, "wb") as handle:
-                handle.write(content)
+            atomic_write_bytes(target, content)
             imported.append(os.path.basename(target))
             inbox_hashes.setdefault(
                 content_digest,
@@ -693,106 +727,109 @@ class KBService(LibraryFilesMixin):
         warnings = list(report_obj.warnings)
         report_dict = report_obj.to_dict()
 
-        store = KBSQLiteStore(self.workspace)
-        store.init_db()
-        try:
-            store.upsert_document(
-                document_id=document_id,
-                source=source,
-                content_hash=content_hash,
-                kind=kind,
-                title=title,
-                path=raw_path or resolved,
-                course=course,
-                tags=tags,
-                summary=summary_text,
-                vector_status="pending",
-                extraction=report_dict,
-            )
-            store.delete_chunks_by_document(document_id)
-            store.insert_chunks(chunks)
-
-            heading_keywords = sorted({
-                h
-                for chunk in chunks
-                for h in (chunk.get("heading_path") or [])
-                if isinstance(h, str) and len(h) > 1
-            })[:20]
-            store.upsert_directory_entry(
-                document_id=document_id,
-                title=title,
-                summary=summary_text,
-                keywords=sorted(set(tags + heading_keywords)),
-                source=source,
-                path=raw_path or resolved,
-                course=course,
-                chunk_count=len(chunks),
-            )
-
-            # Align reviewed concept evidence with newly rebuilt OCR chunks.
-            concept_db_path = knowledge_path(self.workspace, "concept_graph.db")
-            if os.path.exists(concept_db_path):
-                try:
-                    from service.concept_service import ConceptService
-
-                    ConceptService(self.workspace).refresh_document_evidence(document_id, chunks)
-                except Exception as exc:
-                    logger.warning("concept evidence refresh failed after OCR for %s", document_id, exc_info=True)
-                    warnings.append(f"概念证据未能对齐新片段：{exc}")
-
-            # Optional Qdrant vector update — SQLite remains the truth source.
+        with workspace_write_lock(self.workspace):
+            store = KBSQLiteStore(self.workspace)
+            store.init_db()
             try:
-                from rag.embedding_service import EmbeddingService
-                from rag.embedding_signature import write_signature
-                from rag.qdrant_store import shared_qdrant_store
+                with store.transaction():
+                    store.upsert_document(
+                        document_id=document_id,
+                        source=source,
+                        content_hash=content_hash,
+                        kind=kind,
+                        title=title,
+                        path=raw_path or resolved,
+                        course=course,
+                        tags=tags,
+                        summary=summary_text,
+                        vector_status="pending",
+                        extraction=report_dict,
+                    )
+                    store.delete_chunks_by_document(document_id)
+                    store.insert_chunks(chunks)
 
-                embedding = EmbeddingService(cfg)
-                if embedding.is_available():
-                    model_info = embedding.get_model_info()
-                    embedding_dim = model_info.get("dim")
-                    if embedding_dim:
-                        qdrant = shared_qdrant_store(self.workspace, cfg)
-                        qdrant.init_collection(embedding_dim)
-                        texts_to_embed = [c.get("embedding_text", c["text"]) for c in chunks]
-                        vectors = embedding.embed_texts(texts_to_embed)
-                        if vectors and len(vectors) == len(chunks):
-                            payloads = [
-                                {
-                                    "chunk_id": c["id"],
-                                    "document_id": document_id,
-                                    "source": source,
-                                    "title": title,
-                                    "course": course or "",
-                                    "heading_path": c.get("heading_path", []),
-                                    "heading_text": c.get("heading_text", ""),
-                                    "section_id": c.get("section_id", ""),
-                                    "chunk_index_in_section": c.get("chunk_index_in_section", 0),
-                                    "page_start": c.get("page_start"),
-                                    "page_end": c.get("page_end"),
-                                    "slide_start": c.get("slide_start"),
-                                    "slide_end": c.get("slide_end"),
-                                }
-                                for c in chunks
-                            ]
-                            qdrant.delete_by_filter(document_id)
-                            qdrant.upsert([c["id"] for c in chunks], vectors, payloads)
-                            store.mark_vector_indexed(document_id, content_hash)
-                            write_signature(self.workspace, model_info)
-                        else:
-                            store.mark_vector_error(document_id, "embedding count mismatch")
-            except Exception as exc:
-                logger.warning("Qdrant upsert failed after OCR for %s: %s", document_id, exc)
-                store.mark_vector_error(document_id, str(exc))
+                    heading_keywords = sorted({
+                        h
+                        for chunk in chunks
+                        for h in (chunk.get("heading_path") or [])
+                        if isinstance(h, str) and len(h) > 1
+                    })[:20]
+                    store.upsert_directory_entry(
+                        document_id=document_id,
+                        title=title,
+                        summary=summary_text,
+                        keywords=sorted(set(tags + heading_keywords)),
+                        source=source,
+                        path=raw_path or resolved,
+                        course=course,
+                        chunk_count=len(chunks),
+                    )
 
-            updated_doc = store.get_document(document_id) or document
-            updated_chunks = store.get_chunks_by_document(document_id)
-            updated_doc["chunk_count"] = len(updated_chunks)
-        finally:
-            store.close()
+                # Align reviewed concept evidence with newly rebuilt OCR chunks.
+                concept_db_path = knowledge_path(self.workspace, "concept_graph.db")
+                if os.path.exists(concept_db_path):
+                    try:
+                        from service.concept_service import ConceptService
 
-        from rag.retriever import clear_retrieval_cache
+                        with ConceptService(self.workspace) as concept_svc:
+                            concept_svc.refresh_document_evidence(document_id, chunks)
+                    except Exception as exc:
+                        logger.warning("concept evidence refresh failed after OCR for %s", document_id, exc_info=True)
+                        warnings.append(f"概念证据未能对齐新片段：{exc}")
 
-        clear_retrieval_cache(self.workspace)
+                # Optional Qdrant vector update — SQLite remains the truth source.
+                try:
+                    from rag.embedding_service import EmbeddingService
+                    from rag.embedding_signature import write_signature
+                    from rag.qdrant_store import shared_qdrant_store
+
+                    embedding = EmbeddingService(cfg)
+                    if embedding.is_available():
+                        model_info = embedding.get_model_info()
+                        embedding_dim = model_info.get("dim")
+                        if embedding_dim:
+                            qdrant = shared_qdrant_store(self.workspace, cfg)
+                            qdrant.init_collection(embedding_dim)
+                            texts_to_embed = [c.get("embedding_text", c["text"]) for c in chunks]
+                            vectors = embedding.embed_texts(texts_to_embed)
+                            if vectors and len(vectors) == len(chunks):
+                                payloads = [
+                                    {
+                                        "chunk_id": c["id"],
+                                        "document_id": document_id,
+                                        "source": source,
+                                        "title": title,
+                                        "course": course or "",
+                                        "heading_path": c.get("heading_path", []),
+                                        "heading_text": c.get("heading_text", ""),
+                                        "section_id": c.get("section_id", ""),
+                                        "chunk_index_in_section": c.get("chunk_index_in_section", 0),
+                                        "page_start": c.get("page_start"),
+                                        "page_end": c.get("page_end"),
+                                        "slide_start": c.get("slide_start"),
+                                        "slide_end": c.get("slide_end"),
+                                    }
+                                    for c in chunks
+                                ]
+                                qdrant.delete_by_filter(document_id)
+                                qdrant.upsert([c["id"] for c in chunks], vectors, payloads)
+                                store.mark_vector_indexed(document_id, content_hash)
+                                write_signature(self.workspace, model_info)
+                            else:
+                                store.mark_vector_error(document_id, "embedding count mismatch")
+                except Exception as exc:
+                    logger.warning("Qdrant upsert failed after OCR for %s: %s", document_id, exc)
+                    store.mark_vector_error(document_id, str(exc))
+
+                updated_doc = store.get_document(document_id) or document
+                updated_chunks = store.get_chunks_by_document(document_id)
+                updated_doc["chunk_count"] = len(updated_chunks)
+            finally:
+                store.close()
+
+            from rag.retriever import clear_retrieval_cache
+
+            clear_retrieval_cache(self.workspace)
 
         return _ok(
             document=self._public_document(updated_doc),
@@ -835,15 +872,16 @@ class KBService(LibraryFilesMixin):
 
         # E17 ③：所有资料都能归档（不只是 raw/ 里的）；保留原目录层级，条目可恢复。
         # 文件已经不在磁盘上时不拦：那条记录交给 P0-12 的两次确认通道清掉。
-        archived = None
-        if os.path.isfile(path):
-            result = self.archive_path(path, reason="user", document=document)
-            if not result.get("ok"):
-                return result
-            archived = result.get("entry")
-            self._mark_wiki_sources_stale(document_id, document.get("source") or path)
+        with workspace_write_lock(self.workspace):
+            archived = None
+            if os.path.isfile(path):
+                result = self.archive_path(path, reason="user", document=document)
+                if not result.get("ok"):
+                    return result
+                archived = result.get("entry")
+                self._mark_wiki_sources_stale(document_id, document.get("source") or path)
 
-        summary = self._sync_registered_sources(mode="incremental", config=config or {})
+            summary = self._sync_registered_sources(mode="incremental", config=config or {})
         return _ok(
             document_id=document_id,
             impact=impact.get("affected_pages", []),
@@ -1170,23 +1208,25 @@ class KBService(LibraryFilesMixin):
     def reset(self) -> dict[str, Any]:
         from rag.retriever import clear_retrieval_cache
 
-        clear_retrieval_cache(self.workspace)
-        storage_dir = knowledge_dir(self.workspace)
-        if os.path.exists(storage_dir):
-            # Preserve retired JSON indexes and graph_store.json. They are
-            # read-only migration sources and may contain the user's only copy.
-            # P1-28: manifest.json is part of the index too. Leaving it behind
-            # made build_library_summary claim files that list_documents no
-            # longer had. It is derived data, rebuilt by the next sync.
-            for filename in (
-                "knowledge.db", "knowledge.db-shm", "knowledge.db-wal", "bobodan.db",
-                "bobodan.db-shm", "bobodan.db-wal", "sync_state.json", "import_report.json",
-                "manifest.json",
-            ):
-                path = os.path.join(storage_dir, filename)
-                if os.path.isfile(path):
-                    os.remove(path)
-            qdrant = os.path.join(storage_dir, "qdrant")
-            if os.path.isdir(qdrant):
-                shutil.rmtree(qdrant)
+        with workspace_write_lock(self.workspace):
+            clear_retrieval_cache(self.workspace)
+            clear_schema_migrated_cache(self.workspace)
+            storage_dir = knowledge_dir(self.workspace)
+            if os.path.exists(storage_dir):
+                # Preserve retired JSON indexes and graph_store.json. They are
+                # read-only migration sources and may contain the user's only copy.
+                # P1-28: manifest.json is part of the index too. Leaving it behind
+                # made build_library_summary claim files that list_documents no
+                # longer had. It is derived data, rebuilt by the next sync.
+                for filename in (
+                    "knowledge.db", "knowledge.db-shm", "knowledge.db-wal", "bobodan.db",
+                    "bobodan.db-shm", "bobodan.db-wal", "sync_state.json", "import_report.json",
+                    "manifest.json",
+                ):
+                    path = os.path.join(storage_dir, filename)
+                    if os.path.isfile(path):
+                        os.remove(path)
+                qdrant = os.path.join(storage_dir, "qdrant")
+                if os.path.isdir(qdrant):
+                    shutil.rmtree(qdrant)
         return _ok(message="Knowledge base reset")

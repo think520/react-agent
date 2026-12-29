@@ -25,16 +25,26 @@ _lock = threading.Lock()
 _registered = False
 
 
+def _live_app_config() -> dict:
+    """Resolve live web config on demand instead of closing over startup config."""
+    try:
+        from web.backend.deps import get_config
+
+        return get_config() or {}
+    except Exception:
+        return {}
+
+
 def ensure_specialist_tools(config: dict | None = None) -> int:
     """Register the delegate tools once per process; returns the count live."""
     global _registered
     with _lock:
-        if _registered:
-            return sum(1 for name in DELEGATE_TOOL_NAMES if name in TOOL_REGISTRY)
-        section = (config or {}).get("specialists") or {}
+        if _registered and all(name in TOOL_REGISTRY for name in DELEGATE_TOOL_NAMES):
+            return len(DELEGATE_TOOL_NAMES)
+        section = (config or _live_app_config()).get("specialists") or {}
         try:
             registry: SpecialistRegistry = register_builtin_specialists(section)
-            count = register_delegate_tools(registry, get_app_config=lambda: config or {})
+            count = register_delegate_tools(registry, get_app_config=_live_app_config)
         except Exception:
             logger.exception("Specialist registration failed for the web runtime")
             return 0

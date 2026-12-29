@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 
 import { ApiError, api } from "../lib/api";
 import { renderHighlightsBlock, upsertManagedBlock } from "../lib/managedBlocks";
+import { SAFE_MARKDOWN_COMPONENTS } from "../lib/markdownLinks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import { Modal } from "../ui/Modal";
 
@@ -230,7 +231,13 @@ export function DocumentEditor({ documentId, title, onClose, onSaved }: Document
               style={{ flexBasis: previewPct + "%" }}
             >
               <article className="reader-prose document-editor-preview-body">
-                <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>{normalizeMathDelimiters(content || "还没有正文。")}</ReactMarkdown>
+                <ReactMarkdown
+                  remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                  rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+                  components={SAFE_MARKDOWN_COMPONENTS}
+                >
+                  {normalizeMathDelimiters(content || "还没有正文。")}
+                </ReactMarkdown>
               </article>
             </div>
           </main>

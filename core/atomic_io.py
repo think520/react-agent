@@ -24,15 +24,16 @@ LOCK_POLL = 0.05
 
 _path_locks: dict[str, threading.RLock] = {}
 _path_locks_guard = threading.Lock()
+_workspace_local = threading.local()
 
 
 class LockTimeout(RuntimeError):
-    """Another process held the workspace write lock for too long."""
+    """Another process or thread held the workspace write lock for too long."""
 
 
-def path_lock(path: str) -> threading.RLock:
+def path_lock(path: str | os.PathLike[str]) -> threading.RLock:
     """Process-local lock for one path (two tabs share the web server)."""
-    key = os.path.normcase(os.path.abspath(path))
+    key = os.path.normcase(os.path.abspath(os.fspath(path)))
     with _path_locks_guard:
         lock = _path_locks.get(key)
         if lock is None:
@@ -58,7 +59,7 @@ def _fsync_directory(directory: str) -> None:
 
 
 def _replace_with_retry(source: str, target: str) -> None:
-    """os.replace, retried on Windows permission errors.
+    """os.replace, retried on Windows permission/sharing errors.
 
     On Windows a reader, an indexer or a virus scanner can hold the target for
     a few milliseconds, which turns a legitimate replace into PermissionError.
@@ -75,11 +76,12 @@ def _replace_with_retry(source: str, target: str) -> None:
         raise last
 
 
-def atomic_write_text(path: str, content: str) -> None:
+def atomic_write_text(path: str | os.PathLike[str], content: str) -> None:
     """Write `content` to `path` or leave the previous file untouched."""
-    directory = os.path.dirname(os.path.abspath(path))
+    target = os.fspath(path)
+    directory = os.path.dirname(os.path.abspath(target))
     os.makedirs(directory, exist_ok=True)
-    with path_lock(path):
+    with path_lock(target):
         handle = tempfile.NamedTemporaryFile(
             "w",
             encoding="utf-8",
@@ -94,7 +96,7 @@ def atomic_write_text(path: str, content: str) -> None:
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
-            _replace_with_retry(temporary, path)
+            _replace_with_retry(temporary, target)
             _fsync_directory(directory)
         except BaseException:
             try:
@@ -133,7 +135,7 @@ def atomic_write_bytes(path: str | os.PathLike[str], content: bytes) -> None:
             raise
 
 
-def atomic_write_json(path: str, payload: Any) -> None:
+def atomic_write_json(path: str | os.PathLike[str], payload: Any) -> None:
     atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
 
 
@@ -165,30 +167,83 @@ def _unlock(handle) -> None:
 
 
 @contextmanager
-def workspace_write_lock(workspace: str, timeout: float = 30.0) -> Iterator[None]:
-    """Hold the exclusive right to write one workspace, across processes.
+def workspace_write_lock(workspace: str | os.PathLike[str], timeout: float = 30.0) -> Iterator[None]:
+    """Hold the exclusive right to write one workspace, across threads and processes.
 
-    The CLI and the web server can both have the same workspace open; on
-    Windows `fcntl` does not exist, so the lock is built on `msvcrt` there
-    instead of silently doing nothing (a mistake the reference project made).
+    Re-entrant on the same thread (so composite operations like ``LibraryService.sync``
+    calling ``KBService.sync`` never self-deadlock on Windows ``msvcrt.locking``),
+    mutually exclusive across threads in this process via an in-process ``RLock``,
+    and mutually exclusive across processes via ``msvcrt`` (Windows) / ``fcntl`` (POSIX).
     """
-    lock_path = os.path.join(os.path.abspath(workspace), ".bobodan", "workspace.lock")
-    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-    with open(lock_path, "a+b") as handle:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() == 0:
-            handle.write(b"0")
-            handle.flush()
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                _try_lock(handle)
-                break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    raise LockTimeout(f"another process is writing to {workspace}")
-                time.sleep(LOCK_POLL)
+    ws_abs = os.path.abspath(os.fspath(workspace))
+    lock_path = os.path.join(ws_abs, ".bobodan", "workspace.lock")
+    lock_key = os.path.normcase(lock_path)
+    thread_lock = path_lock(lock_path)
+
+    depths: dict[str, int] | None = getattr(_workspace_local, "depths", None)
+    if depths is None:
+        depths = {}
+        _workspace_local.depths = depths
+
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    # Acquire in-process lock first (with bounded wait respecting timeout).
+    acquired_thread = False
+    while True:
+        remaining = deadline - time.monotonic()
+        if thread_lock.acquire(timeout=max(0.0, min(LOCK_POLL, remaining))):
+            acquired_thread = True
+            break
+        if time.monotonic() >= deadline:
+            raise LockTimeout(f"another thread is writing to {ws_abs}")
+
+    depth = depths.get(lock_key, 0)
+    if depth > 0:
+        depths[lock_key] = depth + 1
         try:
             yield
         finally:
-            _unlock(handle)
+            depths[lock_key] = depth
+            if acquired_thread:
+                thread_lock.release()
+        return
+
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    handle = None
+    locked_os = False
+    try:
+        while True:
+            try:
+                handle = open(lock_path, "a+b")
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"0")
+                    handle.flush()
+                _try_lock(handle)
+                locked_os = True
+                break
+            except OSError:
+                if handle is not None:
+                    try:
+                        handle.close()
+                    except OSError:
+                        pass
+                    handle = None
+                if time.monotonic() >= deadline:
+                    raise LockTimeout(f"another process is writing to {ws_abs}")
+                time.sleep(LOCK_POLL)
+
+        depths[lock_key] = 1
+        try:
+            yield
+        finally:
+            depths.pop(lock_key, None)
+    finally:
+        if handle is not None:
+            if locked_os:
+                _unlock(handle)
+            try:
+                handle.close()
+            except OSError:
+                pass
+        if acquired_thread:
+            thread_lock.release()

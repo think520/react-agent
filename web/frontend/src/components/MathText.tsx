@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 
+import { SafeMarkdownLink } from "../lib/markdownLinks";
 import {
   MARKDOWN_REHYPE_PLUGINS,
   MARKDOWN_REMARK_PLUGINS,
@@ -18,7 +19,7 @@ export function MathText({ text }: { text: string }) {
       <ReactMarkdown
         remarkPlugins={MARKDOWN_REMARK_PLUGINS}
         rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-        components={{ p: ({ children }) => <>{children}</> }}
+        components={{ a: SafeMarkdownLink, p: ({ children }) => <>{children}</> }}
       >
         {normalizeMathDelimiters(text)}
       </ReactMarkdown>

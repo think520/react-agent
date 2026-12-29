@@ -10,9 +10,27 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-# Module-level imports so tests can patch them with `patch.multiple`.
-from mcp import ClientSession  # noqa: F401
-from mcp.client.streamable_http import streamablehttp_client  # noqa: F401
+# Optional lazy-loaded SDK symbols; module-level attributes remain patchable in tests.
+ClientSession: Any = None
+streamablehttp_client: Any = None
+
+_MCP_INSTALL_HINT = (
+    "MCP client support is optional and not installed in this runtime. "
+    "Install it with: pip install -r requirements-mcp.txt"
+)
+
+
+def _resolve_mcp_http_sdk() -> tuple[Any, Any]:
+    session_cls = ClientSession
+    client_fn = streamablehttp_client
+    if session_cls is not None and client_fn is not None:
+        return session_cls, client_fn
+    try:
+        from mcp import ClientSession as sdk_session_cls
+        from mcp.client.streamable_http import streamablehttp_client as sdk_client_fn
+    except ImportError as exc:
+        raise RuntimeError(_MCP_INSTALL_HINT) from exc
+    return session_cls or sdk_session_cls, client_fn or sdk_client_fn
 
 from .config import MCPServerConfig
 from .transport_base import Transport
@@ -36,13 +54,14 @@ class StreamableHttpTransport(Transport):
             raise ValueError(f"server {self._config.name!r}: streamable_http requires url")
         headers = self._config.headers or None
 
-        self._cm = streamablehttp_client(
+        session_cls, client_fn = _resolve_mcp_http_sdk()
+        self._cm = client_fn(
             url=self._config.url,
             headers=headers,
             timeout=self._timeout,
         )
         read, write, _ = await self._cm.__aenter__()
-        self._session_cm = ClientSession(read, write)
+        self._session_cm = session_cls(read, write)
         self._session = await self._session_cm.__aenter__()
         await self._session.initialize()
         self._connected = True

@@ -7,6 +7,8 @@ from typing import Optional
 
 import yaml
 
+from core.paths import is_frozen, resolve_skills_dir
+
 logger = logging.getLogger(__name__)
 
 SKILL_FILENAME = "SKILL.md"
@@ -47,9 +49,16 @@ def strip_frontmatter(content: str) -> str:
     return parts[2].strip()
 
 
-def load_skills_from_dir(skills_dir: str) -> list[Skill]:
+def load_skills_from_dir(skills_dir: str | None) -> list[Skill]:
     """Scan a directory for skill subdirectories containing SKILL.md files."""
     skills = []
+    if not skills_dir:
+        skills_dir = str(resolve_skills_dir())
+    elif not os.path.isdir(skills_dir):
+        if not os.path.isabs(skills_dir):
+            skills_dir = str(resolve_skills_dir(skills_dir))
+        elif is_frozen() and os.path.basename(os.path.normpath(skills_dir)) == "skills":
+            skills_dir = str(resolve_skills_dir("skills"))
     if not os.path.isdir(skills_dir):
         return skills
 

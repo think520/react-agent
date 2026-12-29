@@ -19,6 +19,7 @@ import { toErrorMessage } from "../lib/errors";
 import { distinctExplanation } from "../lib/practiceFeedback";
 import ReactMarkdown from "react-markdown";
 import { MathText } from "../components/MathText";
+import { SAFE_MARKDOWN_COMPONENTS } from "../lib/markdownLinks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../lib/markdownMath";
 import { useHandoffStore } from "../stores/handoffStore";
 import { useUiStore } from "../stores/uiStore";
@@ -669,7 +670,7 @@ export function PracticePage() {
       {aiOpen && <aside className="practice-ai-drawer" role="dialog" aria-modal="false" aria-labelledby="practice-ai-title">
         <header><div><span>当前题目辅导</span><strong id="practice-ai-title">问 Bobodan</strong></div><button className="icon-button" type="button" aria-label="关闭问 AI" onClick={() => setAiOpen(false)}><X size={18} /></button></header>
         <div className="practice-ai-context"><small>只围绕第 {session.progress.current_index + 1} 题</small><p><MathText text={currentQuestion.question} /></p></div>
-        {aiAnswer && <div className="practice-ai-answer"><ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS}>{normalizeMathDelimiters(aiAnswer)}</ReactMarkdown></div>}
+        {aiAnswer && <div className="practice-ai-answer"><ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} rehypePlugins={MARKDOWN_REHYPE_PLUGINS} components={SAFE_MARKDOWN_COMPONENTS}>{normalizeMathDelimiters(aiAnswer)}</ReactMarkdown></div>}
         {aiStatus && <div className="practice-ai-status" role="status">{aiStatus}</div>}
         {aiError && <ErrorNotice message={aiError} />}
         <form onSubmit={(event) => void askAi(event)}>

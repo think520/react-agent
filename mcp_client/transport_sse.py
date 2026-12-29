@@ -9,9 +9,27 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-# Module-level imports so tests can patch them with `patch.multiple`.
-from mcp import ClientSession  # noqa: F401
-from mcp.client.sse import sse_client  # noqa: F401
+# Optional lazy-loaded SDK symbols; module-level attributes remain patchable in tests.
+ClientSession: Any = None
+sse_client: Any = None
+
+_MCP_INSTALL_HINT = (
+    "MCP client support is optional and not installed in this runtime. "
+    "Install it with: pip install -r requirements-mcp.txt"
+)
+
+
+def _resolve_mcp_sse_sdk() -> tuple[Any, Any]:
+    session_cls = ClientSession
+    client_fn = sse_client
+    if session_cls is not None and client_fn is not None:
+        return session_cls, client_fn
+    try:
+        from mcp import ClientSession as sdk_session_cls
+        from mcp.client.sse import sse_client as sdk_client_fn
+    except ImportError as exc:
+        raise RuntimeError(_MCP_INSTALL_HINT) from exc
+    return session_cls or sdk_session_cls, client_fn or sdk_client_fn
 
 from .config import MCPServerConfig
 from .transport_base import Transport
@@ -37,19 +55,20 @@ class SseTransport(Transport):
             )
         headers = self._config.headers or None
 
+        session_cls, client_fn = _resolve_mcp_sse_sdk()
         try:
-            self._cm = sse_client(
+            self._cm = client_fn(
                 url=self._config.url,
                 headers=headers,
                 timeout=self._timeout,
             )
         except TypeError:
             # Some SDK versions expect positional args; retry
-            self._cm = sse_client(self._config.url)
+            self._cm = client_fn(self._config.url)
 
         read, write = await self._cm.__aenter__()
 
-        self._session_cm = ClientSession(read, write)
+        self._session_cm = session_cls(read, write)
         self._session = await self._session_cm.__aenter__()
         await self._session.initialize()
         self._connected = True

@@ -9,9 +9,36 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-# Module-level imports so tests can patch them with `patch.multiple`.
-from mcp import ClientSession  # noqa: F401
-from mcp.client.stdio import StdioServerParameters, stdio_client  # noqa: F401
+# Optional lazy-loaded SDK symbols; module-level attributes remain patchable in tests.
+ClientSession: Any = None
+StdioServerParameters: Any = None
+stdio_client: Any = None
+
+_MCP_INSTALL_HINT = (
+    "MCP client support is optional and not installed in this runtime. "
+    "Install it with: pip install -r requirements-mcp.txt"
+)
+
+
+def _resolve_mcp_stdio_sdk() -> tuple[Any, Any, Any]:
+    session_cls = ClientSession
+    params_cls = StdioServerParameters
+    client_fn = stdio_client
+    if session_cls is not None and params_cls is not None and client_fn is not None:
+        return session_cls, params_cls, client_fn
+    try:
+        from mcp import ClientSession as sdk_session_cls
+        from mcp.client.stdio import (
+            StdioServerParameters as sdk_params_cls,
+            stdio_client as sdk_client_fn,
+        )
+    except ImportError as exc:
+        raise RuntimeError(_MCP_INSTALL_HINT) from exc
+    return (
+        session_cls or sdk_session_cls,
+        params_cls or sdk_params_cls,
+        client_fn or sdk_client_fn,
+    )
 
 from .config import MCPServerConfig
 from .transport_base import Transport
@@ -44,7 +71,8 @@ class StdioTransport(Transport):
                 f"server {self._config.name!r}: stdio transport requires 'command'"
             )
 
-        params = StdioServerParameters(
+        session_cls, params_cls, client_fn = _resolve_mcp_stdio_sdk()
+        params = params_cls(
             command=self._config.command,
             args=list(self._config.args or []),
             env=self._config.env or None,
@@ -65,9 +93,9 @@ class StdioTransport(Transport):
 
         self._stderr_logger = _StderrToLogger()
 
-        self._cm = stdio_client(params, errlog=self._stderr_logger)
+        self._cm = client_fn(params, errlog=self._stderr_logger)
         read, write = await self._cm.__aenter__()
-        self._session_cm = ClientSession(read, write)
+        self._session_cm = session_cls(read, write)
         self._session = await self._session_cm.__aenter__()
         await self._session.initialize()
         self._connected = True

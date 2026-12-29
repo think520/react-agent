@@ -41,7 +41,7 @@
 - **放大呼吸留白**：内容区与区块间优先使用 `--space-5`（24px）/ `--space-6`（32px）/ `--space-7`（48px），宁可留空也不硬塞（同时保证弹窗在 `1280×600` 桌面视口不裁切）。
 
 ### 3. 字体、栅格与图标
-- **字体（纯本地打包，无公共 CDN）**：UI 用 `--font-ui`（系统中文无衬线栈），AI 回答/正文阅读用 `--font-reading`（Noto Serif SC）/ `--font-article`（仓耳今楷），代码用 `--font-mono`，品牌短标用 `--font-brand`。
+- **字体（纯本地打包，无公共 CDN）**：UI 用 `--font-ui`（系统中文无衬线栈），AI 回答/正文阅读用 `--font-reading`（Noto Serif SC）/ `--font-article`（霞鹜文楷 LXGW WenKai），代码用 `--font-mono`，品牌短标用 `--font-brand`。
 - **字号与字重**：页面/区块标题 `18–32px` 加粗（`600`），长文正文跟随 `var(--body-font-size)`（默认 `16px`，支持 `15–18px` 偏好，`400`），UI 控件 `13–14px`（`400–500`），全站硬下限 `≥ 12px`。
 - **文字颜色**：一律走 `--ink` / `--muted` / `--faint` 令牌（兼顾浅/暗 × 普通/高对比四组合对比度）。
 - **4px 间距栅格**：所有间距取 `4px` 整数倍（`--space-1..7`：4/8/12/16/24/32/48px），仅光学对齐允许 ≤ 2px 例外。
@@ -313,7 +313,7 @@ Chat 用对话主骨架，但视觉像阅读器和笔记本：中央对话、项
   --font-brand: "Luo", "Noto Serif SC", serif;
   --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --font-reading: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
-  --font-article: "TsangerJinKai02", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
+  --font-article: "LXGW WenKai", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
   --font-mono: ui-monospace, "Cascadia Code", monospace;
   --body-font-size: 16px;
   --content-width: 720px;
@@ -463,10 +463,10 @@ AST 层（更准，需把 postcss 显式列为 devDependency）：`walkDecls` �
 | `--font-brand` | Luo → Noto Serif SC → serif | 品牌名、短标签 |
 | `--font-ui` | system-ui → PingFang SC → Microsoft YaHei → sans-serif | 全部 UI |
 | `--font-reading` | Noto Serif SC → Source Han Serif SC → Songti SC → SimSun → serif | AI 回答、正文 |
-| `--font-article` | TsangerJinKai02 → Noto Serif SC → … → serif | 阅读器文章 |
+| `--font-article` | LXGW WenKai → Noto Serif SC → … → serif | 阅读器文章 |
 | `--font-mono` | ui-monospace → Cascadia Code → monospace | 代码、路径 |
 
-阅读字体可切换：`[data-reading-font="jin-kai"]` / `[data-reading-font="noto-serif"]`。
+阅读字体可切换：`[data-reading-font="lxgw-wenkai"]` / `[data-reading-font="noto-serif"]` / `[data-reading-font="system-sans"]` / `[data-reading-font="custom"]`。
 
 ### 5.3 字号层级与硬下限
 
@@ -490,10 +490,10 @@ Bobodan 是 local-first 产品：**字体必须随包分发**，运行时禁止�
 | 资源 | M5 前 | 现状（2026-10-28 实测） |
 |---|---|---|
 | Noto Serif SC | 100 个 unicode-range 分片写在主 CSS | 分片保留（约 5.7MB，按需加载）；face 声明移到独立 `fonts-*.css` 延迟加载 ✅ |
-| 仓耳今楷 W04/W05 | 2 × 18.5MB TTF = 36.1MB ✗ | **GB2312 子集 woff2 3.83MB**（pyftsubset，7543 字，**−89%**）；进入阅读器时才加载 ✅ |
+| 霞鹜文楷（LXGW WenKai） | 过渡期曾试用商业字体仓耳今楷（3.92MB，已于 Wave C2 移除） | **SIL OFL 1.1 开源霞鹜文楷 Regular + Bold unicode-range 分片**（按需延迟加载，默认阅读字体）✅ |
 | Luo | ~327KB | 保留（只做品牌与短标签，禁止做长文唯一字体）✅ |
 
-**许可**：Noto Serif SC 按 SIL OFL 分发；Luo 保留原许可说明；仓耳今楷参考 Kami 实现，公开分发桌面包前需再次核对作者条款与署名（见附录 B）。
+**许可**：LXGW WenKai、Noto Serif SC 与 Luo 均按 SIL OFL 1.1 分发，并支持用户在设置中选用系统字体或本地导入自备字体文件（存至 `~/.bobodan/fonts/`，见附录 B）。
 
 ### 5.5 中西混排与标点 🟡 计划中（M3）
 
@@ -1100,9 +1100,9 @@ TUI 只服务开发与诊断，不做装饰。
 
 **字体许可**：
 
-- 中文字体参考 Luo 落文（作者 tw93，https://github.com/tw93/Luo）：正式产品使用前检查 LICENSE；Luo 基于 LXGW WenKai Screen 构建，向 LXGW、落霞孤鹜与 Fontworks Klee One 致谢。
-- Noto Serif SC：SIL Open Font License，按 unicode-range 分片随项目分发。
-- 仓耳今楷（Kami 同款）：公开分发桌面安装包前**必须**再次核对作者分发条款并保留所需署名。
+- 中文字体参考 Luo 落文（作者 tw93，https://github.com/tw93/Luo）：遵循 SIL OFL 1.1；Luo 基于 LXGW WenKai Screen 构建，向 LXGW、落霞孤鹜与 Fontworks Klee One 致谢。
+- LXGW WenKai（霞鹜文楷）：SIL Open Font License 1.1，按 unicode-range 分片随项目分发，作为默认开源阅读字体。
+- Noto Serif SC：SIL Open Font License 1.1，按 unicode-range 分片随项目分发。
 
 **实现约定**：本文档的所有 token 以 `web/frontend/src/styles/tokens.css` 的 `:root` 为准（`styles.css` 只做 `@import` 分层，M1 起不再放令牌）；文档与代码不一致时，先修文档，再跑契约测试确认。
 

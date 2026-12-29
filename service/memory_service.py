@@ -9,16 +9,30 @@ from service._result import err as _err, ok as _ok
 
 
 class MemoryService:
-    """Stateless service: each method creates its own managers."""
+    """Personal-knowledge service backed by the process-wide SQLite pool."""
 
     def __init__(self, workspace: str = ".", home: str | None = None, legacy_workspace: str | None = None):
         self.workspace = workspace
         self.home = home
         self.legacy_workspace = legacy_workspace or workspace
+        self._store = None
 
     def _personal_store(self):
-        from memory.personal_store import PersonalKnowledgeStore
-        return PersonalKnowledgeStore(self.workspace, home=self.home)
+        if self._store is None:
+            from memory.personal_store import PersonalKnowledgeStore
+            self._store = PersonalKnowledgeStore(self.workspace, home=self.home)
+        return self._store
+
+    def close(self) -> None:
+        if self._store is not None:
+            self._store.close()
+            self._store = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
 
     # --- Structured personal knowledge ---
 

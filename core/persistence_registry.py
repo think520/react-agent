@@ -219,4 +219,11 @@ ASSET_DIRECTORIES: dict[str, dict[str, Any]] = {
         "rebuildable": False,
         "purpose": "Original handwritten note photos persisted alongside personal notes (backed up via BackupService)",
     },
+    "attachments": {
+        "owner": "service/chat_attachment_service.py",
+        "scope": "library",
+        "format": "directory",
+        "rebuildable": False,
+        "purpose": "Content-addressed SHA-256 writeOnce chat attachments referenced by session files (backed up via BackupService)",
+    },
 }

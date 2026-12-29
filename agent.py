@@ -9,6 +9,9 @@ import sys
 
 def setup_logging(verbose: bool = False) -> None:
     """Configure logging for the application."""
+    from core.paths import ensure_stdio_streams
+
+    ensure_stdio_streams()
     level = logging.DEBUG if verbose else logging.WARNING
     fmt = "%(asctime)s %(levelname)-5s [%(name)s] %(message)s"
     datefmt = "%H:%M:%S"
@@ -19,6 +22,9 @@ def setup_logging(verbose: bool = False) -> None:
 
 
 def main():
+    from core.paths import ensure_stdio_streams
+
+    ensure_stdio_streams()
     parser = argparse.ArgumentParser(description="波波蛋 - Local-first personal learning assistant")
     parser.add_argument(
         "-c", "--config",
@@ -29,6 +35,11 @@ def main():
         "-v", "--verbose",
         action="store_true",
         help="Enable verbose logging (DEBUG level)"
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run headless sandbox packaging gate checks and print JSON result",
     )
     subparsers = parser.add_subparsers(dest="command")
     library_parser = subparsers.add_parser("library", help="Manage portable Bobodan libraries")
@@ -44,14 +55,26 @@ def main():
     web_parser = subparsers.add_parser("web", help="Start the single-process local Web server (P5G.1)")
     from cli.web_serve import build_parser
     build_parser(web_parser)
-    subparsers.add_parser("diagnose", help="Print a redacted health report for bug reports (read-only)")
+    diagnose_parser = subparsers.add_parser(
+        "diagnose",
+        help="Print a redacted health report or export a diagnostic ZIP (read-only)",
+    )
+    from cli.diagnose import build_parser as build_diagnose_parser
+    build_diagnose_parser(diagnose_parser)
     args = parser.parse_args()
 
     setup_logging(verbose=args.verbose)
 
+    if args.self_test:
+        from cli.self_test import run_self_test
+
+        ok, payload = run_self_test()
+        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+        raise SystemExit(0 if ok else 1)
+
     if args.command == "diagnose":
         from cli.diagnose import run_diagnose
-        raise SystemExit(run_diagnose())
+        raise SystemExit(run_diagnose(bundle_path=args.bundle))
 
     if args.command == "web":
         from cli.web_serve import run_web
@@ -60,6 +83,7 @@ def main():
             port=args.port,
             no_browser=args.no_browser,
             dev=args.dev,
+            server_info=args.server_info,
         ))
 
     if args.command == "library":

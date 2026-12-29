@@ -3,19 +3,16 @@ import os
 
 from .base import ToolResult, _is_within_workspace, _resolve_path, register_tool
 
-_config_cache = None
-
-
 def _load_config() -> dict:
-    global _config_cache
-    if _config_cache is not None:
-        return _config_cache
+    """Read live configuration on demand so Settings changes apply without restart."""
     try:
         from providers.factory import ProviderFactory
-        _config_cache = ProviderFactory.load_config("config.yaml")
+
+        return ProviderFactory.load_config(
+            os.getenv("BOBODAN_CONFIG", "config.yaml")
+        )
     except Exception:
-        _config_cache = {}
-    return _config_cache
+        return {}
 
 
 def obsidian_sync(

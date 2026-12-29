@@ -21,7 +21,7 @@ const basePreferences: UserPreferences = {
     long_term_goal: "",
   },
   appearance: {
-    reading_font: "jin-kai",
+    reading_font: "lxgw-wenkai",
     body_font_size: 16,
     content_width: 720,
     paper_texture: true,

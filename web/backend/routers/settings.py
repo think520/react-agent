@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -115,9 +116,15 @@ def _skills(config: dict[str, Any]) -> list:
     skills_config = config.get("skills", {})
     if not skills_config.get("enabled", True):
         return []
-    skills_dir = skills_config.get("dir", "skills")
+    raw_dir = skills_config.get("dir", "skills")
+    skills_dir = raw_dir
     if not os.path.isabs(skills_dir):
-        skills_dir = os.path.join(get_workspace(), skills_dir)
+        candidate = os.path.join(get_workspace(), raw_dir)
+        meipass = getattr(sys, "_MEIPASS", None)
+        if not os.path.isdir(candidate) and getattr(sys, "frozen", False) and meipass:
+            skills_dir = os.path.join(meipass, raw_dir)
+        else:
+            skills_dir = candidate
     return [skill for skill in list_skills(skills_dir) if skill.name in WEB_SKILL_NAMES]
 
 
@@ -270,18 +277,19 @@ def provider_presets() -> dict:
 
 @router.put("/providers")
 def upsert_provider(body: ProviderUpsertRequest) -> dict:
-    """新增或编辑供应商（P5G.4）。api_key 留空 = 保持原 key。"""
-    from providers.catalog import upsert_provider as catalog_upsert
+    """新增或编辑供应商（P5G.4）。api_key 留空或为脱敏占位符 `"********"` = 保持原 key。"""
+    from providers.catalog import is_masked_secret, upsert_provider as catalog_upsert
     from rag.retriever import clear_retrieval_cache
 
     if body.name in ("auto", "default"):
         raise APIError(422, "invalid_provider_name", "This name is reserved.")
+    api_key = "" if is_masked_secret(body.api_key) else (body.api_key or "")
     entry = {
         "type": body.type,
         "provider_name": body.provider_name or body.preset or body.name,
         "preset": body.preset or "",
         "base_url": body.base_url,
-        "api_key": body.api_key or "",
+        "api_key": api_key,
         "api_key_env": body.api_key_env or "",
         "model_default": body.model_default or "",
         "models": body.models or [],
@@ -315,13 +323,20 @@ def fetch_provider_models(body: ProviderFetchModelsRequest) -> dict:
     from urllib.parse import urlparse
     from providers.catalog import (
         classify_model_kind,
+        is_masked_secret,
         load_catalog,
         normalize_openai_base_url,
         resolve_api_key,
+        safe_http_get,
+        validate_outbound_url,
     )
 
     base_url, _ = normalize_openai_base_url(body.base_url)
-    resolved_key = (body.api_key or "").strip()
+    try:
+        validate_outbound_url(base_url, allow_loopback=True)
+    except ValueError as exc:
+        raise APIError(422, "invalid_provider_url", str(exc)) from exc
+    resolved_key = "" if is_masked_secret(body.api_key) else (body.api_key or "").strip()
     if not resolved_key and body.provider_name:
         saved = load_catalog().get("providers", {}).get(body.provider_name.strip())
         if isinstance(saved, dict):
@@ -339,7 +354,7 @@ def fetch_provider_models(body: ProviderFetchModelsRequest) -> dict:
     if resolved_key:
         headers["Authorization"] = f"Bearer {resolved_key}"
     try:
-        response = httpx.get(f"{base_url}/models", headers=headers, timeout=10)
+        response = safe_http_get(f"{base_url}/models", headers=headers, timeout=10)
         response.raise_for_status()
     except httpx.TimeoutException:
         raise APIError(409, "fetch_models_timeout", "读取模型超时，请检查网络连接或稍后重试。")
@@ -532,13 +547,16 @@ def rag_settings(request: Request) -> dict:
 
 @router.put("/rag")
 def update_rag_settings(body: RagSettingsUpdateRequest, request: Request) -> dict:
-    from providers.catalog import save_embedding_config
+    from providers.catalog import is_masked_secret, save_embedding_config
     from rag.retriever import clear_retrieval_cache
     from service.rag_settings_service import RagSettingsService
 
+    payload = body.model_dump(exclude={"clear_api_key"})
+    if is_masked_secret(payload.get("api_key")):
+        payload["api_key"] = ""
     try:
         save_embedding_config(
-            body.model_dump(exclude={"clear_api_key"}),
+            payload,
             clear_api_key=body.clear_api_key,
         )
     except ValueError as exc:
@@ -625,7 +643,10 @@ def list_rag_ollama_models(url: str = "") -> dict:
     from service.rag_settings_service import RagSettingsService
 
     config = get_config()
-    return RagSettingsService.probe_ollama_models(ollama_url=url or None, config=config)
+    try:
+        return RagSettingsService.probe_ollama_models(ollama_url=url or None, config=config)
+    except ValueError as exc:
+        raise APIError(422, "invalid_ollama_url", str(exc)) from exc
 
 
 @router.post("/rag/search-test")

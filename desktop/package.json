@@ -1,0 +1,24 @@
+{
+  "name": "bobodan-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bobodan Windows Electron desktop shell (W5-RC-01)",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build:preload": "vite build --config vite.config.preload.js",
+    "build:main": "esbuild src/main.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/main.cjs",
+    "build": "npm run build:preload && npm run build:main",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "dist:win": "electron-builder --win nsis --config ../build/electron-builder.yml"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.2.0"
+  }
+}

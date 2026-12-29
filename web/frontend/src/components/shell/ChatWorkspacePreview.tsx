@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { api } from "../../lib/api";
 import { readerLocation } from "../../lib/documentLinks";
+import { SAFE_MARKDOWN_COMPONENTS } from "../../lib/markdownLinks";
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, normalizeMathDelimiters } from "../../lib/markdownMath";
 import { setReferences, useChatUiStore } from "../../stores/chatStore";
 import { notifyError, notifyInfo } from "../../stores/noticeStore";
@@ -312,6 +313,7 @@ function NoteInlinePreview({
               <ReactMarkdown
                 remarkPlugins={MARKDOWN_REMARK_PLUGINS}
                 rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+                components={SAFE_MARKDOWN_COMPONENTS}
               >
                 {normalizeMathDelimiters(note.content || "")}
               </ReactMarkdown>

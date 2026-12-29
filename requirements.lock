@@ -1,0 +1,36 @@
+# Pinned Python runtime dependencies for Bobodan desktop / web builds (excludes optional mcp and dev tools).
+# Generated from the verified Windows Python 3.13.9 environment + socksio for httpx[socks].
+annotated-doc==0.0.4
+annotated-types==0.7.0
+anyio==4.13.0
+certifi==2026.2.25
+click==8.4.1
+colorama==0.4.6
+fastapi==0.139.0
+grpcio==1.82.1
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.12
+lxml==6.1.1
+numpy==2.5.1
+pillow==12.3.0
+portalocker==3.2.0
+protobuf==7.35.1
+pydantic==2.13.3
+pydantic_core==2.46.3
+pypdf==6.11.0
+python-docx==1.2.0
+python-dotenv==1.2.2
+python-multipart==0.0.30
+python-pptx==1.0.2
+pywin32==311; sys_platform == "win32"
+PyYAML==6.0.3
+qdrant-client==1.18.0
+socksio==1.0.0
+starlette==1.2.1
+typing_extensions==4.15.0
+typing-inspection==0.4.2
+urllib3==2.6.3
+uvicorn==0.48.0
+xlsxwriter==3.2.9

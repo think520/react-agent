@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, type ReactElement } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
@@ -22,6 +22,23 @@ function page(element: ReactElement) {
 }
 
 export default function App() {
+  useEffect(() => {
+    // Prevent Electron / browser from navigating the whole window to file://
+    // when a user drops a file or folder outside an explicit drop target.
+    const preventFileNavigation = (event: DragEvent) => {
+      const types = event.dataTransfer?.types;
+      if (!types || types.includes("Files") || types.includes("text/uri-list")) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("dragover", preventFileNavigation);
+    window.addEventListener("drop", preventFileNavigation);
+    return () => {
+      window.removeEventListener("dragover", preventFileNavigation);
+      window.removeEventListener("drop", preventFileNavigation);
+    };
+  }, []);
+
   return (
     <ErrorBoundary>
       <Suspense fallback={<LoadingState label="正在打开页面…" />}>

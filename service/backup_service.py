@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 import yaml
 
+from core.atomic_io import atomic_write_json, path_lock, workspace_write_lock
 from core.db import (
     backup_sqlite,
     clear_schema_migrated_cache,
@@ -70,6 +71,8 @@ LIBRARY_META_DIRS = (
     "checkpoints",
     "sources",
     "note_assets",
+    "organize",
+    "attachments",
 )
 
 GLOBAL_SQLITE_STORES = (
@@ -350,6 +353,50 @@ def _read_library_meta(workspace: Path) -> dict[str, Any]:
     }
 
 
+def _stream_file_into_zip(zf: zipfile.ZipFile, src_path: Path, arcname: str) -> dict[str, Any]:
+    """Stream one file into ``zf`` in 64 KiB chunks while computing SHA-256 and byte size."""
+    zinfo = zipfile.ZipInfo.from_file(src_path, arcname)
+    zinfo.compress_type = zipfile.ZIP_DEFLATED
+    digest = hashlib.sha256()
+    size = 0
+    with src_path.open("rb") as src, zf.open(zinfo, "w") as dst:
+        while True:
+            chunk = src.read(65536)
+            if not chunk:
+                break
+            dst.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+    return {
+        "path": arcname,
+        "size": size,
+        "sha256": digest.hexdigest(),
+    }
+
+
+def _iter_filtered_files(source: Path, arc_prefix: str) -> list[tuple[Path, str]]:
+    """Collect non-secret, non-symlink, non-sidecar files under ``source`` deterministically."""
+    collected: list[tuple[Path, str]] = []
+    for root, dirs, files in os.walk(source):
+        rel_root = Path(root).relative_to(source)
+        dirs[:] = sorted(
+            name for name in dirs
+            if name not in {".git", "__pycache__"} and not name.startswith(".tmp")
+        )
+        for filename in sorted(files):
+            if _is_forbidden_secret_name(filename):
+                continue
+            if filename == "workspace.lock" or filename.endswith(("-wal", "-shm", "-journal")):
+                continue
+            src_file = Path(root) / filename
+            if src_file.is_symlink():
+                continue
+            rel_posix = (rel_root / filename).as_posix()
+            arcname = f"{arc_prefix}/{rel_posix}" if arc_prefix else rel_posix
+            collected.append((src_file, arcname))
+    return collected
+
+
 def _copy_tree_filtered(source: Path, dest: Path) -> None:
     for root, dirs, files in os.walk(source):
         rel_root = Path(root).relative_to(source)
@@ -360,7 +407,7 @@ def _copy_tree_filtered(source: Path, dest: Path) -> None:
         for filename in files:
             if _is_forbidden_secret_name(filename):
                 continue
-            if filename.endswith(("-wal", "-shm", "-journal")):
+            if filename == "workspace.lock" or filename.endswith(("-wal", "-shm", "-journal")):
                 continue
             src_file = Path(root) / filename
             if src_file.is_symlink():
@@ -442,7 +489,7 @@ class BackupService:
         *,
         include_global: bool = True,
     ) -> dict[str, Any]:
-        """Create a verified, WAL-consistent ZIP archive for a library (and optional global data)."""
+        """Create a verified, WAL-consistent streaming ZIP archive for a library (and optional global data)."""
         root = Path(workspace).expanduser().resolve()
         if not root.is_dir():
             return _err("资料库目录不存在", code="library_unavailable")
@@ -459,130 +506,131 @@ class BackupService:
             filename = f"bobodan-backup-{_safe_slug(meta['name'])}-{_timestamp_slug()}-{uuid.uuid4().hex[:6]}.zip"
             dest = self.backups_dir / filename
 
+        # Only SQLite online backups need a small staging dir; user materials,
+        # sessions, attachments, and metadata stream directly into the ZIP.
         staging = Path(tempfile.mkdtemp(prefix="bobodan-backup-stage-"))
+        tmp_zip = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp")
         try:
-            lib_stage = staging / "library"
-            lib_stage.mkdir(parents=True, exist_ok=True)
+            with workspace_write_lock(str(root)):
+                stream_sources: list[tuple[Path, str]] = []
 
-            # 1. Original materials, descriptor, wiki, user course folders
-            for entry in sorted(root.iterdir(), key=lambda item: item.name):
-                name = entry.name
-                if name in _SKIP_TOP_DIRS or _is_forbidden_secret_name(name):
-                    continue
-                if entry.is_symlink():
-                    continue
-                if entry.is_file():
-                    shutil.copy2(entry, lib_stage / name)
-                elif entry.is_dir():
-                    _copy_tree_filtered(entry, lib_stage / name)
+                # 1. Original materials, descriptor, wiki, user course folders
+                for entry in sorted(root.iterdir(), key=lambda item: item.name):
+                    name = entry.name
+                    if name in _SKIP_TOP_DIRS or _is_forbidden_secret_name(name):
+                        continue
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_file():
+                        stream_sources.append((entry, f"library/{name}"))
+                    elif entry.is_dir():
+                        stream_sources.extend(_iter_filtered_files(entry, f"library/{name}"))
 
-            # 2. Chat sessions (.session/)
-            session_dir = root / ".session"
-            if session_dir.is_dir():
-                _copy_tree_filtered(session_dir, lib_stage / ".session")
+                # 2. Chat sessions (.session/)
+                session_dir = root / ".session"
+                session_count = 0
+                if session_dir.is_dir():
+                    session_files = _iter_filtered_files(session_dir, "library/.session")
+                    session_count = sum(1 for src, _arc in session_files if src.suffix == ".json")
+                    stream_sources.extend(session_files)
 
-            # 3. Library SQLite DBs via online backup API (WAL-consistent)
-            sqlite_archived: list[str] = []
-            meta_stage = lib_stage / store_rel_dir
-            meta_stage.mkdir(parents=True, exist_ok=True)
-            for db_name in LIBRARY_SQLITE_STORES:
-                src_db = store_dir / db_name
-                if src_db.is_file():
-                    dst_db = meta_stage / db_name
-                    backup_sqlite(str(src_db), str(dst_db))
-                    if db_name == "knowledge.db":
-                        _normalize_knowledge_db_paths(dst_db, root)
-                        ok_db, detail = integrity_check_sqlite(str(dst_db))
-                        if not ok_db:
-                            raise sqlite3.DatabaseError(f"knowledge.db integrity check failed after path normalization: {detail}")
-                    sqlite_archived.append(f"library/{store_rel_dir}/{db_name}")
-
-            # 4. Library non-transient metadata files & subdirs
-            for filename in LIBRARY_META_FILES:
-                src_file = store_dir / filename
-                if src_file.is_file():
-                    shutil.copy2(src_file, meta_stage / filename)
-            for dirname in LIBRARY_META_DIRS:
-                src_dir = store_dir / dirname
-                if src_dir.is_dir():
-                    _copy_tree_filtered(src_dir, meta_stage / dirname)
-
-            # 5. Optional global user data (NEVER provider.json / .env / libraries.json)
-            global_items: list[str] = []
-            if include_global:
-                global_stage = staging / "global"
-                global_stage.mkdir(parents=True, exist_ok=True)
-                for db_name in GLOBAL_SQLITE_STORES:
-                    src_db = self.home / db_name
+                # 3. Library SQLite DBs via online backup API (WAL-consistent)
+                sqlite_archived: list[str] = []
+                meta_stage = staging / "library" / store_rel_dir
+                meta_stage.mkdir(parents=True, exist_ok=True)
+                for db_name in LIBRARY_SQLITE_STORES:
+                    src_db = store_dir / db_name
                     if src_db.is_file():
-                        dst_db = global_stage / db_name
+                        dst_db = meta_stage / db_name
                         backup_sqlite(str(src_db), str(dst_db))
-                        sqlite_archived.append(f"global/{db_name}")
-                        global_items.append(db_name)
-                for json_name in GLOBAL_JSON_STORES:
-                    src_json = self.home / json_name
-                    if src_json.is_file():
-                        shutil.copy2(src_json, global_stage / json_name)
-                        global_items.append(json_name)
-                for dirname in GLOBAL_META_DIRS:
-                    src_dir = self.home / dirname
+                        if db_name == "knowledge.db":
+                            _normalize_knowledge_db_paths(dst_db, root)
+                            ok_db, detail = integrity_check_sqlite(str(dst_db))
+                            if not ok_db:
+                                raise sqlite3.DatabaseError(
+                                    f"knowledge.db integrity check failed after path normalization: {detail}"
+                                )
+                        arcname = f"library/{store_rel_dir}/{db_name}"
+                        sqlite_archived.append(arcname)
+                        stream_sources.append((dst_db, arcname))
+
+                # 4. Library non-transient metadata files & subdirs (including organize/ & attachments/)
+                for filename in LIBRARY_META_FILES:
+                    src_file = store_dir / filename
+                    if src_file.is_file():
+                        stream_sources.append((src_file, f"library/{store_rel_dir}/{filename}"))
+                for dirname in LIBRARY_META_DIRS:
+                    src_dir = store_dir / dirname
                     if src_dir.is_dir():
-                        _copy_tree_filtered(src_dir, global_stage / dirname)
-                        global_items.append(f"{dirname}/")
+                        stream_sources.extend(
+                            _iter_filtered_files(src_dir, f"library/{store_rel_dir}/{dirname}")
+                        )
 
-            # 6. Compute SHA-256 checksums for every file to archive
-            file_entries: list[dict[str, Any]] = []
-            for file_path in sorted(staging.rglob("*")):
-                if not file_path.is_file():
-                    continue
-                arcname = file_path.relative_to(staging).as_posix()
-                file_entries.append({
-                    "path": arcname,
-                    "size": file_path.stat().st_size,
-                    "sha256": _sha256_file(file_path),
-                })
+                # 5. Optional global user data (NEVER provider.json / .env / libraries.json)
+                global_items: list[str] = []
+                if include_global:
+                    global_stage = staging / "global"
+                    global_stage.mkdir(parents=True, exist_ok=True)
+                    for db_name in GLOBAL_SQLITE_STORES:
+                        src_db = self.home / db_name
+                        if src_db.is_file():
+                            dst_db = global_stage / db_name
+                            backup_sqlite(str(src_db), str(dst_db))
+                            arcname = f"global/{db_name}"
+                            sqlite_archived.append(arcname)
+                            global_items.append(db_name)
+                            stream_sources.append((dst_db, arcname))
+                    for json_name in GLOBAL_JSON_STORES:
+                        src_json = self.home / json_name
+                        if src_json.is_file():
+                            global_items.append(json_name)
+                            stream_sources.append((src_json, f"global/{json_name}"))
+                    for dirname in GLOBAL_META_DIRS:
+                        src_dir = self.home / dirname
+                        if src_dir.is_dir():
+                            global_items.append(f"{dirname}/")
+                            stream_sources.extend(_iter_filtered_files(src_dir, f"global/{dirname}"))
 
-            staged_session_dir = lib_stage / ".session"
-            session_count = len(list(staged_session_dir.glob("*.json"))) if staged_session_dir.is_dir() else 0
-            counts = {
-                "files": len(file_entries),
-                "materials": _count_sqlite_rows(meta_stage / "knowledge.db", "documents"),
-                "questions": _count_sqlite_rows(meta_stage / "bobodan.db", "questions"),
-                "notes_and_knowledge": _count_sqlite_rows(meta_stage / "bobodan.db", "personal_knowledge"),
-                "concepts": _count_sqlite_rows(meta_stage / "concept_graph.db", "concepts"),
-                "sessions": session_count,
-            }
+                # Deduplicate by arcname and sort deterministically before streaming to ZIP.
+                deduped: dict[str, Path] = {}
+                for src_path, arcname in stream_sources:
+                    deduped[arcname] = src_path
+                ordered_sources = sorted(deduped.items(), key=lambda pair: pair[0])
 
-            manifest = {
-                "format": BACKUP_FORMAT,
-                "schema_version": BACKUP_SCHEMA_VERSION,
-                "created_at": _now_iso(),
-                "library": meta,
-                "storage_dir": store_rel_dir,
-                "includes_global": include_global,
-                "global_items": global_items,
-                "excluded_items": EXCLUDED_DISCLOSURE,
-                "sqlite_databases": sqlite_archived,
-                "counts": counts,
-                "files": file_entries,
-            }
-            manifest_path = staging / MANIFEST_FILENAME
-            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-
-            # 7. Write ZIP atomically
-            tmp_zip = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp")
-            try:
+                # 6. Stream every file directly into the ZIP while hashing in one pass
+                file_entries: list[dict[str, Any]] = []
                 with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    zf.write(manifest_path, MANIFEST_FILENAME)
-                    for entry in file_entries:
-                        zf.write(staging / entry["path"], entry["path"])
+                    for arcname, src_path in ordered_sources:
+                        file_entries.append(_stream_file_into_zip(zf, src_path, arcname))
+
+                    counts = {
+                        "files": len(file_entries),
+                        "materials": _count_sqlite_rows(meta_stage / "knowledge.db", "documents"),
+                        "questions": _count_sqlite_rows(meta_stage / "bobodan.db", "questions"),
+                        "notes_and_knowledge": _count_sqlite_rows(meta_stage / "bobodan.db", "personal_knowledge"),
+                        "concepts": _count_sqlite_rows(meta_stage / "concept_graph.db", "concepts"),
+                        "sessions": session_count,
+                    }
+
+                    manifest = {
+                        "format": BACKUP_FORMAT,
+                        "schema_version": BACKUP_SCHEMA_VERSION,
+                        "created_at": _now_iso(),
+                        "library": meta,
+                        "storage_dir": store_rel_dir,
+                        "includes_global": include_global,
+                        "global_items": global_items,
+                        "excluded_items": EXCLUDED_DISCLOSURE,
+                        "sqlite_databases": sqlite_archived,
+                        "counts": counts,
+                        "files": file_entries,
+                    }
+                    zf.writestr(
+                        MANIFEST_FILENAME,
+                        json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                    )
+
                 os.replace(tmp_zip, dest)
-            finally:
-                if tmp_zip.exists():
-                    try:
-                        tmp_zip.unlink()
-                    except OSError:
-                        pass
 
             return _ok(
                 backup_id=dest.name,
@@ -600,7 +648,97 @@ class BackupService:
         except Exception as exc:
             return _err(f"创建备份失败：{exc}", code="backup_create_failed")
         finally:
+            if tmp_zip.exists():
+                try:
+                    tmp_zip.unlink()
+                except OSError:
+                    pass
             shutil.rmtree(staging, ignore_errors=True)
+
+    def create_pre_upgrade_snapshot(
+        self,
+        workspace: str,
+        app_version: str = "",
+        *,
+        version: str | None = None,
+        max_snapshots: int = 3,
+    ) -> dict[str, Any]:
+        """Create a fast, WAL-consistent SQLite-only snapshot before an app upgrade."""
+        resolved_version = str(app_version or version or "")
+        root = Path(workspace).expanduser().resolve()
+        if not root.is_dir():
+            return _err("资料库目录不存在", code="library_unavailable")
+
+        meta = _read_library_meta(root)
+        store_dir = Path(knowledge_dir(str(root)))
+        existing_dbs = [name for name in LIBRARY_SQLITE_STORES if (store_dir / name).is_file()]
+        if not existing_dbs:
+            return _ok(
+                skipped=True,
+                reason="no_databases",
+                snapshot_dir="",
+                created_at=_now_iso(),
+                app_version=resolved_version,
+                databases=[],
+            )
+
+        pre_upgrade_root = self.backups_dir / "pre-upgrade"
+        pre_upgrade_root.mkdir(parents=True, exist_ok=True)
+        slug = _safe_slug(meta["name"])
+        snap_name = f"pre-upgrade-{slug}-{_timestamp_slug()}-{uuid.uuid4().hex[:6]}"
+        snap_dir = pre_upgrade_root / snap_name
+        tmp_dir = pre_upgrade_root / f".{snap_name}.tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            with workspace_write_lock(str(root)):
+                copied: list[str] = []
+                file_entries: list[dict[str, Any]] = []
+                for db_name in existing_dbs:
+                    src_db = store_dir / db_name
+                    dst_db = tmp_dir / db_name
+                    backup_sqlite(str(src_db), str(dst_db))
+                    copied.append(db_name)
+                    file_entries.append({
+                        "path": db_name,
+                        "size": dst_db.stat().st_size,
+                        "sha256": _sha256_file(dst_db),
+                    })
+                created_at = _now_iso()
+                atomic_write_json(
+                    tmp_dir / MANIFEST_FILENAME,
+                    {
+                        "format": f"{BACKUP_FORMAT}-pre-upgrade",
+                        "schema_version": BACKUP_SCHEMA_VERSION,
+                        "created_at": created_at,
+                        "app_version": resolved_version,
+                        "library": meta,
+                        "databases": copied,
+                        "files": file_entries,
+                    },
+                )
+            os.replace(tmp_dir, snap_dir)
+
+            # Prune oldest pre-upgrade snapshots beyond max_snapshots.
+            keep = max(1, int(max_snapshots))
+            snapshots = sorted(
+                (p for p in pre_upgrade_root.iterdir() if p.is_dir() and not p.name.startswith(".")),
+                key=lambda p: (p.stat().st_mtime_ns, p.name),
+                reverse=True,
+            )
+            for stale in snapshots[keep:]:
+                shutil.rmtree(stale, ignore_errors=True)
+
+            return _ok(
+                skipped=False,
+                snapshot_dir=str(snap_dir),
+                created_at=created_at,
+                app_version=resolved_version,
+                databases=copied,
+            )
+        except Exception as exc:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return _err(f"创建升级前快照失败：{exc}", code="pre_upgrade_snapshot_failed")
 
     def list_backups(self) -> dict[str, Any]:
         """List backups saved under ``<BOBODAN_HOME>/backups`` without exposing absolute paths."""
@@ -787,11 +925,36 @@ class BackupService:
             if any(target.iterdir()):
                 return _err("恢复目标文件夹不为空，请选择一个空白文件夹以避免覆盖已有资料", code="restore_target_not_empty")
 
+        library_service = LibraryService(home=str(self.home))
+        # Same-machine conflict guard: restoring a library whose library_id is
+        # already registered at another path must not silently overwrite that
+        # library's pointer unless the caller explicitly requests new_library_id=True.
+        backup_lib_id = str((verified.get("library") or {}).get("library_id") or "").strip()
+        if backup_lib_id and not new_library_id:
+            with path_lock(library_service.registry_path):
+                existing_records = library_service._load().get("libraries") or []
+            conflict_record = next(
+                (
+                    item for item in existing_records
+                    if item.get("library_id") == backup_lib_id
+                    and Path(str(item.get("path") or "")).resolve() != target
+                ),
+                None,
+            )
+            if conflict_record is not None:
+                existing_name = str(conflict_record.get("name") or "原资料库")
+                return _err(
+                    f"本机已注册同 ID 资料库「{existing_name}」，为避免覆盖原资料库指向，"
+                    "请启用「以新资料库 ID 恢复」（new_library_id=True）或先移除旧注册项后再恢复。",
+                    code="restore_library_id_conflict",
+                    existing_library_id=backup_lib_id,
+                    existing_library_name=existing_name,
+                )
+
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".bobodan-restore-stage-", dir=str(target.parent)))
         rollback_dir = Path(tempfile.mkdtemp(prefix="bobodan-restore-rollback-"))
 
-        library_service = LibraryService(home=str(self.home))
         registry_path = library_service.registry_path
         registry_existed = registry_path.is_file()
         registry_snapshot = rollback_dir / "libraries.bak"
@@ -855,13 +1018,37 @@ class BackupService:
             _sanitize_restored_source_roots(staged_store_dir, target)
 
             descriptor_path = staged_lib / LIBRARY_DESCRIPTOR
-            if descriptor_path.is_file() and new_library_id:
+            if descriptor_path.is_file():
                 descriptor = yaml.safe_load(descriptor_path.read_text(encoding="utf-8")) or {}
-                descriptor["library_id"] = str(uuid.uuid4())
-                descriptor_path.write_text(
-                    yaml.safe_dump(descriptor, allow_unicode=True, sort_keys=False),
-                    encoding="utf-8",
-                )
+                if new_library_id:
+                    descriptor["library_id"] = str(uuid.uuid4())
+                    descriptor_path.write_text(
+                        yaml.safe_dump(descriptor, allow_unicode=True, sort_keys=False),
+                        encoding="utf-8",
+                    )
+                else:
+                    # Defense-in-depth: also guard against manifest/descriptor drift.
+                    staged_lib_id = str(descriptor.get("library_id") or "").strip()
+                    if staged_lib_id:
+                        with path_lock(library_service.registry_path):
+                            existing_records = library_service._load().get("libraries") or []
+                        conflict_record = next(
+                            (
+                                item for item in existing_records
+                                if item.get("library_id") == staged_lib_id
+                                and Path(str(item.get("path") or "")).resolve() != target
+                            ),
+                            None,
+                        )
+                        if conflict_record is not None:
+                            existing_name = str(conflict_record.get("name") or "原资料库")
+                            return _err(
+                                f"本机已注册同 ID 资料库「{existing_name}」，为避免覆盖原资料库指向，"
+                                "请启用「以新资料库 ID 恢复」（new_library_id=True）或先移除旧注册项后再恢复。",
+                                code="restore_library_id_conflict",
+                                existing_library_id=staged_lib_id,
+                                existing_library_name=existing_name,
+                            )
 
             # Remove empty placeholder dir so os.replace/shutil.move moves cleanly into `target`
             if target_existed_empty:
@@ -994,3 +1181,20 @@ class BackupService:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
             shutil.rmtree(rollback_dir, ignore_errors=True)
+
+
+def create_pre_upgrade_snapshot(
+    workspace: str,
+    app_version: str = "",
+    *,
+    version: str | None = None,
+    home: str | None = None,
+    max_snapshots: int = 3,
+) -> dict[str, Any]:
+    """Module-level convenience hook for creating a pre-upgrade SQLite snapshot."""
+    return BackupService(home=home).create_pre_upgrade_snapshot(
+        workspace,
+        app_version=app_version,
+        version=version,
+        max_snapshots=max_snapshots,
+    )

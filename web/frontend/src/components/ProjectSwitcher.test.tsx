@@ -105,7 +105,7 @@ describe("AppShell project switch guards & cross-page reset", () => {
             revision: 0,
             assistant: { display_name: "Bobodan", teaching_style: "guided", answer_depth: "standard", feedback_strength: "gentle" },
             user: { display_name: "", profile: "", long_term_goal: "" },
-            appearance: { reading_font: "jin-kai", body_font_size: 16, content_width: 720, paper_texture: true, session_density: "comfortable", motion: "system", theme: "light", contrast: "normal" },
+            appearance: { reading_font: "lxgw-wenkai", body_font_size: 16, content_width: 720, paper_texture: true, session_density: "comfortable", motion: "system", theme: "light", contrast: "normal" },
             ai: { default_provider: "deepseek", task_providers: {} },
             wiki: { default_mode: "standard", guide_completed: false, budget: {} },
             memory: { enabled: true },

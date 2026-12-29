@@ -55,6 +55,7 @@ def clear_retrieval_cache(workspace: str | None = None) -> None:
     mid-search reset (e.g. ``/kb reset``) never tears down a live connection.
     """
     target = os.path.normcase(os.path.abspath(workspace)) if workspace else None
+    to_close: list[_CachedPipeline] = []
     with _PIPELINE_CACHE_LOCK:
         keys = [
             key for key in _PIPELINE_CACHE
@@ -64,11 +65,13 @@ def clear_retrieval_cache(workspace: str | None = None) -> None:
             pipeline = _PIPELINE_CACHE.pop(key)
             pipeline._closed = True
             if pipeline.refcount <= 0:
-                _close_pipeline(pipeline)
+                to_close.append(pipeline)
+    for pipeline in to_close:
+        _close_pipeline(pipeline)
 
 
 
-def _retrieval_pipeline_unlocked(workspace: str, config: dict) -> _CachedPipeline:
+def _retrieval_pipeline_unlocked(workspace: str, config: dict) -> tuple[_CachedPipeline, list[_CachedPipeline]]:
     from rag.sqlite_store import KBSQLiteStore
     from rag.qdrant_store import shared_qdrant_store
     from rag.embedding_service import EmbeddingService
@@ -84,7 +87,7 @@ def _retrieval_pipeline_unlocked(workspace: str, config: dict) -> _CachedPipelin
     cached = _PIPELINE_CACHE.get(key)
     if cached:
         _PIPELINE_CACHE.move_to_end(key)
-        return cached
+        return cached, []
 
     sqlite = KBSQLiteStore(workspace, check_same_thread=False)
     sqlite.init_db()
@@ -123,15 +126,28 @@ def _retrieval_pipeline_unlocked(workspace: str, config: dict) -> _CachedPipelin
         orchestrator, sqlite, qdrant, threading.RLock(), semantic_context=semantic_context,
     )
     _PIPELINE_CACHE[key] = pipeline
-    while len(_PIPELINE_CACHE) > _PIPELINE_CACHE_LIMIT:
-        _old_key, old_pipeline = _PIPELINE_CACHE.popitem(last=False)
-        _close_pipeline(old_pipeline)
-    return pipeline
+    evicted: list[_CachedPipeline] = []
+    if len(_PIPELINE_CACHE) > _PIPELINE_CACHE_LIMIT:
+        for old_key, old_pipeline in list(_PIPELINE_CACHE.items()):
+            if len(_PIPELINE_CACHE) <= _PIPELINE_CACHE_LIMIT:
+                break
+            if old_key == key:
+                continue
+            # Never evict or close a pipeline currently pinned by an active search.
+            if old_pipeline.refcount > 0:
+                continue
+            _PIPELINE_CACHE.pop(old_key, None)
+            old_pipeline._closed = True
+            evicted.append(old_pipeline)
+    return pipeline, evicted
 
 
 def _retrieval_pipeline(workspace: str, config: dict) -> _CachedPipeline:
     with _PIPELINE_CACHE_LOCK:
-        return _retrieval_pipeline_unlocked(workspace, config)
+        pipeline, evicted = _retrieval_pipeline_unlocked(workspace, config)
+    for old_pipeline in evicted:
+        _close_pipeline(old_pipeline)
+    return pipeline
 
 
 def _acquire_retrieval_pipeline(workspace: str, config: dict) -> _CachedPipeline:
@@ -143,8 +159,10 @@ def _acquire_retrieval_pipeline(workspace: str, config: dict) -> _CachedPipeline
     every other RAG operation (other workspaces, ``/kb reset``, new pipelines).
     """
     with _PIPELINE_CACHE_LOCK:
-        pipeline = _retrieval_pipeline_unlocked(workspace, config)
+        pipeline, evicted = _retrieval_pipeline_unlocked(workspace, config)
         pipeline.refcount += 1
+    for old_pipeline in evicted:
+        _close_pipeline(old_pipeline)
     pipeline.lock.acquire()
     return pipeline
 
@@ -152,6 +170,7 @@ def _acquire_retrieval_pipeline(workspace: str, config: dict) -> _CachedPipeline
 def _release_retrieval_pipeline(pipeline: _CachedPipeline) -> None:
     """Release a pipeline pinned by ``_acquire_retrieval_pipeline``."""
     pipeline.lock.release()
+    should_close = False
     with _PIPELINE_CACHE_LOCK:
         pipeline.refcount -= 1
         if pipeline.refcount <= 0 and pipeline._closed:
@@ -159,7 +178,9 @@ def _release_retrieval_pipeline(pipeline: _CachedPipeline) -> None:
                 if cached is pipeline:
                     del _PIPELINE_CACHE[key]
                     break
-            _close_pipeline(pipeline)
+            should_close = True
+    if should_close:
+        _close_pipeline(pipeline)
 
 
 def search_index(
@@ -230,12 +251,29 @@ def _search_v2_with_status(
 ) -> tuple[list[dict], dict]:
     """Search using the new RAG v2 pipeline (Orchestrator)."""
     pipeline = _acquire_retrieval_pipeline(workspace, config)
+    semantic_available = False
+    semantic_context: dict = {}
+    indexed_documents: int | None = 0
+    vector_error_detail = ""
     try:
         result = pipeline.orchestrator.search(
             query=query, mode=mode, top_k=top_k, course=course,
         )
         result_count = len(result.hits) + len(result.document_hits or [])
         pipeline.sqlite.log_retrieval(query, result.mode, result_count)
+
+        # Snapshot all pipeline-backed fields BEFORE releasing the pipeline lock
+        # so a concurrent cache reset cannot close sqlite under us (no UAR).
+        semantic_available = bool(result.debug.get("vector_available"))
+        if not semantic_available:
+            semantic_context = dict(getattr(pipeline, "semantic_context", {}) or {})
+            try:
+                indexed_documents = int(pipeline.sqlite.get_stats().get("vector_indexed") or 0)
+            except Exception:  # pragma: no cover - 统计失败不该让检索失败
+                indexed_documents = None
+            vector_error_detail = str(
+                getattr(pipeline.orchestrator.hybrid, "vector_error_detail", "") or ""
+            )
     finally:
         _release_retrieval_pipeline(pipeline)
 
@@ -284,27 +322,20 @@ def _search_v2_with_status(
                 "debug": doc.debug,
             })
 
-    semantic_available = bool(result.debug.get("vector_available"))
     # 只有在**不可用**时才组装原因（正常路径不加查询开销）。
     semantic_reason = None
     if not semantic_available:
-        context = dict(getattr(pipeline, "semantic_context", {}) or {})
-        indexed: int | None = 0
-        try:
-            indexed = int(pipeline.sqlite.get_stats().get("vector_indexed") or 0)
-        except Exception:  # pragma: no cover - 统计失败不该让检索失败
-            indexed = None
         semantic_reason = build_semantic_status(
             available=False,
-            provider=str(context.get("provider") or ""),
-            model=str(context.get("model") or ""),
-            dim=context.get("dim"),
-            signature_mismatch=str(context.get("signature_mismatch") or ""),
-            indexed_documents=indexed,
+            provider=str(semantic_context.get("provider") or ""),
+            model=str(semantic_context.get("model") or ""),
+            dim=semantic_context.get("dim"),
+            signature_mismatch=str(semantic_context.get("signature_mismatch") or ""),
+            indexed_documents=indexed_documents,
             # 向量腿自己报的种类最准（例如本地向量库被别的进程占用）。
             vector_error=str(result.debug.get("vector_error") or ""),
-            vector_error_detail=str(getattr(pipeline.orchestrator.hybrid, "vector_error_detail", "") or ""),
-            provider_reason=str(context.get("provider_reason") or ""),
+            vector_error_detail=vector_error_detail,
+            provider_reason=str(semantic_context.get("provider_reason") or ""),
         ).to_dict()
     return output, {
         "retrieval_mode": result.mode if semantic_available else "fts_only",

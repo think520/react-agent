@@ -8,7 +8,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.db import SQLiteStoreMixin, mark_schema_migrated, schema_migrated
+from core.db import (
+    SQLiteStoreMixin,
+    mark_schema_migrated,
+    open_connection,
+    schema_migrated,
+)
 
 
 def _home() -> Path:
@@ -30,7 +35,7 @@ class UsageService(SQLiteStoreMixin):
     def _init_db(self) -> None:
         if schema_migrated("usage", str(self.path)):
             return
-        with self._connect() as connection:
+        with open_connection(str(self.path), wal=False) as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS llm_usage (
                     request_id TEXT PRIMARY KEY,
@@ -91,7 +96,7 @@ class UsageService(SQLiteStoreMixin):
             "cost_usd": usage.get("cost_usd"),
             "error_kind": error_kind,
         }
-        with self._connect() as connection:
+        with self.transaction() as connection:
             connection.execute("""
                 INSERT OR REPLACE INTO llm_usage (
                     request_id, occurred_at, subsystem, operation, run_id, provider, model,

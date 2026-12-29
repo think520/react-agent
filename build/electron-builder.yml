@@ -1,0 +1,48 @@
+# Electron-Builder configuration for Bobodan Windows desktop installer (W5-RC-01).
+# Invoked with CWD=desktop/ (both `desktop/package.json` dist:win and `scripts/build_desktop.ps1`),
+# so all relative paths resolve consistently from `desktop/`.
+appId: com.bobodan.app
+productName: Bobodan
+copyright: Copyright © 2026 Bobodan
+asar: true
+
+directories:
+  app: .
+  output: ../dist-desktop
+  buildResources: ../build
+
+files:
+  - dist/**/*
+  - splash.html
+  - package.json
+  - "!tests/**"
+  - "!src/**"
+
+extraResources:
+  - from: ../dist/bobodan-server
+    to: backend
+    filter:
+      - "**/*"
+      - "!**/kami-reading/**"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: ../web/frontend/public/assets/brand/bobodan.ico
+  requestedExecutionLevel: asInvoker
+  artifactName: "Bobodan-Setup-${version}-${arch}.${ext}"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: false
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Bobodan
+  installerIcon: ../web/frontend/public/assets/brand/bobodan.ico
+  uninstallerIcon: ../web/frontend/public/assets/brand/bobodan.ico
+  include: ../build/installer.nsh

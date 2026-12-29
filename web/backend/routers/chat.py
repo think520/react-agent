@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -13,9 +14,9 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
-from core.session import Session
+from core.session import Session, session_write_lock
 from core.exploration_budget import resolve_exploration_budget
 from core.session_compactor import resolve_context_window
 from core.agent_events import canonicalize_event
@@ -25,8 +26,16 @@ from core.prompt_blocks import attach_concept_map_seed
 from service.agent_service import AgentService
 from service.chat_attachment_service import (
     MAX_CHAT_FILE_BYTES,
+    dehydrate_session_messages,
+    extract_attachment_id_from_url,
     extract_chat_file,
+    hydrate_chat_attachments,
+    hydrate_session_messages,
+    is_valid_attachment_id,
     ocr_chat_attachment,
+    public_chat_attachments,
+    read_chat_attachment,
+    store_chat_attachments,
 )
 from core.skills import build_skills_system_prompt, find_skill_by_name, strip_frontmatter
 from web.backend.capabilities import WEB_SKILL_NAMES
@@ -294,7 +303,9 @@ def _session_detail(session: Session, workspace: str | None = None) -> dict[str,
             item = {"role": "user", "content": clean_content}
             if isinstance(message.get("references"), list):
                 item["references"] = message["references"]
-            public_attachments = _public_attachments(message.get("attachments"))
+            public_attachments = _public_attachments(
+                message.get("attachments"), library_id=session.library_id
+            )
             if public_attachments:
                 item["attachments"] = public_attachments
             if isinstance(message.get("artifacts"), list):
@@ -554,8 +565,18 @@ def _find_artifact(session: Session, artifact_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _session_mutex(session_id: str, workspace: str, config: dict[str, Any]):
+    normalized = str(session_id or "").strip()
+    if normalized.endswith(".json"):
+        normalized = normalized[:-5]
+    save_path = os.path.join(get_session_save_dir(config, workspace), f"{normalized}.json")
+    return session_write_lock(save_path)
+
+
 def _save_session(session: Session, workspace: str, config: dict[str, Any]) -> None:
-    result = AgentService.save_session(session, get_session_save_dir(config, workspace))
+    with _session_mutex(session.session_id, workspace, config):
+        dehydrate_session_messages(session.messages)
+        result = AgentService.save_session(session, get_session_save_dir(config, workspace))
     if not result.get("ok"):
         raise APIError(500, "session_save_failed", "The conversation could not be saved.")
 
@@ -720,14 +741,23 @@ def _sanitize_attachments(attachments: list) -> list[dict[str, Any]]:
     for item in attachments or []:
         if item.type == "image":
             url = (item.data_url or "").strip()
-            if not url.startswith("data:image/"):
+            ref_id = extract_attachment_id_from_url(url)
+            if url.startswith("data:image/"):
+                sanitized.append({
+                    "type": "image",
+                    "name": item.name,
+                    "mime_type": item.mime_type or "image/png",
+                    "data_url": url,
+                })
+            elif is_valid_attachment_id(ref_id):
+                sanitized.append({
+                    "type": "image",
+                    "name": item.name,
+                    "mime_type": item.mime_type or "image/png",
+                    "attachment_id": ref_id,
+                })
+            else:
                 raise APIError(422, "invalid_attachment", f"图片「{item.name}」格式不受支持。")
-            sanitized.append({
-                "type": "image",
-                "name": item.name,
-                "mime_type": item.mime_type or "image/png",
-                "data_url": url,
-            })
         elif item.type == "file":
             text = (item.text or "").strip()
             if not text:
@@ -743,30 +773,8 @@ def _sanitize_attachments(attachments: list) -> list[dict[str, Any]]:
     return sanitized
 
 
-def _public_attachments(raw: Any) -> list[dict[str, Any]]:
-    if not isinstance(raw, list):
-        return []
-    public: list[dict[str, Any]] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        att_type = item.get("type")
-        if att_type == "image" and isinstance(item.get("data_url"), str):
-            public.append({
-                "type": "image",
-                "name": str(item.get("name") or "image.png"),
-                "mime_type": str(item.get("mime_type") or "image/png"),
-                "data_url": item["data_url"],
-            })
-        elif att_type == "file":
-            public.append({
-                "type": "file",
-                "name": str(item.get("name") or "file"),
-                "mime_type": str(item.get("mime_type") or ""),
-                "char_count": int(item.get("char_count") or len(str(item.get("text") or ""))),
-                "truncated": bool(item.get("truncated")),
-            })
-    return public
+def _public_attachments(raw: Any, *, library_id: str | None = None) -> list[dict[str, Any]]:
+    return public_chat_attachments(raw, library_id=library_id)
 
 
 def _attach_user_references(session: Session, references: list) -> None:
@@ -971,11 +979,14 @@ def get_session(chat_session_id: str, request: Request) -> dict:
 
 @router.patch("/sessions/{chat_session_id}")
 def rename_session(chat_session_id: str, body: ChatSessionUpdateRequest, request: Request) -> dict:
-    result = AgentService.rename_session(
-        chat_session_id,
-        get_session_save_dir(get_config(), get_request_workspace(request)),
-        body.name,
-    )
+    config = get_config()
+    workspace = get_request_workspace(request)
+    with _session_mutex(chat_session_id, workspace, config):
+        result = AgentService.rename_session(
+            chat_session_id,
+            get_session_save_dir(config, workspace),
+            body.name,
+        )
     if not result["ok"]:
         unwrap_service_result(result, code="session_not_found")
     return {
@@ -999,15 +1010,16 @@ def update_session_provider(
     if not selected.get("configured"):
         raise APIError(409, "provider_unavailable", "The selected provider is not configured.")
     workspace = get_request_workspace(request)
-    session = _load_or_create_session(
-        chat_session_id,
-        config,
-        workspace,
-        get_request_library_id(request),
-    )
-    session.provider_name = body.provider
-    session.model_name = body.model or session.model_name
-    result = AgentService.save_session(session, get_session_save_dir(config, workspace))
+    with _session_mutex(chat_session_id, workspace, config):
+        session = _load_or_create_session(
+            chat_session_id,
+            config,
+            workspace,
+            get_request_library_id(request),
+        )
+        session.provider_name = body.provider
+        session.model_name = body.model or session.model_name
+        result = AgentService.save_session(session, get_session_save_dir(config, workspace))
     if not result.get("ok"):
         raise APIError(500, "session_save_failed", "The session provider could not be saved.")
     return {"chat_session_id": chat_session_id, "provider_name": body.provider, "model_name": session.model_name}
@@ -1064,14 +1076,15 @@ def generate_session_title(chat_session_id: str, request: Request) -> dict:
     if not title:
         title = _fallback_title(user_text)
 
-    latest = AgentService.load_session(chat_session_id, save_dir)
-    if not latest["ok"]:
-        unwrap_service_result(latest, code="session_not_found")
-    session = latest["session"]
-    if session.name_source != "manual":
-        session.name = title
-        session.name_source = source
-        AgentService.save_session(session, save_dir)
+    with _session_mutex(chat_session_id, workspace, config):
+        latest = AgentService.load_session(chat_session_id, save_dir)
+        if not latest["ok"]:
+            unwrap_service_result(latest, code="session_not_found")
+        session = latest["session"]
+        if session.name_source != "manual":
+            session.name = title
+            session.name_source = source
+            AgentService.save_session(session, save_dir)
     return {
         "chat_session_id": session.session_id,
         "name": session.name,
@@ -1081,7 +1094,10 @@ def generate_session_title(chat_session_id: str, request: Request) -> dict:
 
 @router.delete("/sessions/{chat_session_id}")
 def delete_session(chat_session_id: str, request: Request) -> dict:
-    result = AgentService.delete_session(chat_session_id, get_session_save_dir(get_config(), get_request_workspace(request)))
+    config = get_config()
+    workspace = get_request_workspace(request)
+    with _session_mutex(chat_session_id, workspace, config):
+        result = AgentService.delete_session(chat_session_id, get_session_save_dir(config, workspace))
     if not result["ok"]:
         unwrap_service_result(result, code="session_not_found")
     return {"deleted": True, "chat_session_id": result["session_id"]}
@@ -1312,6 +1328,22 @@ def cancel_stream(stream_id: str) -> dict:
     return {"ok": True, "cancelled": True}
 
 
+@router.get("/attachments/{attachment_id}/raw")
+@router.get("/attachments/{attachment_id}")
+def get_chat_attachment(attachment_id: str, request: Request) -> Response:
+    """Serve a content-addressed chat attachment strictly scoped to the request library."""
+    workspace = get_request_workspace(request)
+    loaded = read_chat_attachment(workspace, attachment_id)
+    if loaded is None:
+        raise APIError(404, "attachment_not_found", "找不到对应的聊天附件。")
+    content, mime_type = loaded
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={"Cache-Control": "private, max-age=31536000, immutable"},
+    )
+
+
 @router.post("/attachments/extract")
 async def extract_attachment(file: UploadFile = File(...)) -> dict[str, Any]:
     """Extract text from a local file attached directly to a chat turn."""
@@ -1443,6 +1475,15 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                 "vision_not_supported",
                 f"当前模型（{active_model or provider_name}）不支持图片输入。请切换支持视觉的多模态模型，或使用 DeepSeek OCR 识字后再发送。",
             )
+
+    # Store incoming attachments as SHA-256 writeOnce files under .bobodan/attachments/
+    # and hydrate both historical and current-turn attachments for the live LLM call.
+    try:
+        stored_attachments = store_chat_attachments(workspace, sanitized_attachments)
+    except ValueError as exc:
+        raise APIError(422, "invalid_attachment", str(exc)) from exc
+    hydrate_session_messages(workspace, session.messages)
+    hydrated_attachments = hydrate_chat_attachments(workspace, stored_attachments)
 
     session.provider_name = provider_name
     session.model_name = model_name
@@ -1599,12 +1640,14 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
             nonlocal persisted
             if persisted or not body.save:
                 return {"ok": True}
-            _attach_user_references(session, body.references)
-            _attach_attribution(session, latest_attribution)
-            _attach_artifacts(session, pending_artifacts)
-            _attach_personalization(session, personalization.get("references") or [])
-            save_result = AgentService.save_session(session, get_session_save_dir(config, workspace))
-            persisted = bool(save_result.get("ok"))
+            with _session_mutex(session.session_id, workspace, config):
+                _attach_user_references(session, body.references)
+                _attach_attribution(session, latest_attribution)
+                _attach_artifacts(session, pending_artifacts)
+                _attach_personalization(session, personalization.get("references") or [])
+                dehydrate_session_messages(session.messages)
+                save_result = AgentService.save_session(session, get_session_save_dir(config, workspace))
+                persisted = bool(save_result.get("ok"))
             if save_result["ok"] and memory_enabled:
                 try:
                     from service.memory_consolidation import MemoryConsolidationService
@@ -1645,7 +1688,7 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                     "资料库中未找到直接依据：当前资料库尚未建立可检索索引（`unavailable`）。"
                     "请先在「资料库」导入或同步学习资料后再基于资料提问，或明确要求使用通用知识回答。"
                 )
-                session.add_message("user", effective_message, attachments=sanitized_attachments or None)
+                session.add_message("user", effective_message, attachments=stored_attachments or None)
                 session.add_message("assistant", fast_reply)
                 yield emitter.emit("message_delta", {"run_id": run_id, "content": fast_reply, "call_role": "finish"})
                 run_summary = {
@@ -1691,7 +1734,7 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                 resume_tool_call_id=(resume_record or {}).get("tool_call_id") or None,
                 resume_tool_content=_resume_content(resume_record) if resume_record else "",
                 cancel_token=handle.token,
-                user_attachments=sanitized_attachments or None,
+                user_attachments=hydrated_attachments or None,
             )
             termination_reason = "final_answer"
             for event in events:
