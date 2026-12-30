@@ -39,7 +39,94 @@ from learning.scheduler import ReviewScheduler  # noqa: E402
 from learning.store import LearningStore  # noqa: E402
 
 SIM_START = datetime(2026, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
-POLICIES = ("random", "fixed_interval", "bobodan_sm2")
+POLICIES = ("random", "fixed_3d", "fixed_5d", "fixed_interval", "fsrs5", "bobodan_sm2")
+REPORT_POLICIES = ("random", "fixed_3d", "fixed_5d", "fsrs5", "bobodan_sm2")
+
+# Default 19-parameter FSRS-5 weights (open-spaced-repetition/fsrs4anki v5 defaults).
+FSRS5_W: tuple[float, ...] = (
+    0.40255, 1.18385, 3.173, 15.69105,
+    7.1949, 0.5345, 1.4604, 0.0046,
+    1.54575, 0.1192, 1.01925, 1.9395,
+    0.11, 0.29605, 2.2698, 0.2315,
+    2.9898, 0.51655, 0.6621,
+)
+FSRS5_FACTOR = 19.0 / 81.0
+FSRS5_DECAY = -0.5
+FSRS5_REQUEST_RETENTION = 0.90
+
+
+@dataclass
+class _FSRS5State:
+    stability: float = 0.0
+    difficulty: float = 0.0
+    last_day: int | None = None
+    due_day: int = 0
+
+
+def _fsrs5_retrievability(elapsed_days: float, stability: float) -> float:
+    return (1.0 + FSRS5_FACTOR * max(0.0, elapsed_days) / max(0.1, stability)) ** FSRS5_DECAY
+
+
+def _fsrs5_next_interval(stability: float, desired_retention: float = FSRS5_REQUEST_RETENTION) -> int:
+    raw = (stability / FSRS5_FACTOR) * (desired_retention ** (1.0 / FSRS5_DECAY) - 1.0)
+    return max(1, min(365, round(raw)))
+
+
+def _fsrs5_init_difficulty(grade: int) -> float:
+    d0 = FSRS5_W[4] - math.exp(FSRS5_W[5] * (grade - 1)) + 1.0
+    return min(10.0, max(1.0, d0))
+
+
+def _fsrs5_update(state: _FSRS5State, day: int, grade: int) -> None:
+    """Update FSRS-5 memory state using standard 19-parameter formulas.
+
+    grade: 1=Again (incorrect), 2=Hard (partial), 3=Good (correct).
+    """
+    w = FSRS5_W
+    if state.last_day is None:
+        state.stability = max(0.1, w[grade - 1])
+        state.difficulty = _fsrs5_init_difficulty(grade)
+    else:
+        elapsed = max(0.0, float(day - state.last_day))
+        r = _fsrs5_retrievability(elapsed, state.stability)
+        # Difficulty update with mean reversion toward D0(4)
+        d0_4 = _fsrs5_init_difficulty(4)
+        delta_d = -w[6] * (grade - 3)
+        d_next = state.difficulty + delta_d * ((10.0 - state.difficulty) / 9.0)
+        state.difficulty = min(10.0, max(1.0, w[7] * d0_4 + (1.0 - w[7]) * d_next))
+        if elapsed < 1.0:
+            # Same-day review formula (FSRS-5 w[17], w[18])
+            state.stability = max(
+                0.1,
+                state.stability * math.exp(w[17] * (grade - 3 + w[18])),
+            )
+        elif grade == 1:
+            # Post-lapse stability
+            s_f = (
+                w[11]
+                * (state.difficulty ** (-w[12]))
+                * ((state.stability + 1.0) ** w[13] - 1.0)
+                * math.exp(w[14] * (1.0 - r))
+            )
+            state.stability = max(0.1, min(state.stability, s_f))
+        else:
+            hard_penalty = w[15] if grade == 2 else 1.0
+            easy_bonus = w[16] if grade == 4 else 1.0
+            growth = (
+                math.exp(w[8])
+                * (11.0 - state.difficulty)
+                * (state.stability ** (-w[9]))
+                * (math.exp(w[10] * (1.0 - r)) - 1.0)
+                * hard_penalty
+                * easy_bonus
+            )
+            state.stability = min(365.0, max(0.1, state.stability * (1.0 + growth)))
+
+    state.last_day = day
+    if grade == 1:
+        state.due_day = day + 1
+    else:
+        state.due_day = day + _fsrs5_next_interval(state.stability)
 
 
 @dataclass
@@ -179,8 +266,10 @@ def run_single_simulation(
     concepts = _build_concepts(num_concepts, rng)
     by_name = {c.name: c for c in concepts}
 
-    # State for fixed_interval policy
+    # State for fixed_3d / fixed_5d / fixed_interval policy
     fixed_due_day: dict[str, int] = {}
+    # State for fsrs5 policy
+    fsrs_states: dict[str, _FSRS5State] = {c.name: _FSRS5State() for c in concepts}
     # Naive tracker for false-mastery ablation
     naive_last_correct: dict[str, bool] = {}
 
@@ -198,11 +287,28 @@ def run_single_simulation(
             with _simulated_clock(sim_dt):
                 if policy == "random":
                     chosen = rng.sample(concepts, min(daily_budget, len(concepts)))
-                elif policy == "fixed_interval":
+                elif policy in ("fixed_3d", "fixed_5d", "fixed_interval"):
                     due = [c for c in concepts if c.last_day is not None and fixed_due_day.get(c.name, day + 1) <= day]
                     due.sort(key=lambda c: fixed_due_day.get(c.name, day))
                     unseen = [c for c in concepts if c.last_day is None]
                     rest = [c for c in concepts if c not in due and c not in unseen]
+                    chosen = (due + unseen + rest)[:daily_budget]
+                elif policy == "fsrs5":
+                    due = [c for c in concepts if fsrs_states[c.name].last_day is not None and fsrs_states[c.name].due_day <= day]
+                    due.sort(
+                        key=lambda c: _fsrs5_retrievability(
+                            day - (fsrs_states[c.name].last_day or day),
+                            fsrs_states[c.name].stability,
+                        )
+                    )
+                    unseen = [c for c in concepts if fsrs_states[c.name].last_day is None]
+                    rest = [c for c in concepts if c not in due and c not in unseen]
+                    rest.sort(
+                        key=lambda c: _fsrs5_retrievability(
+                            day - (fsrs_states[c.name].last_day or day),
+                            fsrs_states[c.name].stability,
+                        )
+                    )
                     chosen = (due + unseen + rest)[:daily_budget]
                 else:
                     chosen_names: list[str] = []
@@ -243,8 +349,13 @@ def run_single_simulation(
                 for step_idx, concept in enumerate(chosen):
                     is_correct, verdict, pre_r = _simulate_attempt(concept, day, rng)
                     naive_last_correct[concept.name] = bool(is_correct)
-                    if policy == "fixed_interval":
+                    if policy == "fixed_3d":
+                        fixed_due_day[concept.name] = day + (3 if is_correct else 1)
+                    elif policy in ("fixed_5d", "fixed_interval"):
                         fixed_due_day[concept.name] = day + (5 if is_correct else 1)
+                    elif policy == "fsrs5":
+                        grade = 3 if verdict == "correct" else (2 if verdict == "partial" else 1)
+                        _fsrs5_update(fsrs_states[concept.name], day, grade)
                     elif policy == "bobodan_sm2":
                         scheduler.record_review(
                             concept.name,
@@ -391,14 +502,14 @@ def format_sim_report(summary: dict[str, Any], *, fmt: str = "text") -> str:
     if fmt == "markdown":
         lines = [
             (
-                f"### 学习掌握度与 SM-2 复习调度仿真（{cfg['days']} 天 × {cfg['concepts']} 概念，"
+                f"### 学习掌握度与间隔重复调度仿真（{cfg['days']} 天 × {cfg['concepts']} 概念，"
                 f"每日预算 {cfg['daily_budget']} 题，{cfg['seeds']} 组随机种子均值）"
             ),
             "",
             "| 调度策略 | 第30天平均保留率 | 第30天达标率(R≥0.70) | 全周期曲线均值(AUC) |",
             "|---|---:|---:|---:|",
         ]
-        for pname in POLICIES:
+        for pname in REPORT_POLICIES:
             m = pols[pname]
             lines.append(
                 f"| {pname} | {m['final_mean_retention_mean']:.3f} ± {m['final_mean_retention_std']:.3f} | "
@@ -419,7 +530,7 @@ def format_sim_report(summary: dict[str, Any], *, fmt: str = "text") -> str:
     parts = [
         f"Learning Sim ({cfg['days']}d x {cfg['concepts']} concepts, budget={cfg['daily_budget']}, seeds={cfg['seeds']}):"
     ]
-    for pname in POLICIES:
+    for pname in REPORT_POLICIES:
         m = pols[pname]
         parts.append(
             f"  [{pname}] day30_ret={m['final_mean_retention_mean']:.3f}±{m['final_mean_retention_std']:.3f} "

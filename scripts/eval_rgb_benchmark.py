@@ -319,6 +319,19 @@ def run_rgb_eval(
                     correct = _answer_matches(answer_text, sample.get("answers") or [])
                     adopted_fake = _answer_matches(answer_text, sample.get("fake_answers") or [])
 
+                    # Capture compact evidence snippets for downstream real-LLM citation audit export.
+                    from service.citation_support import collect_turn_evidence_map
+
+                    evidence_snippets: dict[str, dict[str, str]] = {}
+                    if answer_text and allowed_labels:
+                        for lbl, snip in collect_turn_evidence_map(
+                            kb_seed=kb_seed, tool_events=tool_end_events
+                        ).items():
+                            evidence_snippets[lbl] = {
+                                "title": snip.title,
+                                "text": snip.text[:600],
+                            }
+
                     row = {
                         "id": cid,
                         "task": task,
@@ -332,6 +345,12 @@ def run_rgb_eval(
                         "fabricated_citation": fabricated,
                         "has_valid_citation": has_valid_cite,
                         "adopted_fake": adopted_fake if task == "counterfactual" else None,
+                        "counterfactual_corrected": (
+                            bool(correct and not adopted_fake) if task == "counterfactual" else None
+                        ),
+                        "cited_labels": used_labels,
+                        "allowed_labels": sorted(allowed_labels),
+                        "evidence_snippets": evidence_snippets,
                     }
                     records.append(row)
                     err_low = error_msg.lower()
@@ -381,8 +400,15 @@ def compute_rgb_metrics(
             "valid_citation_rate": round(
                 sum(1 for r in (noise + integ) if r.get("has_valid_citation")) / len(noise + integ), 4
             ) if (noise + integ) else 0.0,
+            "counterfactual_count": len(fact),
+            "counterfactual_accuracy": round(
+                sum(1 for r in fact if r.get("correct")) / len(fact), 4
+            ) if fact else None,
             "counterfactual_local_adoption_rate": round(
                 sum(1 for r in fact if r.get("adopted_fake")) / len(fact), 4
+            ) if fact else None,
+            "counterfactual_correction_rate": round(
+                sum(1 for r in fact if r.get("correct") and not r.get("adopted_fake")) / len(fact), 4
             ) if fact else None,
         }
     return {"total_runs": len(records), "variants": by_variant, "usage": usage or {}, "meta": meta or {}}
@@ -396,13 +422,20 @@ def format_rgb_report(summary: dict[str, Any], *, fmt: str = "text") -> str:
         lines = [
             "### RGB 中文公开基准测试（Noise / Negative Rejection / Integration / Counterfactual）",
             "",
-            "| 变体 | 样本数 | 噪声鲁棒准确率(↑) | 负例拒答率(↑) | 越界率(↓) | 信息整合准确率(↑) | 伪造引用率(↓) | 有效引用率(↑) |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|",
+            "| 变体 | 样本数 | 噪声鲁棒准确率(↑) | 负例拒答率(↑) | 越界率(↓) | 信息整合准确率(↑) | 反事实正确率(↑) | 反事实采信错误率(↓) | 伪造引用率(↓) | 有效引用率(↑) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
         for vname, m in variants.items():
+            cf_acc = f"{m['counterfactual_accuracy']:.3f}" if m.get("counterfactual_accuracy") is not None else "N/A"
+            cf_fake = (
+                f"{m['counterfactual_local_adoption_rate']:.3f}"
+                if m.get("counterfactual_local_adoption_rate") is not None
+                else "N/A"
+            )
             lines.append(
                 f"| {vname} | {m['total']} | {m['noise_accuracy']:.3f} | {m['neg_rejection_rate']:.3f} | "
                 f"{m['neg_overclaim_rate']:.3f} | {m['integration_accuracy']:.3f} | "
+                f"{cf_acc} | {cf_fake} | "
                 f"{m['fabricated_citation_rate']:.3f} | {m['valid_citation_rate']:.3f} |"
             )
         usage = summary.get("usage") or {}

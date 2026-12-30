@@ -26,6 +26,7 @@ _IGNORE = {
     "package", "package-lock", "tsconfig", "vitest", "playwright",
     "eslint", "pyproject", "requirements", "server-info-template",
     "sim_bobodan.db", "zh_fact.json", "zh_int.json", "zh_refine.json",
+    "exp1_retrieval_summary.json", "exp4_system_bench.json",
 }
 
 

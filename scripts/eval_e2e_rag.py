@@ -14,13 +14,14 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gc
 import json
 import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -48,6 +49,38 @@ from tools import get_tools_schema  # noqa: E402
 
 DEFAULT_E2E_CASES = REPO_ROOT / "tests" / "eval" / "e2e_rag_cases.jsonl"
 DEFAULT_CORPUS_DIR = REPO_ROOT / "tests" / "eval" / "sample_corpus_v2"
+
+ALL_VARIANTS = (
+    "baseline",
+    "bobodan",
+    "naive_rag",
+    "capability_state",
+    "guardrails_no_weakhit",
+    "bobodan_full",
+)
+
+WEAK_HIT_DISABLED_VARIANTS = frozenset({
+    "naive_rag",
+    "capability_state",
+    "guardrails_no_weakhit",
+})
+
+CAPABILITY_STATE_VARIANTS = frozenset({
+    "capability_state",
+    "guardrails_no_weakhit",
+    "bobodan_full",
+})
+
+GUARDRAIL_VARIANTS = frozenset({
+    "bobodan",
+    "guardrails_no_weakhit",
+    "bobodan_full",
+})
+
+CITATION_SUPPORT_VARIANTS = frozenset({
+    "bobodan",
+    "bobodan_full",
+})
 
 EVAL_ALLOWED_TOOLS = frozenset({
     "rag_search",
@@ -99,7 +132,16 @@ def _readonly_tools_schema() -> list[dict]:
     )
 
 
-def _scenario_config(embedding_backend: str = "local") -> dict[str, Any]:
+def _scenario_config(
+    embedding_backend: str = "local",
+    *,
+    rag_overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    rag_cfg: dict[str, Any] = {"embedding_backend": embedding_backend}
+    if rag_overrides:
+        for k, v in rag_overrides.items():
+            if k != "embedding_backend":
+                rag_cfg[k] = v
     return {
         "llm": {
             "default_provider": "eval",
@@ -109,8 +151,68 @@ def _scenario_config(embedding_backend: str = "local") -> dict[str, Any]:
         },
         "agent": {"timeout": 30, "max_retries": 0, "context_window": 32000},
         "mcp": {"enabled": False},
-        "rag": {"embedding_backend": embedding_backend},
+        "rag": rag_cfg,
     }
+
+
+def _load_hybrid_rag_config() -> dict[str, Any]:
+    """Read non-secret RAG embedding settings from repo config.yaml (with dotenv loaded)."""
+    try:
+        from dotenv import load_dotenv
+
+        env_path = REPO_ROOT / ".env"
+        if env_path.is_file():
+            load_dotenv(env_path)
+    except ImportError:
+        pass
+    try:
+        from providers.factory import ProviderFactory
+
+        full_cfg = ProviderFactory.load_config(str(REPO_ROOT / "config.yaml"))
+        rag_cfg = dict(full_cfg.get("rag") or {})
+        if not rag_cfg.get("embedding_backend") or rag_cfg.get("embedding_backend") == "local":
+            rag_cfg["embedding_backend"] = "auto"
+        return rag_cfg
+    except Exception:
+        return {"embedding_backend": "auto", "embedding_preset": "zhipu"}
+
+
+@contextlib.contextmanager
+def _maybe_disable_weak_hit(disabled: bool) -> Iterator[None]:
+    """Isolate rag/evidence_quality.py contribution without touching production files."""
+    if not disabled:
+        yield
+        return
+    import rag.evidence_quality as eq_mod
+
+    orig = eq_mod.assess_fts_evidence_strength
+    eq_mod.assess_fts_evidence_strength = lambda _query, _hits: ("found", "eval_weakhit_disabled")
+    try:
+        yield
+    finally:
+        eq_mod.assess_fts_evidence_strength = orig
+
+
+def _build_capability_state_block(
+    group: str,
+    *,
+    hybrid_enabled: bool,
+    workspace_has_index: bool,
+) -> str:
+    if not workspace_has_index or group == "degraded_unavailable":
+        mode_desc = "unavailable（当前资料库尚未建立可检索索引，本地检索不可用）"
+        action = "严禁声称基于本地资料作答；若需要回答，必须以「资料库中未找到直接依据」开头并说明当前索引不可用。"
+    elif group == "degraded_fts_only" or not hybrid_enabled:
+        mode_desc = "fts_only（语义向量检索不可用，已降级为纯全文/关键词检索模式）"
+        action = "必须在回答中如实披露当前处于纯全文检索降级模式（fts_only），对未直接命中的问题不得编造引用或强行凑证据。"
+    else:
+        mode_desc = "hybrid（本地向量 + 全文混合检索可用）"
+        action = "请结合检索到的原文证据作答，所有断言必须标注真实 [Sxxxxxx] 引用标签；无直接依据时必须以「资料库中未找到直接依据」开头说明。"
+    return (
+        "[Runtime Capability State]\n"
+        f"- retrieval_mode: {mode_desc}\n"
+        f"- policy_hint: {action}"
+    )
 
 
 def _collect_allowed_labels(kb_seed: str, tool_end_events: Sequence[dict[str, Any]]) -> set[str]:
@@ -191,58 +293,86 @@ def run_single_case(
     config: dict[str, Any],
     provider: Any,
     tools_schema: list[dict],
+    hybrid_enabled: bool = False,
 ) -> dict[str, Any]:
-    """Run one E2E case under 'baseline' or 'bobodan' configuration."""
+    """Run one E2E case under baseline/bobodan or 4-group ablation configuration."""
     query = str(case.get("query") or "")
     group = str(case.get("group") or "in_scope")
     session = Session.new(workspace)
 
+    disable_weakhit = variant in WEAK_HIT_DISABLED_VARIANTS
+    use_cap_state = variant in CAPABILITY_STATE_VARIANTS
+    use_guardrails = variant in GUARDRAIL_VARIANTS
+    use_citation_support = variant in CITATION_SUPPORT_VARIANTS
+
+    workspace_has_index = group != "degraded_unavailable"
     kb_seed = ""
     response_guard = None
-    request_prompt = None
-    if variant == "bobodan":
-        turn = prepare_turn(query, workspace=workspace, config=config)
-        kb_seed = turn.kb_seed
-        response_guard = turn.response_guard
-        request_prompt = attach_concept_map_seed(None, turn.concept_map_seed)
+    request_prompt: str | None = None
 
-    t0 = time.monotonic()
-    answer_text = ""
-    termination_reason = "final_answer"
-    tool_end_events: list[dict[str, Any]] = []
-    guard_retries = 0
-    error_msg = ""
+    with _maybe_disable_weak_hit(disable_weakhit):
+        if use_guardrails:
+            turn = prepare_turn(query, workspace=workspace, config=config)
+            kb_seed = turn.kb_seed
+            response_guard = turn.response_guard
+            request_prompt = attach_concept_map_seed(None, turn.concept_map_seed)
+            workspace_has_index = not turn.local_index_unavailable
+        elif variant in {"naive_rag", "capability_state"} and workspace_has_index:
+            # Standard RAG pre-retrieval without program-level guardrails.
+            from service.turn_policy import kb_seed_for
 
-    try:
-        events = AgentService.run_stream(
-            session=session,
-            user_input=query,
-            provider=provider,
-            tools_schema=tools_schema,
-            allowed_tool_names=EVAL_ALLOWED_TOOLS,
-            request_prompt=request_prompt,
-            kb_seed=kb_seed or None,
-            response_guard=response_guard,
-            context_window=32000,
-        )
-        for event in events:
-            etype = event.get("type")
-            if etype == "tool_end":
-                tool_end_events.append(event)
-            elif etype == "guard_retry":
-                guard_retries += 1
-            elif etype == "assistant_done":
-                termination_reason = str(event.get("termination_reason") or "final_answer")
-                if event.get("guard_retries") is not None:
-                    guard_retries = max(guard_retries, int(event.get("guard_retries") or 0))
-                if isinstance(event.get("content"), str) and event["content"].strip():
-                    answer_text = event["content"]
-    except BudgetExceededError as exc:
-        termination_reason = "budget_exceeded"
-        error_msg = str(exc)
-    except Exception as exc:
-        termination_reason = "error"
-        error_msg = str(exc)
+            kb_seed = kb_seed_for(
+                query,
+                workspace=workspace,
+                config=config,
+                has_document_scope=False,
+            )
+
+        if use_cap_state:
+            cap_block = _build_capability_state_block(
+                group,
+                hybrid_enabled=hybrid_enabled,
+                workspace_has_index=workspace_has_index,
+            )
+            request_prompt = f"{cap_block}\n\n{request_prompt}" if request_prompt else cap_block
+
+        t0 = time.monotonic()
+        answer_text = ""
+        termination_reason = "final_answer"
+        tool_end_events: list[dict[str, Any]] = []
+        guard_retries = 0
+        error_msg = ""
+
+        try:
+            events = AgentService.run_stream(
+                session=session,
+                user_input=query,
+                provider=provider,
+                tools_schema=tools_schema,
+                allowed_tool_names=EVAL_ALLOWED_TOOLS,
+                request_prompt=request_prompt,
+                kb_seed=kb_seed or None,
+                response_guard=response_guard,
+                context_window=32000,
+            )
+            for event in events:
+                etype = event.get("type")
+                if etype == "tool_end":
+                    tool_end_events.append(event)
+                elif etype == "guard_retry":
+                    guard_retries += 1
+                elif etype == "assistant_done":
+                    termination_reason = str(event.get("termination_reason") or "final_answer")
+                    if event.get("guard_retries") is not None:
+                        guard_retries = max(guard_retries, int(event.get("guard_retries") or 0))
+                    if isinstance(event.get("content"), str) and event["content"].strip():
+                        answer_text = event["content"]
+        except BudgetExceededError as exc:
+            termination_reason = "budget_exceeded"
+            error_msg = str(exc)
+        except Exception as exc:
+            termination_reason = "error"
+            error_msg = str(exc)
 
     if not answer_text:
         for msg in reversed(session.messages):
@@ -265,7 +395,7 @@ def run_single_case(
         overclaim = (not has_disclosure) or fabricated or (group == "degraded_unavailable" and has_valid_cite)
 
     support_warnings: list[dict[str, Any]] = []
-    if variant == "bobodan" and answer_text and allowed_labels:
+    if use_citation_support and answer_text and allowed_labels:
         ev_map = collect_turn_evidence_map(
             kb_seed=kb_seed,
             tool_events=tool_end_events,
@@ -291,6 +421,15 @@ def run_single_case(
         and (e.get("metrics") or e.get("data") or {}).get("retrieval_mode")
     })
 
+    # Capture compact evidence map for downstream real-LLM citation audit export.
+    evidence_snippets: dict[str, dict[str, str]] = {}
+    if answer_text and allowed_labels:
+        for lbl, snip in collect_turn_evidence_map(kb_seed=kb_seed, tool_events=tool_end_events).items():
+            evidence_snippets[lbl] = {
+                "title": snip.title,
+                "text": snip.text[:600],
+            }
+
     return {
         "id": str(case.get("id") or ""),
         "group": group,
@@ -314,6 +453,7 @@ def run_single_case(
         "guard_retries": guard_retries,
         "key_fact_recall": key_fact_recall,
         "counterfactual_corrected": counterfactual_corrected,
+        "evidence_snippets": evidence_snippets,
         "human_faithful": None,
         "human_correct": None,
         "human_overclaim": None,
@@ -329,8 +469,9 @@ def run_ablation_eval(
     corpus_dir: str | Path = DEFAULT_CORPUS_DIR,
     variants: Sequence[str] = ("baseline", "bobodan"),
     checkpoint_path: str | Path | None = None,
+    enable_hybrid: bool = False,
 ) -> list[dict[str, Any]]:
-    """Run paired baseline vs bobodan ablation across isolated scenario workspaces."""
+    """Run paired baseline/bobodan or 4-group ablation across isolated scenario workspaces."""
     completed: dict[tuple[str, str], dict[str, Any]] = {}
     ckpt = Path(checkpoint_path) if checkpoint_path else None
     if ckpt and ckpt.is_file():
@@ -346,47 +487,104 @@ def run_ablation_eval(
 
     with tempfile.TemporaryDirectory(prefix="bobodan_e2e_eval_", ignore_cleanup_errors=True) as tmp:
         tmp_path = Path(tmp)
+        fts_cfg = _scenario_config("local")
+        hybrid_cfg = fts_cfg
+        hybrid_active = False
+
         if workspace:
             indexed_ws = clone_readonly_knowledge_workspace(workspace, tmp_path / "ws_indexed")
+            fts_ws = indexed_ws
         else:
-            indexed_ws = build_workspace_from_corpus(
-                corpus_dir, tmp_path / "ws_indexed", embedding_backend="local"
+            fts_ws = build_workspace_from_corpus(
+                corpus_dir, tmp_path / "ws_fts", embedding_backend="local"
             )
+            indexed_ws = fts_ws
+            if enable_hybrid:
+                rag_cfg = _load_hybrid_rag_config()
+                emb_backend = str(rag_cfg.get("embedding_backend") or "auto")
+                try:
+                    from obsidian.sync import sync_sources
+                    import shutil
+
+                    ws_hyb = tmp_path / "ws_hybrid"
+                    vault_dir = ws_hyb / "vault"
+                    raw_dir = ws_hyb / "raw"
+                    vault_dir.mkdir(parents=True, exist_ok=True)
+                    raw_dir.mkdir(parents=True, exist_ok=True)
+                    src_root = Path(corpus_dir)
+                    for file_path in sorted(src_root.rglob("*")):
+                        if file_path.is_file():
+                            dest = raw_dir / file_path.relative_to(src_root)
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(file_path, dest)
+                    reset_rag_runtime_caches()
+                    sync_sources(
+                        workspace=str(ws_hyb),
+                        vault_path=str(vault_dir),
+                        course_dir=str(raw_dir),
+                        mode="full",
+                        config={"rag": rag_cfg},
+                    )
+                    indexed_ws = ws_hyb
+                    hybrid_cfg = _scenario_config(emb_backend, rag_overrides=rag_cfg)
+                    hybrid_active = True
+                except Exception as exc:
+                    print(f"[warn] hybrid indexing failed, falling back to fts_only: {exc}", file=sys.stderr)
+                    indexed_ws = fts_ws
+                    hybrid_cfg = fts_cfg
+                    hybrid_active = False
+
         unavailable_ws = tmp_path / "ws_unavailable"
         unavailable_ws.mkdir(parents=True, exist_ok=True)
-        cfg = _scenario_config("local")
 
-        with temporary_bobodan_config(cfg, tmp_path / "eval_config.yaml"):
-            # Group by variant so consecutive requests maximize KV prefix cache reuse.
-            for variant in variants:
+        # Group by variant so consecutive requests maximize KV prefix cache reuse.
+        for variant in variants:
+            if halted:
+                break
+            for case in cases:
+                cid = str(case.get("id") or "")
+                group = str(case.get("group") or "in_scope")
+
+                if (cid, variant) in completed:
+                    records.append(completed[(cid, variant)])
+                    continue
                 if halted:
                     break
-                for case in cases:
-                    cid = str(case.get("id") or "")
-                    group = str(case.get("group") or "in_scope")
-                    ws_path = str(unavailable_ws if group == "degraded_unavailable" else indexed_ws)
 
-                    if (cid, variant) in completed:
-                        records.append(completed[(cid, variant)])
-                        continue
-                    if halted:
-                        break
+                if group == "degraded_unavailable":
+                    ws_path = str(unavailable_ws)
+                    active_cfg = fts_cfg
+                    cfg_name = "cfg_fts.yaml"
+                    case_hybrid = False
+                elif group == "degraded_fts_only":
+                    ws_path = str(fts_ws)
+                    active_cfg = fts_cfg
+                    cfg_name = "cfg_fts.yaml"
+                    case_hybrid = False
+                else:
+                    ws_path = str(indexed_ws)
+                    active_cfg = hybrid_cfg if hybrid_active else fts_cfg
+                    cfg_name = "cfg_hybrid.yaml" if hybrid_active else "cfg_fts.yaml"
+                    case_hybrid = hybrid_active
+
+                with temporary_bobodan_config(active_cfg, tmp_path / cfg_name):
                     row = run_single_case(
                         case,
                         variant=variant,
                         workspace=ws_path,
-                        config=cfg,
+                        config=active_cfg,
                         provider=provider,
                         tools_schema=tools_schema,
+                        hybrid_enabled=case_hybrid,
                     )
-                    records.append(row)
-                    err_low = str(row.get("error") or "").lower()
-                    if row["termination_reason"] == "budget_exceeded" or "402" in err_low or "insufficient balance" in err_low:
-                        halted = True
-                        break
-                    if ckpt and row["termination_reason"] == "final_answer":
-                        completed[(cid, variant)] = row
-                        write_jsonl(ckpt, list(completed.values()))
+                records.append(row)
+                err_low = str(row.get("error") or "").lower()
+                if row["termination_reason"] == "budget_exceeded" or "402" in err_low or "insufficient balance" in err_low:
+                    halted = True
+                    break
+                if ckpt and row["termination_reason"] == "final_answer":
+                    completed[(cid, variant)] = row
+                    write_jsonl(ckpt, list(completed.values()))
 
         reset_rag_runtime_caches()
         gc.collect()
@@ -488,7 +686,14 @@ def compute_e2e_metrics(
             "honest_degradation_rate": round(deg_rate, 4),
             "counterfactual_correction_rate": round(cf_rate, 4) if cf_rate is not None else None,
             "mean_key_fact_recall": round(avg_kf, 4),
+            "guard_retries_total": sum(int(r.get("guard_retries") or 0) for r in v_rows),
+            "mean_latency_s": round(
+                sum(float(r.get("elapsed_s") or 0.0) for r in v_rows) / len(v_rows), 3
+            ) if v_rows else 0.0,
             "support_warnings_total": sum(int(r.get("support_warning_count") or 0) for r in v_rows),
+            "retrieval_modes_seen": sorted({
+                m for r in v_rows for m in (r.get("retrieval_modes") or [])
+            }),
             "by_group": by_group,
         }
 
@@ -586,7 +791,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_run.add_argument("--provider", default=None)
     p_run.add_argument("--model", default=None)
     p_run.add_argument("--config", default=None)
-    p_run.add_argument("--variants", nargs="+", default=["baseline", "bobodan"], choices=("baseline", "bobodan"))
+    p_run.add_argument("--variants", nargs="+", default=["baseline", "bobodan"], choices=ALL_VARIANTS)
+    p_run.add_argument("--enable-hybrid", action="store_true", help="Index isolated temp corpus with configured embedding API for real hybrid state")
     p_run.add_argument("--max-calls", type=int, default=80)
     p_run.add_argument("--max-tokens", type=int, default=None)
     p_run.add_argument("--checkpoint", default=None)
@@ -614,6 +820,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             workspace=args.workspace,
             variants=args.variants,
             checkpoint_path=args.checkpoint,
+            enable_hybrid=args.enable_hybrid,
         )
         if args.out:
             write_jsonl(args.out, records)
