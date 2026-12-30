@@ -37,15 +37,15 @@ describe("StatusSection diagnostics export", () => {
 
   it("renders runtime status and exports a redacted diagnostic ZIP on click", async () => {
     const blob = new Blob(["PK\x03\x04"], { type: "application/zip" });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(blob, {
-        status: 200,
-        headers: {
-          "Content-Type": "application/zip",
-          "Content-Disposition": 'attachment; filename="bobodan-diagnostics-20261229.zip"',
-        },
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({
+        "Content-Type": "application/zip",
+        "Content-Disposition": 'attachment; filename="bobodan-diagnostics-20261229.zip"',
       }),
-    );
+      blob: async () => blob,
+    } as unknown as Response);
     const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:diag-1");
     const revokeObjectURLSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);

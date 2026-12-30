@@ -13,20 +13,28 @@ if (Test-Path -LiteralPath $venvPython) {
     $python = $pythonCommand.Source
 }
 
+function Invoke-Checked {
+    param([Parameter(Mandatory = $true)][scriptblock]$Cmd)
+    & $Cmd
+    if ($LASTEXITCODE -ne 0) {
+        exit $LASTEXITCODE
+    }
+}
+
 Push-Location $repoRoot
 try {
-    & $python -m ruff check .
-    & $python scripts/check_architecture.py
-    & $python scripts/check_context_budget.py
-    & $python scripts/check_test_doubles.py
-    & $python -m pytest -q
+    Invoke-Checked { & $python -m ruff check . }
+    Invoke-Checked { & $python scripts/check_architecture.py }
+    Invoke-Checked { & $python scripts/check_context_budget.py }
+    Invoke-Checked { & $python scripts/check_test_doubles.py }
+    Invoke-Checked { & $python -m pytest -q }
 
     Push-Location (Join-Path $repoRoot "web\frontend")
     try {
-        npm run lint
-        npx tsc --noEmit
-        npm test -- --run
-        npm run build
+        Invoke-Checked { npm run lint }
+        Invoke-Checked { npx tsc --noEmit }
+        Invoke-Checked { npm test -- --run }
+        Invoke-Checked { npm run build }
     } finally {
         Pop-Location
     }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactElement } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -19,6 +19,11 @@ const ExperienceLessonPage = lazy(() => import("./pages/ExperienceLessonPage").t
 function page(element: ReactElement) {
   // FE-4: unified lightweight page transition (fade + micro-move), no full-page slide.
   return <ErrorBoundary><FadeIn className="route-fade">{element}</FadeIn></ErrorBoundary>;
+}
+
+function IndexRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: "/chat", search }} replace />;
 }
 
 export default function App() {
@@ -44,7 +49,7 @@ export default function App() {
       <Suspense fallback={<LoadingState label="正在打开页面…" />}>
         <Routes>
           <Route element={<AppShell />}>
-            <Route index element={<Navigate to="/chat" replace />} />
+            <Route index element={<IndexRedirect />} />
             {/* /chat 与 /chat/:id 合并成一条可选参数路由：流式结束写 URL 不再重挂载（否则闪一下像刷新）。 */}
             <Route path="chat/:sessionId?" element={page(<ChatPage />)} />
             <Route path="practice" element={page(<PracticePage />)} />

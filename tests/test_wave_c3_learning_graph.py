@@ -229,8 +229,8 @@ def test_concept_extractor_applies_section_quotas_before_relation_calls():
     def handler(messages, tools):
         del tools
         nonlocal concept_idx
-        prompt = messages[0]["content"]
-        if "只扫描当前章节" in prompt:
+        prompt = messages[-1]["content"]
+        if "扫描本节概念" in prompt:
             concept_idx += 1
             idx = concept_idx
             # 5 sections, each emitting 4 core concepts -> 20 total before quota of 12
@@ -247,7 +247,7 @@ def test_concept_extractor_applies_section_quotas_before_relation_calls():
                 "detail_concepts": [],
                 "tags": [],
             }, ensure_ascii=False))
-        if "只判断下面这些已识别概念之间" in prompt:
+        if "分析候选概念间关系" in prompt:
             relation_prompts.append(prompt)
             return LLMResponse(content='{"relationships": []}')
         return LLMResponse(content='{"relationships": []}')

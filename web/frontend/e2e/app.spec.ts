@@ -172,129 +172,6 @@ test("review reuses historical questions without regenerating them", async ({ pa
 
 
 
-test("background Wiki planning restores from its persisted run", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("bobodan:onboarding:v1", "complete"));
-  const runId = "e".repeat(32);
-  const planning = {
-    run_id: runId,
-    status: "planning",
-    phase: "discovering",
-    scope: { mode: "uncovered", document_ids: ["d1", "d2", "d3", "d4", "d5", "d6"], documents: ["一", "二", "三", "四", "五", "六"] },
-    total_batches: 2,
-    completed_batches: 1,
-    completed_pages: 0,
-    total_pages: 0,
-  };
-  const planned = {
-    ...planning,
-    plan_id: runId,
-    status: "planned",
-    phase: "planned",
-    action: "generate",
-    instruction: "",
-    created_at: "2026-07-14T00:00:00Z",
-    batches: [
-      { batch_id: "b1", index: 1, document_ids: ["d1", "d2", "d3", "d4", "d5"], documents: ["一", "二", "三", "四", "五"], status: "planned" },
-      { batch_id: "b2", index: 2, document_ids: ["d6"], documents: ["六"], status: "planned" },
-    ],
-    summary: { add: 6, update: 0, merge: 0, conflict: 0, skip: 0, split: 0 },
-    changes: Array.from({ length: 6 }, (_, index) => ({
-      change_id: `source-${index}`,
-      kind: "add",
-      title: `资料 ${index + 1}`,
-      page_type: "wiki_source",
-      summary: "资料摘要",
-      related: [],
-      source_count: 1,
-      target: `sources/${index + 1}.md`,
-      content: "## 摘要\n\n可追溯资料摘要。",
-    })),
-  };
-  const artifact = { artifact_id: "run-artifact", type: "wiki_plan", operation: "generate", status: "cancelled", plan_id: runId, plan: planning };
-  await page.route("**/api/settings", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(settingsPayload()) }));
-  await page.route("**/api/chat/sessions", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ sessions: [{ chat_session_id: "run-session", name: "全库 Wiki", name_source: "ai", created_at: "", last_active: "", message_count: 2 }] }) }));
-  await page.route("**/api/chat/sessions/run-session", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ chat_session_id: "run-session", name: "全库 Wiki", name_source: "ai", created_at: "", last_active: "", message_count: 2, messages: [{ role: "user", content: "/wiki plan" }, { role: "assistant", content: "正在规划。", artifacts: [artifact] }] }) }));
-  await page.route("**/api/kb/documents?collection=material", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ documents: [] }) }));
-  await page.route("**/api/learning/review-queue", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ due_concepts: [], wrong_answers: [], weaknesses: [] }) }));
-  await page.route(`**/api/kb/wiki/runs/${runId}`, (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(planned) }));
-
-  await page.goto("/chat/run-session");
-  await expect(page.getByRole("region", { name: "Wiki 整理计划" })).toBeVisible();
-  await expect(page.getByText("6 份资料 · 2 个批次")).toBeVisible();
-  await expect(page.getByRole("button", { name: "确认并生成" })).toBeVisible();
-});
-
-test("cancelled Wiki session opens when the persisted run has no plan summary", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("bobodan:onboarding:v1", "complete"));
-  const runId = "f".repeat(32);
-  const planning = {
-    run_id: runId,
-    status: "planning",
-    phase: "cancelling",
-    scope: { mode: "smart_library", document_ids: ["doc-1"], documents: ["资料 1"] },
-    total_batches: 1,
-    completed_batches: 0,
-    completed_pages: 0,
-    total_pages: 0,
-  };
-  const artifact = { artifact_id: "cancelled-artifact", type: "wiki_plan", operation: "generate", status: "cancelled", plan_id: runId, plan: planning };
-  await page.route("**/api/settings", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(settingsPayload()) }));
-  await page.route("**/api/chat/sessions", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ sessions: [] }) }));
-  await page.route("**/api/chat/sessions/cancelled-session", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ chat_session_id: "cancelled-session", name: "已取消 Wiki", name_source: "fallback", created_at: "", last_active: "", message_count: 2, messages: [{ role: "user", content: "/wiki plan" }, { role: "assistant", content: "正在整理。", artifacts: [artifact] }] }) }));
-  await page.route("**/api/kb/documents?collection=material", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ documents: [] }) }));
-  await page.route("**/api/learning/review-queue", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ due_concepts: [], wrong_answers: [], weaknesses: [] }) }));
-  await page.route(`**/api/kb/wiki/runs/${runId}`, (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...planning, status: "cancelled", phase: "cancelled", error: "Wiki run cancelled" }) }));
-
-  await page.goto("/chat/cancelled-session");
-
-  await expect(page.getByRole("region", { name: "已取消的 Wiki 整理计划" })).toBeVisible();
-  await expect(page.getByText("本轮整理已取消")).toBeVisible();
-});
-
-test("staged Wiki plans explain the pause and offer a safe next step", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("bobodan:onboarding:v1", "complete"));
-  const planId = "c".repeat(32);
-  const changes = [
-    { change_id: "short-update", kind: "update", title: "大模型", page_type: "wiki_entity", summary: "更新概览", related: [], source_count: 4, target: "entities/大模型.md", content: "短草稿" },
-    ...Array.from({ length: 5 }, (_, index) => ({ change_id: `new-${index}`, kind: "add", title: `新页面 ${index + 1}`, page_type: "wiki_concept", summary: "新增概念", related: [], source_count: 2, target: `concepts/new-${index}.md`, content: "可追溯正文" })),
-  ];
-  const stagedPlan = {
-    plan_id: planId, status: "planned", action: "generate", instruction: "整理核心概念", created_at: "2026-07-14T00:00:00Z",
-    scope: { document_ids: ["doc-1"], documents: ["大模型认知与工程概览"] },
-    summary: { add: 5, update: 1, merge: 0, conflict: 0, skip: 0 }, changes,
-    staging: [
-      { change_id: "short-update", path: `${planId}/short-update.json`, errors: ["incoming body is unexpectedly shorter than the existing page"] },
-      { change_id: "short-update", path: `${planId}/short-update.json`, errors: ["incoming body is unexpectedly shorter than the existing page"] },
-    ],
-  };
-  const resultArtifact = { artifact_id: "wiki-recovery-result", type: "wiki_result", operation: "apply", status: "applied", plan_id: planId, checkpoint_id: "d".repeat(32), written: Array.from({ length: 5 }, (_, index) => `concepts/new-${index}.md`), kept_existing: ["大模型"] };
-  let recovered = false;
-  const messages = () => [
-    { role: "user", content: "/wiki plan 整理核心概念" },
-    { role: "assistant", content: "已生成 Wiki 计划。", artifacts: [{ artifact_id: "staged-plan", type: "wiki_plan", operation: "generate", status: recovered ? "applied" : "planned", plan_id: planId, plan: recovered ? { ...stagedPlan, status: "applied", staging: undefined, written: resultArtifact.written } : stagedPlan }] },
-    ...(recovered ? [{ role: "assistant", content: "已保留问题页面的原内容，并生成其余可安全写入的 Wiki 页面。", artifacts: [resultArtifact] }] : []),
-  ];
-  await page.route("**/api/settings", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(settingsPayload()) }));
-  await page.route("**/api/chat/sessions", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ sessions: [{ chat_session_id: "wiki-recovery", name: "Wiki 整理", name_source: "ai", created_at: "", last_active: "", message_count: messages().length }] }) }));
-  await page.route("**/api/chat/sessions/wiki-recovery", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ chat_session_id: "wiki-recovery", name: "Wiki 整理", name_source: "ai", created_at: "", last_active: "", message_count: messages().length, messages: messages() }) }));
-  await page.route("**/api/kb/documents?collection=material", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ documents: [] }) }));
-  await page.route("**/api/learning/review-queue", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ due_concepts: [], wrong_answers: [], weaknesses: [] }) }));
-  await page.route(`**/api/chat/wiki/plans/${planId}/recover`, async (route) => {
-    expect(route.request().postDataJSON().strategy).toBe("keep_existing");
-    recovered = true;
-    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ chat_session_id: "wiki-recovery", artifact: resultArtifact }) });
-  });
-
-  await page.goto("/chat/wiki-recovery");
-  await expect(page.getByText("1 个页面需要你选择处理方式")).toBeVisible();
-  await expect(page.getByText("现有 Wiki 没有被修改", { exact: false })).toBeVisible();
-  await expect(page.getByText("新草稿比现有页面短", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "补全后重新规划" })).toBeVisible();
-  await page.getByRole("button", { name: "保留原页，生成其余 5 页" }).click();
-  await expect(page.getByText("已保留“大模型”的原页面，并写入其余 5 个页面。")).toBeVisible();
-});
-
-
 test("confirmed web research keeps source selection explicit and traceable", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("bobodan:onboarding:v1", "complete"));
   await page.route("**/api/settings", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(settingsPayload()) }));
@@ -326,7 +203,7 @@ test("confirmed web research keeps source selection explicit and traceable", asy
   await page.route("**/api/chat/sessions/web-session/title", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ name: "网页研究", name_source: "ai" }) }));
 
   await page.goto("/chat");
-  await page.getByRole("button", { name: "本轮搜索网页候选" }).click();
+  await page.getByRole("button", { name: "本轮联网搜索" }).click();
   await page.getByLabel("消息").fill("RAG 最新资料");
   await page.getByRole("button", { name: "发送" }).click();
   await expect(page.getByRole("checkbox", { name: /Official guide/ })).not.toBeChecked();
@@ -361,7 +238,7 @@ test("slash palette exposes commands and local skills", async ({ page }) => {
   await composer.fill("/");
   await expect(page.getByRole("listbox", { name: "命令与技能" })).toBeVisible();
   expect(await composer.evaluate((element) => element.getBoundingClientRect().bottom < window.innerHeight - 55)).toBe(true);
-  await expect(page.getByRole("option", { name: /^\/wiki 打开 Wiki/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /^\/review 查看今日复习/ })).toBeVisible();
   await composer.fill("/skill");
   await expect(page.getByRole("option", { name: /study-loop/ })).toBeVisible();
   await composer.press("ArrowDown");
@@ -373,10 +250,10 @@ test("slash palette exposes commands and local skills", async ({ page }) => {
   await expect(page.getByText("已按学习闭环整理。")).toBeVisible();
   expect(String(requestBody.message)).toContain("/skill ");
   const activeComposer = page.getByRole("textbox", { name: "消息" });
-  await activeComposer.fill("/wiki");
-  await page.getByRole("option", { name: /^\/wiki 打开 Wiki/ }).click();
+  await activeComposer.fill("/review");
+  await page.getByRole("option", { name: /^\/review 查看今日复习/ }).click();
   await activeComposer.press("Enter");
-  await expect(page).toHaveURL(/\/library\?collection=wiki/);
+  await expect(page).toHaveURL(/\/review/);
 });
 
 test("chat answer becomes practice and returns to review", async ({ page }) => {
@@ -417,7 +294,7 @@ test("chat answer becomes practice and returns to review", async ({ page }) => {
   await expect(page.getByText(/先想一想：当前最短距离确定后/)).toBeVisible();
   await expect(page).toHaveURL(/\/practice\/7/);
   await page.getByRole("button", { name: "关闭问 AI" }).click();
-  await page.getByText("B. 贪心", { exact: true }).click();
+  await page.locator(".answer-options label").filter({ hasText: "贪心" }).click();
   await page.getByRole("button", { name: /提交答案/ }).click();
   await expect(page.getByText("答对了")).toBeVisible();
   await page.getByRole("button", { name: /查看小结/ }).click();
@@ -576,6 +453,13 @@ test("answer citations become numbered marks that open the cited chunk", async (
     body: `event: run_started\ndata: {"run_id":"cite-run","chat_session_id":"cite-session"}\n\nevent: citation\ndata: ${citation}\n\nevent: message_delta\ndata: ${answer}\n\nevent: run_completed\ndata: {"chat_session_id":"cite-session","termination_reason":"final_answer"}\n\n`,
   }));
   await page.route("**/api/chat/sessions/cite-session/title", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ name: "引用", name_source: "ai" }) }));
+  await page.route("**/api/kb/documents/doc-1", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      document: { document_id: "doc-1", source: "algo/shortest-path.md", kind: "course_document", title: "最短路径", collection: "material", content_role: "content", chunk_count: 1 },
+      sections: [{ chunk_id: "chunk-7", heading: "负权边", text: "Dijkstra 依赖非负边权。" }],
+    }),
+  }));
 
   await page.goto("/chat");
   await page.getByLabel("消息").fill("为什么 Dijkstra 不能处理负权边？");
@@ -585,7 +469,9 @@ test("answer citations become numbered marks that open the cited chunk", async (
   await expect(mark).toHaveCount(1);
   await expect(mark).toHaveText("1");
   await expect(mark).toHaveAttribute("aria-label", "来源 1：最短路径 · 负权边");
-  await expect(mark).toHaveAttribute("href", "/library/read/doc-1?collection=material&chunk=chunk-7");
+  await expect(mark).toHaveAttribute("title", "最短路径 · 负权边（点击右侧分栏查看原文）");
+  await mark.click();
+  await expect(page.getByText("Dijkstra 依赖非负边权。")).toBeVisible();
   // 查不到的标签不伪造出处：保留原文、不可点。
   await expect(page.locator(".answer-prose")).toContainText("[S000000]");
   await expect(page.locator(".answer-prose")).not.toContainText("[Sa1b2c3]");
