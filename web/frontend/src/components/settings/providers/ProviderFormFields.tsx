@@ -1,15 +1,18 @@
 import { RefreshCw } from "lucide-react";
 
+import { formatContextWindow } from "../../../lib/providerIcons";
 import type { ModelKind, ProviderModel } from "../../../types";
+import { ProviderIcon } from "../../ProviderIcon";
 import { classifyModelKind, modelKindLabel, nextModelKind, resolveModelKind } from "./modelKind";
 import type { ProviderForm } from "./providerForm";
 
 /** 供应商编辑字段（2026-10-17 S3）：名称/地址/密钥/模型列表（带能力标签防呆）。 */
-export function ProviderFormFields({ form, setForm, working, keyless, onFetchModels, modelInput, setModelInput, onAddModel, onRemoveModel }: {
+export function ProviderFormFields({ form, setForm, working, keyless, providerKey, onFetchModels, modelInput, setModelInput, onAddModel, onRemoveModel }: {
   form: ProviderForm;
   setForm: (next: ProviderForm) => void;
   working: boolean;
   keyless: boolean;
+  providerKey?: string;
   onFetchModels: () => void;
   modelInput: { id: string; name: string; kind?: ModelKind };
   setModelInput: (next: { id: string; name: string; kind?: ModelKind }) => void;
@@ -31,6 +34,7 @@ export function ProviderFormFields({ form, setForm, working, keyless, onFetchMod
   }
 
   const pendingKind = modelInput.kind || classifyModelKind(modelInput.id);
+  const iconProvider = providerKey || form.name;
 
   return <>
     <label className="settings-field"><span>名称</span><input value={form.name} maxLength={80} disabled={working} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
@@ -45,10 +49,15 @@ export function ProviderFormFields({ form, setForm, working, keyless, onFetchMod
     <div className="settings-model-list">
       {form.models.map((model: ProviderModel) => {
         const kind = resolveModelKind(model);
+        const ctx = formatContextWindow(model.context_window);
         return (
           <div className="settings-model-row" key={model.id}>
-            <span><strong>{model.name || model.id}</strong><small>{model.id}</small></span>
+            <div className="settings-model-identity">
+              <ProviderIcon provider={iconProvider} modelId={model.id} size={14} className="providers-item-icon" />
+              <span><strong>{model.name || model.id}</strong><small>{model.id}</small></span>
+            </div>
             <div className="settings-model-actions">
+              {ctx && <span className="providers-model-ctx">{ctx}</span>}
               <button
                 type="button"
                 className="model-kind-pill"

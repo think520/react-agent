@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -7,11 +7,14 @@ export interface DropdownOption {
   label: string;
   disabled?: boolean;
   hint?: string;
+  icon?: ReactNode;
+  meta?: string;
 }
 
 export interface DropdownGroup {
   label: string;
   options: DropdownOption[];
+  icon?: ReactNode;
 }
 
 /** 主题化下拉：替代原生 select，面板跟随暖纸色设计语言。 */
@@ -59,11 +62,15 @@ export function DropdownSelect({
     return list;
   }, [includeDefault, defaultLabel, groups, options]);
 
+  const currentOption = useMemo(() => {
+    if (includeDefault && value === "default") return undefined;
+    return flatOptions.find((option) => option.value === value);
+  }, [value, flatOptions, includeDefault]);
+
   const currentLabel = useMemo(() => {
     if (includeDefault && value === "default") return defaultLabel;
-    const found = flatOptions.find((option) => option.value === value);
-    return found?.label || placeholder;
-  }, [value, flatOptions, includeDefault, defaultLabel, placeholder]);
+    return currentOption?.label || placeholder;
+  }, [value, currentOption, includeDefault, defaultLabel, placeholder]);
 
   function toggle() {
     if (disabled) return;
@@ -149,7 +156,10 @@ export function DropdownSelect({
       {includeDefault && <button type="button" role="option" aria-selected={value === "default"} className={`dropdown-item ${value === "default" ? "selected" : ""} ${activeIndex === 0 ? "active" : ""}`} onClick={() => select("default")} onMouseEnter={() => setActiveIndex(0)}><span>{defaultLabel}</span>{value === "default" && <Check size={14} />}</button>}
       {groups ? groups.map((group) => (
         <div className="dropdown-group" key={group.label}>
-          <div className="dropdown-group-label">{group.label}</div>
+          <div className="dropdown-group-label">
+            {group.icon && <span className="dropdown-icon">{group.icon}</span>}
+            <span>{group.label}</span>
+          </div>
           {group.options.map((option) => {
             const flatIndex = flatOptions.findIndex((item) => item.value === option.value);
             return (
@@ -158,8 +168,12 @@ export function DropdownSelect({
                 disabled={option.disabled}
                 onClick={() => !option.disabled && select(option.value)}
                 onMouseEnter={() => setActiveIndex(flatIndex)}>
-                <span>{option.label}</span>
+                <span className="dropdown-item-main">
+                  {option.icon && <span className="dropdown-icon">{option.icon}</span>}
+                  <span className="dropdown-item-label">{option.label}</span>
+                </span>
                 {option.hint && <small>{option.hint}</small>}
+                {option.meta && <span className="dropdown-meta">{option.meta}</span>}
                 {option.value === value && <Check size={14} />}
               </button>
             );
@@ -175,8 +189,12 @@ export function DropdownSelect({
                 disabled={option.disabled}
                 onClick={() => !option.disabled && select(option.value)}
                 onMouseEnter={() => setActiveIndex(flatIndex)}>
-                <span>{option.label}</span>
+                <span className="dropdown-item-main">
+                  {option.icon && <span className="dropdown-icon">{option.icon}</span>}
+                  <span className="dropdown-item-label">{option.label}</span>
+                </span>
                 {option.hint && <small>{option.hint}</small>}
+                {option.meta && <span className="dropdown-meta">{option.meta}</span>}
                 {option.value === value && <Check size={14} />}
               </button>
             );
@@ -192,6 +210,7 @@ export function DropdownSelect({
       <button ref={buttonRef} type="button" className={`dropdown-trigger ${triggerClassName}`}
         onClick={toggle} onKeyDown={onKeyDown} disabled={disabled}
         aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} title={ariaLabel}>
+        {currentOption?.icon && <span className="dropdown-icon">{currentOption.icon}</span>}
         <span className="dropdown-trigger-label">{currentLabel}</span>
         <ChevronDown size={12} className="dropdown-chevron" />
       </button>

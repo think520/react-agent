@@ -347,6 +347,7 @@ export interface ProviderModel {
   name: string;
   kind?: ModelKind;
   supports_vision?: boolean;
+  context_window?: number | null;
 }
 
 export interface ProviderSummary {

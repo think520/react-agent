@@ -33,15 +33,39 @@ SUMMARIZER_PROMPT = "\n".join([
 ])
 
 
-def resolve_context_window(config: dict | None) -> int:
-    """Compaction window for a run: explicit config, else the safe default."""
+def resolve_context_window(
+    config: dict | None,
+    *,
+    model: str | None = None,
+    provider_name: str | None = None,
+    catalog: dict | None = None,
+) -> int:
+    """Compaction window for a run: explicit integer config, else active model's limit, else safe default."""
     agent_config = (config or {}).get("agent") or {}
     raw = agent_config.get("context_window")
-    try:
-        window = int(raw)
-    except (TypeError, ValueError):
-        return DEFAULT_CONTEXT_WINDOW
-    return window if window > 0 else DEFAULT_CONTEXT_WINDOW
+    if raw is not None and not (isinstance(raw, str) and raw.strip().lower() in ("", "auto")):
+        try:
+            window = int(raw)
+            if window > 0:
+                return window
+        except (TypeError, ValueError):
+            pass
+
+    if model or provider_name:
+        try:
+            from providers.catalog import resolve_model_context_window
+
+            inferred = resolve_model_context_window(
+                model or "",
+                provider_name=provider_name or "",
+                catalog=catalog,
+            )
+            if inferred is not None and inferred > 0:
+                return inferred
+        except Exception:
+            pass
+
+    return DEFAULT_CONTEXT_WINDOW
 
 def estimate_messages_tokens(messages: Sequence[dict]) -> int:
     total = 0

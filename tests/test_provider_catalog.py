@@ -395,17 +395,20 @@ def test_fetch_models_unauthorized(monkeypatch, tmp_path):
 
 def test_builtin_presets_cover_cloud_and_local_providers():
     presets = catalog.BUILTIN_PRESETS
-    assert len(presets) >= 15
+    assert len(presets) == 26
     for name in (
-        "deepseek", "minimax", "openai", "dashscope", "siliconflow", "openrouter",
-        "kimi", "zhipu", "gemini", "xai", "mistral", "groq", "together", "nvidia",
-        "ollama", "lmstudio", "vllm",
+        "deepseek", "minimax", "openai", "anthropic", "gemini", "dashscope", "zhipu",
+        "kimi", "kimi-coding", "volcengine", "mimo", "siliconflow", "openrouter", "xai",
+        "fireworks", "mistral", "groq", "together", "nvidia", "stepfun", "hunyuan",
+        "baichuan", "modelscope", "ollama", "lmstudio", "vllm",
     ):
         assert name in presets, name
     for name, preset in presets.items():
         assert preset["base_url"], name
         assert preset["provider_name"], name
         assert isinstance(preset.get("models"), list), name
+        for model in preset["models"]:
+            assert isinstance(model.get("context_window"), int) and model["context_window"] > 0, (name, model)
 
 
 def test_builtin_presets_declare_openhanako_auth_types():
@@ -449,9 +452,14 @@ def test_provider_presets_endpoint_exposes_auth_metadata(monkeypatch, tmp_path):
     by_name = {item["name"]: item for item in payload["presets"]}
     assert by_name["ollama"]["keyless"] is True
     assert by_name["ollama"]["auth_type"] == "none"
-    assert by_name["kimi"]["model_default"] == "moonshot-v1-8k"
+    assert by_name["kimi"]["model_default"] == "kimi-k2.6"
+    assert by_name["deepseek"]["model_default"] == "deepseek-v4-flash"
+    assert by_name["anthropic"]["model_default"] == "claude-sonnet-5"
+    assert by_name["kimi-coding"]["model_default"] == "k3"
     assert by_name["siliconflow"]["supports_embedding"] is True
     assert by_name["deepseek"]["supports_embedding"] is False
+    ds_models = {m["id"]: m for m in by_name["deepseek"]["models"]}
+    assert ds_models["deepseek-v4-flash"]["context_window"] == 1_000_000
 
 
 def test_classify_model_kind_covers_chat_embedding_and_rerank():
@@ -624,3 +632,80 @@ def test_saved_custom_key_survives_mode_switches_until_cleared(monkeypatch, tmp_
     }, clear_api_key=True)
     assert cleared["api_key"] == ""
     assert "saved_custom" not in cleared
+
+
+def test_infer_2026_context_windows_and_vision():
+    assert catalog.infer_model_context_window("qwen-long") == 10_000_000
+    assert catalog.infer_model_context_window("grok-4.20-reasoning") == 2_000_000
+    assert catalog.infer_model_context_window("gpt-5.6") == 1_050_000
+    assert catalog.infer_model_context_window("openai/gpt-5.6-sol") == 1_050_000
+    assert catalog.infer_model_context_window("gemini-3.1-pro-preview") == 1_048_576
+    assert catalog.infer_model_context_window("k3") == 1_048_576
+    assert catalog.infer_model_context_window("k3-256k") == 262_144
+    assert catalog.infer_model_context_window("mimo-v2.5-pro") == 1_048_576
+    assert catalog.infer_model_context_window("mimo-v2-flash") == 262_144
+    assert catalog.infer_model_context_window("gpt-4.1") == 1_047_576
+    assert catalog.infer_model_context_window("deepseek-v4-flash") == 1_000_000
+    assert catalog.infer_model_context_window("claude-sonnet-5") == 1_000_000
+    assert catalog.infer_model_context_window("claude-opus-5") == 1_000_000
+    assert catalog.infer_model_context_window("claude-opus-4-7") == 1_000_000
+    assert catalog.infer_model_context_window("claude-sonnet-4-6") == 200_000
+    assert catalog.infer_model_context_window("qwen3.6-plus") == 1_000_000
+    assert catalog.infer_model_context_window("qwen3.6-flash") == 131_072
+    assert catalog.infer_model_context_window("glm-5.2") == 1_000_000
+    assert catalog.infer_model_context_window("glm-5-turbo") == 205_000
+    assert catalog.infer_model_context_window("glm-5.1") == 200_000
+    assert catalog.infer_model_context_window("MiniMax-M3") == 500_000
+    assert catalog.infer_model_context_window("MiniMax-M2.7") == 204_800
+    assert catalog.infer_model_context_window("gpt-5.4-mini") == 400_000
+    assert catalog.infer_model_context_window("gpt-5.4") == 272_000
+    assert catalog.infer_model_context_window("kimi-k2.6") == 262_144
+    assert catalog.infer_model_context_window("kimi-k2") == 131_072
+    assert catalog.infer_model_context_window("doubao-seed-2-0-pro-260215") == 262_144
+    assert catalog.infer_model_context_window("doubao-seed-2-0-mini-260215") == 131_072
+    assert catalog.infer_model_context_window("deepseek-ai/DeepSeek-V3.2") == 163_840
+    assert catalog.infer_model_context_window("deepseek-ai/DeepSeek-R1-0528") == 160_000
+    assert catalog.infer_model_context_window("step-2-mini") == 32_768
+    assert catalog.infer_model_context_window("hunyuan-t1-latest") == 65_536
+    assert catalog.infer_model_context_window("Baichuan4-Turbo") == 32_768
+
+    for vision_model in (
+        "deepseek-v4-flash-vision-exp",
+        "MiniMax-M3",
+        "qwen3.5-plus",
+        "qwen3.6-plus",
+        "glm-5v-turbo",
+        "kimi-k2.6",
+        "doubao-seed-2-0-pro-260215",
+        "mimo-v2.5",
+        "mimo-v2-omni",
+        "grok-4.20-reasoning",
+    ):
+        assert catalog.classify_model_vision(vision_model) is True, vision_model
+
+
+def test_list_providers_enriches_context_window_for_user_models(monkeypatch, tmp_path):
+    monkeypatch.setenv("BOBODAN_HOME", str(tmp_path / "home"))
+    catalog.upsert_provider("openai", {
+        "preset": "openai",
+        "api_key": "sk-test",
+        "model_default": "gpt-5.6",
+        "models": [
+            {"id": "gpt-5.6", "name": "GPT-5.6"},
+            {"id": "grok-4.20-reasoning", "name": "Grok 4.20"},
+            {"id": "custom-cw-model", "name": "Custom CW", "context_window": 99_999},
+        ],
+    })
+    config = ProviderFactory.load_config(_write_config(tmp_path, "llm:\n  default_provider: openai\n"))
+    result = AgentService.list_providers(config)
+    entry = next(item for item in result["providers"] if item["name"] == "openai")
+    by_id = {m["id"]: m for m in entry["models"]}
+    assert by_id["gpt-5.6"]["context_window"] == 1_050_000
+    assert by_id["grok-4.20-reasoning"]["context_window"] == 2_000_000
+    assert by_id["custom-cw-model"]["context_window"] == 99_999
+
+
+def test_zhipu_api_key_fallback_env(monkeypatch):
+    monkeypatch.delenv("ZHIPUAI_API_KEY", raising=False)
+    monkeypatch.setenv("ZHIPU_API_KEY", "sk-zhipu-alt")
+    assert catalog.resolve_api_key({"api_key": "", "api_key_env": "ZHIPUAI_API_KEY"}) == "sk-zhipu-alt"

@@ -42,9 +42,10 @@ agent:
   temperature: 0.7
   max_retries: 3
   timeout: 300
-  # P0-8: token window used to decide when older turns get compacted. Without
-  # it the compaction path never ran and long sessions hit the provider limit.
-  context_window: 32000
+  # P0-8: token window used to decide when older turns get compacted.
+  # "auto" resolves from the active model's native context limit (e.g., DeepSeek V4/Flash 1M,
+  # Claude 200k, DeepSeek V3 / Qwen / GLM 128k). Set an explicit integer to cap manually.
+  context_window: auto
 
 web:
   # P0-1: how long a dropped SSE client has to come back before its run is

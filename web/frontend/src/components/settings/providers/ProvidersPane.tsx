@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Cpu, Plus, Trash2 } from "lucide-react";
+import { Check, Plus, Trash2 } from "lucide-react";
 
 import { api } from "../../../lib/api";
+import { formatContextWindow } from "../../../lib/providerIcons";
 import { formatProviderCapability } from "../../../lib/retrievalStatus";
 import type { ModelKind, ProviderPreset, ProviderSummary } from "../../../types";
 import { ConfirmDialog } from "../../../ui/Modal";
+import { ProviderIcon } from "../../ProviderIcon";
 import { ProviderFormFields } from "./ProviderFormFields";
 import { classifyModelKind, resolveModelKind } from "./modelKind";
 import { formFromPreset, formFromProvider, type ProviderForm } from "./providerForm";
@@ -274,7 +276,7 @@ export function ProvidersPane({
         })}
       >
         <span className="providers-dot" data-ready={provider.configured} />
-        <Cpu size={15} />
+        <ProviderIcon provider={provider.preset || provider.name} size={15} className="providers-item-icon" />
         <span className="providers-name">{provider.name}</span>
         <small>{provider.models?.length || 0}</small>
       </button>
@@ -297,7 +299,7 @@ export function ProvidersPane({
         {presets.filter((preset) => !providers.some((item) => item.name === preset.name)).map((preset) => (
           <button key={preset.name} type="button" className="providers-item dim" disabled={working} title={(preset.note || preset.name) + " · " + preset.base_url} onClick={() => startAdd(preset)}>
             <span className="providers-dot" />
-            <Plus size={14} />
+            <ProviderIcon provider={preset.name} size={14} className="providers-item-icon" />
             <span className="providers-name">{preset.name}</span>
             <small>{preset.auth_type === "none" ? "本地" : ""}</small>
           </button>
@@ -309,13 +311,14 @@ export function ProvidersPane({
       {notice && <div className="settings-notice"><Check size={14} />{notice}</div>}
       {editing ? <>
         <div className="providers-detail-head"><strong>{editingName ? "编辑 " + editingName : "添加供应商"}</strong></div>
-        <ProviderFormFields form={editing} setForm={setEditing} working={working} keyless={editingKeyless} onFetchModels={() => void fetchModels()} modelInput={modelInput} setModelInput={setModelInput} onAddModel={addModel} onRemoveModel={(id) => setEditing({ ...editing, models: editing.models.filter((item) => item.id !== id), model_default: editing.model_default === id ? "" : editing.model_default })} />
+        <ProviderFormFields form={editing} setForm={setEditing} working={working} keyless={editingKeyless} providerKey={editingPreset?.name || editingName || editing.name} onFetchModels={() => void fetchModels()} modelInput={modelInput} setModelInput={setModelInput} onAddModel={addModel} onRemoveModel={(id) => setEditing({ ...editing, models: editing.models.filter((item) => item.id !== id), model_default: editing.model_default === id ? "" : editing.model_default })} />
         <div className="providers-detail-actions">
           <button className="quiet-button" type="button" disabled={working} onClick={cancelEdit}>取消</button>
           <button className="primary-button" type="button" disabled={working || !editing.name.trim() || !editing.base_url.trim()} onClick={() => void saveProvider()}>保存</button>
         </div>
       </> : current ? <>
         <div className="providers-detail-head">
+          <ProviderIcon provider={current.preset || current.name} size={18} className="providers-item-icon" />
           <strong>{current.name}</strong>
           {current.is_default && <i>默认</i>}
           {currentCapability && (
@@ -335,6 +338,20 @@ export function ProvidersPane({
         </div>
         {currentCapability && (
           <p className="settings-model-hint">{currentCapability.note}</p>
+        )}
+        {current.models && current.models.length > 0 && (
+          <div className="providers-detail-models">
+            {current.models.map((model) => {
+              const ctx = formatContextWindow(model.context_window);
+              return (
+                <div className="providers-detail-model-row" key={model.id}>
+                  <ProviderIcon provider={current.preset || current.name} modelId={model.id} size={14} className="providers-item-icon" />
+                  <span className="providers-detail-model-name">{model.name || model.id}</span>
+                  {ctx && <span className="providers-model-ctx">{ctx}</span>}
+                </div>
+              );
+            })}
+          </div>
         )}
         <div className="providers-detail-actions">
           <button className="quiet-button" type="button" disabled={!current.configured || working} onClick={() => void testProvider(current)}>测试连接</button>

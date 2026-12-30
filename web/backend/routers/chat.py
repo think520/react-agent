@@ -1727,7 +1727,11 @@ def create_run(body: ChatRunRequest, request: Request) -> StreamingResponse:
                 kb_seed=kb_seed,
                 response_guard=response_guard,
                 memory_injector=memory_injector,
-                context_window=resolve_context_window(config),
+                context_window=resolve_context_window(
+                    config,
+                    model=getattr(provider, "model", None),
+                    provider_name=getattr(provider, "name", None),
+                ),
                 # W1 E11 / D4：探索预算可由配置覆盖（«agent.exploration_budget»）；
                 # 没配就是 None，AgentLoop 用自己的默认（max_iterations − 结算期）。
                 exploration_budget=resolve_exploration_budget(config),

@@ -27,7 +27,7 @@ const secondProvider: ProviderSummary = {
   configured: true,
   base_url: "https://api.deepseek.com/v1",
   model: "deepseek-chat",
-  models: [{ id: "deepseek-chat", name: "DeepSeek Chat" }],
+  models: [{ id: "deepseek-chat", name: "DeepSeek Chat", context_window: 128_000 }],
   supports_embedding: false,
   embedding_note: "DeepSeek 仅用于对话生成。",
 };
@@ -93,6 +93,7 @@ describe("ProvidersPane model discovery & UX protections", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
       expect(screen.getByText("仅对话")).toBeTruthy();
+      expect(screen.getByText("128K")).toBeTruthy();
     } finally {
       window.removeEventListener("keydown", outerKeyListener);
     }

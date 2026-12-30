@@ -47,6 +47,7 @@ Bobodan（波波蛋）以 Apache-2.0 发布（见根目录 `LICENSE`）。本项
 | LXGW WenKai（霞鹜文楷 Regular + Bold） | `web/frontend/public/assets/fonts/lxgw-wenkai/` | SIL OFL 1.1（附 `OFL.txt`，默认开源阅读字体） |
 | Noto Serif SC（思源宋体） | `web/frontend/public/assets/fonts/noto-serif-sc/` | SIL OFL 1.1（附 `OFL.txt`） |
 | Bobodan 品牌形象（三花猫插画、Logo） | `docs/assets/brand/`、前端资源 | 本项目原创资产 |
+| `@lobehub/icons`（单色供应商 SVG 路径） | 前端供应商图标组件 | MIT |
 
 > 合规记录（Wave C2）：无再分发授权的商业字体仓耳今楷（`kami-reading/`）已彻底移除；安装包仅包含 SIL OFL 1.1 开源字体（霞鹜文楷 + 思源宋体 + Luo），并支持用户在本机 `~/.bobodan/fonts/` 自行导入合规字体。
 

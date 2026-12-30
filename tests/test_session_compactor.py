@@ -104,3 +104,46 @@ def test_project_context_does_not_mutate_input():
 def test_estimate_messages_tokens_sums_content():
     messages = [{"role": "user", "content": "abcd"}, {"role": "assistant", "content": "efgh"}]
     assert estimate_messages_tokens(messages) == 2
+
+
+def test_resolve_context_window_follows_model_limits():
+    from core.session_compactor import DEFAULT_CONTEXT_WINDOW, resolve_context_window
+
+    auto_cfg = {"agent": {"context_window": "auto"}}
+    # DeepSeek V4 / Flash / Pro -> 1M context window
+    assert resolve_context_window(auto_cfg, model="deepseek-v4-flash", provider_name="deepseek") == 1_000_000
+    assert resolve_context_window(auto_cfg, model="deepseek-flash", provider_name="deepseek") == 1_000_000
+    assert resolve_context_window(auto_cfg, model="deepseek-v4-pro", provider_name="deepseek") == 1_000_000
+    # DeepSeek V3 / Chat / R1 -> 128k
+    assert resolve_context_window(auto_cfg, model="deepseek-chat", provider_name="deepseek") == 128_000
+    # Other major 2026 families & local models
+    assert resolve_context_window(auto_cfg, model="claude-sonnet-5", provider_name="anthropic") == 1_000_000
+    assert resolve_context_window(auto_cfg, model="claude-sonnet-4-5", provider_name="anthropic") == 200_000
+    assert resolve_context_window(auto_cfg, model="gpt-5.6", provider_name="openai") == 1_050_000
+    assert resolve_context_window(auto_cfg, model="grok-4.20-reasoning", provider_name="xai") == 2_000_000
+    assert resolve_context_window(auto_cfg, model="qwen3.6-plus", provider_name="dashscope") == 1_000_000
+    assert resolve_context_window(auto_cfg, model="glm-5.2", provider_name="zhipu") == 1_000_000
+    assert resolve_context_window(auto_cfg, model="MiniMax-M3", provider_name="minimax") == 500_000
+    assert resolve_context_window(auto_cfg, model="MiniMax-M2.7", provider_name="minimax") == 204_800
+    assert resolve_context_window(auto_cfg, model="k3", provider_name="kimi-coding") == 1_048_576
+    assert resolve_context_window(auto_cfg, model="k3-256k", provider_name="kimi-coding") == 262_144
+    assert resolve_context_window(auto_cfg, model="mimo-v2.5-pro", provider_name="mimo") == 1_048_576
+    assert resolve_context_window(auto_cfg, model="doubao-seed-2-0-pro-260215", provider_name="volcengine") == 262_144
+    assert resolve_context_window(auto_cfg, model="qwen-plus", provider_name="dashscope") == 131_072
+    assert resolve_context_window(auto_cfg, model="my-local-model", provider_name="ollama") == 32_000
+    # Unknown cloud model falls back to safe default
+    assert resolve_context_window(auto_cfg, model="custom-unknown", provider_name="custom") == DEFAULT_CONTEXT_WINDOW
+    # Explicit per-model catalog metadata overrides heuristic
+    custom_catalog = {
+        "providers": {
+            "deepseek": {
+                "models": [{"id": "deepseek-chat", "context_window": 1_000_000}],
+            }
+        }
+    }
+    assert (
+        resolve_context_window(auto_cfg, model="deepseek-chat", provider_name="deepseek", catalog=custom_catalog)
+        == 1_000_000
+    )
+    # Explicit integer in config.yaml still acts as a manual cap
+    assert resolve_context_window({"agent": {"context_window": 48000}}, model="deepseek-v4-flash") == 48000

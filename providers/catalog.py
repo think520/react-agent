@@ -413,6 +413,15 @@ _VISION_POSITIVE_PATTERNS = (
     "internvl",
     "qvq",
     "kimi-k2.5",
+    "kimi-k2.6",
+    "deepseek-v4-flash-vision",
+    "minimax-m3",
+    "qwen3.5",
+    "qwen3.6",
+    "glm-5v",
+    "doubao-seed",
+    "mimo-v2.5",
+    "mimo-v2-omni",
     "step-1v",
     "llama-4",
 )
@@ -490,6 +499,176 @@ def resolve_model_supports_vision(
     return classify_model_vision(target_model, provider_name=provider_name, preset=preset)
 
 
+_MODEL_CONTEXT_WINDOW_RULES: tuple[tuple[tuple[str, ...], int], ...] = (
+    # Most-specific rules first so longer/newer ids are never shadowed by shorter family prefixes.
+    (("qwen-long",), 10_000_000),
+    (("grok-4.20",), 2_000_000),
+    (("gpt-5.6",), 1_050_000),
+    (("gemini-3", "gemini-2.5", "gemini-2.0", "mimo-v2.5", "mimo-v2-pro"), 1_048_576),
+    (("gpt-4.1",), 1_047_576),
+    (
+        (
+            "deepseek-v4",
+            "deepseek-flash",
+            "deepseek-pro",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-fable-5",
+            "claude-mythos-5",
+            "claude-opus-4-7",
+            "qwen3.6-plus",
+            "qwen3.6-max",
+            "qwen3.5-plus",
+            "qwen3.5-max",
+            "qwen3-coder",
+            "qwen-coder",
+            "qwen-flash",
+            "glm-5.2",
+            "glm-4-long",
+            "minimax-m1",
+            "minimax-text-01",
+            "llama-4",
+        ),
+        1_000_000,
+    ),
+    (("minimax-m3",), 500_000),
+    (("gpt-5.4-mini", "gpt-5.4-nano"), 400_000),
+    (("gpt-5.5", "gpt-5.4"), 272_000),
+    (
+        (
+            "kimi-k2.6",
+            "kimi-k2.5",
+            "kimi-for-coding",
+            "k3-256k",
+            "qwen3-max",
+            "doubao-seed-2-0-pro",
+            "doubao-pro-256k",
+            "mimo-v2-omni",
+            "mimo-v2-flash",
+        ),
+        262_144,
+    ),
+    (("codestral-25", "codestral-latest", "devstral-small-latest", "mistral-large-latest"), 256_000),
+    (("glm-5-turbo",), 205_000),
+    (("minimax-m2",), 204_800),
+    (("glm-5.1", "glm-5", "glm-5v", "glm-4.7", "claude-"), 200_000),
+    (("deepseek-v3.2", "deepseek-v3-0324"), 163_840),
+    (("deepseek-r1-0528",), 160_000),
+    (
+        (
+            "qwen3.6-flash",
+            "qwen3.5-flash",
+            "qwen3-plus",
+            "qwen3-mini",
+            "qwen-plus",
+            "qwen-turbo",
+            "kimi-k2",
+            "doubao-seed-2-0-mini",
+            "doubao-seed-1-6",
+            "doubao-pro-128k",
+            "grok-3",
+            "grok-2",
+            "glm-4-plus",
+            "glm-4-flash",
+            "llama-3",
+            "gpt-oss-120b",
+        ),
+        131_072,
+    ),
+    (
+        (
+            "deepseek-chat",
+            "deepseek-reasoner",
+            "deepseek-v3",
+            "deepseek-coder",
+            "gpt-4o",
+            "gpt-4-turbo",
+            "moonshot-v1-128k",
+        ),
+        128_000,
+    ),
+    (("deepseek-r1", "hunyuan-t1"), 65_536),
+    (("moonshot-v1-32k", "doubao-pro-32k", "step-2-mini", "step-1v-32k", "hunyuan-turbo", "baichuan4"), 32_768),
+    (("moonshot-v1-8k",), 8_192),
+    # Broad fallbacks for older/unlisted family variants
+    (("gemini-", "gpt-5"), 1_000_000),
+    (("qwen3", "qwen2.5", "qwen-max"), 131_072),
+    (("glm-4",), 128_000),
+)
+
+
+def infer_model_context_window(
+    model_id: str,
+    *,
+    provider_name: str = "",
+) -> int | None:
+    """Infer a chat model's native context window (tokens) from its model id / provider."""
+    lower = (model_id or "").strip().lower()
+    if lower:
+        # Exact/bare Kimi K3 (not k3-256k) -> 1M context window.
+        if re.search(r"(?:^|/)k3$", lower):
+            return 1_048_576
+        for tokens, window in _MODEL_CONTEXT_WINDOW_RULES:
+            if any(tok in lower for tok in tokens):
+                return window
+        if re.search(r"(?:^|/)o[134](?:-mini|-pro)?(?:$|[^a-z0-9])", lower):
+            return 200_000
+    prov = (provider_name or "").strip().lower()
+    if prov in {"ollama", "lmstudio", "vllm"}:
+        return 32_000
+    return None
+
+
+def resolve_model_context_window(
+    model_id: str,
+    *,
+    provider_name: str = "",
+    catalog: dict[str, Any] | None = None,
+    provider_cfg: dict[str, Any] | None = None,
+) -> int | None:
+    """Resolve context_window using explicit model/provider metadata first, then model heuristics."""
+    cfg = provider_cfg if isinstance(provider_cfg, dict) else None
+    if cfg is None and provider_name:
+        cat = catalog
+        if cat is None:
+            try:
+                cat = load_catalog()
+            except Exception:
+                cat = None
+        if isinstance(cat, dict):
+            providers_map = cat.get("providers")
+            if isinstance(providers_map, dict):
+                entry = providers_map.get(provider_name)
+                if isinstance(entry, dict):
+                    cfg = entry
+
+    target_model = (
+        model_id
+        or (cfg.get("model_default") if isinstance(cfg, dict) else "")
+        or (cfg.get("model") if isinstance(cfg, dict) else "")
+        or ""
+    ).strip()
+
+    if isinstance(cfg, dict):
+        for item in cfg.get("models") or []:
+            if isinstance(item, dict) and str(item.get("id") or "").strip() == target_model:
+                raw_cw = item.get("context_window")
+                try:
+                    if raw_cw is not None and int(raw_cw) > 0:
+                        return int(raw_cw)
+                except (TypeError, ValueError):
+                    pass
+                break
+        raw_prov_cw = cfg.get("context_window")
+        try:
+            if raw_prov_cw is not None and int(raw_prov_cw) > 0:
+                return int(raw_prov_cw)
+        except (TypeError, ValueError):
+            pass
+
+    return infer_model_context_window(target_model, provider_name=provider_name)
+
+
 _API_ENDPOINT_SUFFIXES = (
     "/chat/completions",
     "/embeddings",
@@ -559,8 +738,19 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "deepseek",
         "base_url": "https://api.deepseek.com/v1",
         "api_key_env": "DEEPSEEK_API_KEY",
-        "model_default": "deepseek-chat",
-        "models": [{"id": "deepseek-chat", "name": "DeepSeek Chat"}, {"id": "deepseek-reasoner", "name": "DeepSeek Reasoner"}],
+        "model_default": "deepseek-v4-flash",
+        "models": [
+            {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash", "context_window": 1_000_000},
+            {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "context_window": 1_000_000},
+            {
+                "id": "deepseek-v4-flash-vision-exp",
+                "name": "DeepSeek V4 Flash Vision",
+                "context_window": 1_000_000,
+                "supports_vision": True,
+            },
+            {"id": "deepseek-chat", "name": "DeepSeek Chat", "context_window": 128_000},
+            {"id": "deepseek-reasoner", "name": "DeepSeek Reasoner", "context_window": 128_000},
+        ],
         "auth_type": "api-key",
         "supports_embedding": False,
         "embedding_note": "DeepSeek 官方暂不提供向量 API，请搭配硅基流动等或本地 Ollama 做语义检索。",
@@ -571,8 +761,13 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "minimax",
         "base_url": "https://api.minimaxi.com/v1",
         "api_key_env": "MINIMAX_API_KEY",
-        "model_default": "MiniMax-Text-01",
-        "models": [{"id": "MiniMax-Text-01", "name": "MiniMax Text"}],
+        "model_default": "MiniMax-M2.7",
+        "models": [
+            {"id": "MiniMax-M3", "name": "MiniMax M3", "context_window": 500_000, "supports_vision": True},
+            {"id": "MiniMax-M2.7", "name": "MiniMax M2.7", "context_window": 204_800},
+            {"id": "MiniMax-M2.7-highspeed", "name": "MiniMax M2.7 Highspeed", "context_window": 204_800},
+            {"id": "MiniMax-M2.5", "name": "MiniMax M2.5", "context_window": 204_800},
+        ],
         "auth_type": "api-key",
         "supports_embedding": False,
         "embedding_note": "MiniMax 暂未内置标准向量接口，建议在「检索与 RAG」单独配置向量模型。",
@@ -583,14 +778,54 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "openai",
         "base_url": "https://api.openai.com/v1",
         "api_key_env": "OPENAI_API_KEY",
-        "model_default": "gpt-4o-mini",
+        "model_default": "gpt-5.4-mini",
         "models": [
-            {"id": "gpt-4o-mini", "name": "GPT-4o mini"},
-            {"id": "gpt-4o", "name": "GPT-4o"},
-            {"id": "text-embedding-3-small", "name": "Text Embedding 3 Small", "kind": "embedding"},
+            {"id": "gpt-5.4-mini", "name": "GPT-5.4 mini", "context_window": 400_000, "supports_vision": True},
+            {"id": "gpt-5.4", "name": "GPT-5.4", "context_window": 272_000, "supports_vision": True},
+            {"id": "gpt-5.6", "name": "GPT-5.6", "context_window": 1_050_000, "supports_vision": True},
+            {"id": "gpt-4.1", "name": "GPT-4.1", "context_window": 1_047_576, "supports_vision": True},
+            {"id": "o4-mini", "name": "o4-mini", "context_window": 200_000, "supports_vision": True},
+            {
+                "id": "text-embedding-3-small",
+                "name": "Text Embedding 3 Small",
+                "kind": "embedding",
+                "context_window": 8_192,
+            },
         ],
         "auth_type": "api-key",
         "supports_embedding": True,
+    },
+    "anthropic": {
+        "type": "openai_compatible",
+        "provider_name": "anthropic",
+        "preset": "anthropic",
+        "base_url": "https://api.anthropic.com/v1",
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "model_default": "claude-sonnet-5",
+        "models": [
+            {"id": "claude-sonnet-5", "name": "Claude Sonnet 5", "context_window": 1_000_000},
+            {"id": "claude-opus-5", "name": "Claude Opus 5", "context_window": 1_000_000},
+            {"id": "claude-opus-4-7", "name": "Claude Opus 4.7", "context_window": 1_000_000},
+            {"id": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6", "context_window": 200_000},
+        ],
+        "auth_type": "api-key",
+        "note": "Anthropic Claude（OpenAI 兼容端点或中转）",
+    },
+    "gemini": {
+        "type": "openai_compatible",
+        "provider_name": "gemini",
+        "preset": "gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "api_key_env": "GEMINI_API_KEY",
+        "model_default": "gemini-2.5-flash",
+        "models": [
+            {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash", "context_window": 1_048_576},
+            {"id": "gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro Preview", "context_window": 1_048_576},
+            {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro", "context_window": 1_048_576},
+            {"id": "gemini-2.5-flash-lite", "name": "Gemini 2.5 Flash Lite", "context_window": 1_048_576},
+        ],
+        "auth_type": "api-key",
+        "note": "Google AI Studio 的 OpenAI 兼容端点",
     },
     "dashscope": {
         "type": "openai_compatible",
@@ -598,14 +833,115 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "dashscope",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "api_key_env": "DASHSCOPE_API_KEY",
-        "model_default": "qwen-plus",
+        "model_default": "qwen3.6-plus",
         "models": [
-            {"id": "qwen-plus", "name": "Qwen Plus"},
-            {"id": "qwen-max", "name": "Qwen Max"},
-            {"id": "text-embedding-v4", "name": "Text Embedding v4", "kind": "embedding"},
+            {"id": "qwen3.6-plus", "name": "Qwen 3.6 Plus", "context_window": 1_000_000},
+            {"id": "qwen3.6-max-preview", "name": "Qwen 3.6 Max Preview", "context_window": 1_000_000},
+            {"id": "qwen3.6-flash", "name": "Qwen 3.6 Flash", "context_window": 131_072},
+            {"id": "qwen3.5-plus", "name": "Qwen 3.5 Plus", "context_window": 1_000_000},
+            {"id": "qwen3-coder-plus", "name": "Qwen 3 Coder Plus", "context_window": 1_000_000},
+            {
+                "id": "text-embedding-v4",
+                "name": "Text Embedding v4",
+                "kind": "embedding",
+                "context_window": 8_192,
+            },
         ],
         "auth_type": "api-key",
         "supports_embedding": True,
+    },
+    "zhipu": {
+        "type": "openai_compatible",
+        "provider_name": "zhipu",
+        "preset": "zhipu",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "api_key_env": "ZHIPUAI_API_KEY",
+        "model_default": "glm-5.1",
+        "models": [
+            {"id": "glm-5.2", "name": "GLM-5.2", "context_window": 1_000_000},
+            {"id": "glm-5.1", "name": "GLM-5.1", "context_window": 200_000},
+            {"id": "glm-5v-turbo", "name": "GLM-5V Turbo", "context_window": 200_000, "supports_vision": True},
+            {"id": "glm-4.7-flash", "name": "GLM-4.7 Flash", "context_window": 200_000},
+            {"id": "embedding-3", "name": "Embedding-3", "kind": "embedding", "context_window": 8_192},
+        ],
+        "auth_type": "api-key",
+        "supports_embedding": True,
+        "note": "智谱 GLM",
+    },
+    "kimi": {
+        "type": "openai_compatible",
+        "provider_name": "kimi",
+        "preset": "kimi",
+        "base_url": "https://api.moonshot.cn/v1",
+        "api_key_env": "MOONSHOT_API_KEY",
+        "model_default": "kimi-k2.6",
+        "models": [
+            {"id": "kimi-k2.6", "name": "Kimi K2.6", "context_window": 262_144, "supports_vision": True},
+            {"id": "kimi-k2.5", "name": "Kimi K2.5", "context_window": 262_144, "supports_vision": True},
+            {"id": "kimi-k2", "name": "Kimi K2", "context_window": 131_072},
+        ],
+        "auth_type": "api-key",
+        "note": "Kimi（Moonshot AI）",
+    },
+    "kimi-coding": {
+        "type": "openai_compatible",
+        "provider_name": "kimi-coding",
+        "preset": "kimi-coding",
+        "base_url": "https://api.kimi.com/coding/v1",
+        "api_key_env": "KIMI_CODING_API_KEY",
+        "model_default": "k3",
+        "models": [
+            {"id": "k3", "name": "Kimi K3", "context_window": 1_048_576},
+            {"id": "k3-256k", "name": "Kimi K3 256K", "context_window": 262_144},
+            {"id": "kimi-for-coding", "name": "Kimi for Coding", "context_window": 262_144},
+        ],
+        "auth_type": "api-key",
+        "note": "Kimi Coding Plan",
+    },
+    "volcengine": {
+        "type": "openai_compatible",
+        "provider_name": "volcengine",
+        "preset": "volcengine",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "api_key_env": "ARK_API_KEY",
+        "model_default": "doubao-seed-2-0-pro-260215",
+        "models": [
+            {
+                "id": "doubao-seed-2-0-pro-260215",
+                "name": "Doubao Seed 2.0 Pro",
+                "context_window": 262_144,
+                "supports_vision": True,
+            },
+            {
+                "id": "doubao-seed-2-0-mini-260215",
+                "name": "Doubao Seed 2.0 Mini",
+                "context_window": 131_072,
+                "supports_vision": True,
+            },
+            {
+                "id": "doubao-seed-1-6-flash-250828",
+                "name": "Doubao Seed 1.6 Flash",
+                "context_window": 131_072,
+                "supports_vision": True,
+            },
+        ],
+        "auth_type": "api-key",
+        "note": "火山方舟（豆包 Doubao）",
+    },
+    "mimo": {
+        "type": "openai_compatible",
+        "provider_name": "mimo",
+        "preset": "mimo",
+        "base_url": "https://api.xiaomimimo.com/v1",
+        "api_key_env": "MIMO_API_KEY",
+        "model_default": "mimo-v2.5-pro",
+        "models": [
+            {"id": "mimo-v2.5-pro", "name": "MiMo V2.5 Pro", "context_window": 1_048_576},
+            {"id": "mimo-v2.5", "name": "MiMo V2.5", "context_window": 1_048_576, "supports_vision": True},
+            {"id": "mimo-v2-flash", "name": "MiMo V2 Flash", "context_window": 262_144},
+        ],
+        "auth_type": "api-key",
+        "note": "小米 MiMo",
     },
     "siliconflow": {
         "type": "openai_compatible",
@@ -613,10 +949,11 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "siliconflow",
         "base_url": "https://api.siliconflow.cn/v1",
         "api_key_env": "SILICONFLOW_API_KEY",
-        "model_default": "deepseek-ai/DeepSeek-V3",
+        "model_default": "deepseek-ai/DeepSeek-V3.2",
         "models": [
-            {"id": "deepseek-ai/DeepSeek-V3", "name": "DeepSeek V3"},
-            {"id": "BAAI/bge-m3", "name": "BGE-M3（推荐向量）", "kind": "embedding"},
+            {"id": "deepseek-ai/DeepSeek-V3.2", "name": "DeepSeek V3.2", "context_window": 163_840},
+            {"id": "Qwen/Qwen3.5-Plus", "name": "Qwen 3.5 Plus", "context_window": 1_000_000},
+            {"id": "BAAI/bge-m3", "name": "BGE-M3（推荐向量）", "kind": "embedding", "context_window": 8_192},
         ],
         "auth_type": "api-key",
         "supports_embedding": True,
@@ -627,47 +964,14 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "openrouter",
         "base_url": "https://openrouter.ai/api/v1",
         "api_key_env": "OPENROUTER_API_KEY",
-        "model_default": "deepseek/deepseek-chat",
-        "models": [{"id": "deepseek/deepseek-chat", "name": "DeepSeek Chat"}],
-        "auth_type": "api-key",
-    },
-    "kimi": {
-        "type": "openai_compatible",
-        "provider_name": "kimi",
-        "preset": "kimi",
-        "base_url": "https://api.moonshot.cn/v1",
-        "api_key_env": "MOONSHOT_API_KEY",
-        "model_default": "moonshot-v1-8k",
-        "models": [{"id": "moonshot-v1-8k", "name": "Moonshot v1 8K"}, {"id": "moonshot-v1-32k", "name": "Moonshot v1 32K"}],
-        "auth_type": "api-key",
-        "note": "Kimi（Moonshot AI）",
-    },
-    "zhipu": {
-        "type": "openai_compatible",
-        "provider_name": "zhipu",
-        "preset": "zhipu",
-        "base_url": "https://open.bigmodel.cn/api/paas/v4",
-        "api_key_env": "ZHIPUAI_API_KEY",
-        "model_default": "glm-4-flash",
+        "model_default": "deepseek/deepseek-v4-flash",
         "models": [
-            {"id": "glm-4-flash", "name": "GLM-4 Flash"},
-            {"id": "glm-4-plus", "name": "GLM-4 Plus"},
-            {"id": "embedding-3", "name": "Embedding-3", "kind": "embedding"},
+            {"id": "deepseek/deepseek-v4-flash", "name": "DeepSeek V4 Flash", "context_window": 1_000_000},
+            {"id": "openai/gpt-5.6-sol", "name": "GPT-5.6 Sol", "context_window": 1_050_000},
+            {"id": "anthropic/claude-sonnet-5", "name": "Claude Sonnet 5", "context_window": 1_000_000},
+            {"id": "google/gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro Preview", "context_window": 1_048_576},
         ],
         "auth_type": "api-key",
-        "supports_embedding": True,
-        "note": "智谱 GLM",
-    },
-    "gemini": {
-        "type": "openai_compatible",
-        "provider_name": "gemini",
-        "preset": "gemini",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "api_key_env": "GEMINI_API_KEY",
-        "model_default": "gemini-2.0-flash",
-        "models": [{"id": "gemini-2.0-flash", "name": "Gemini 2.0 Flash"}, {"id": "gemini-1.5-pro", "name": "Gemini 1.5 Pro"}],
-        "auth_type": "api-key",
-        "note": "Google AI Studio 的 OpenAI 兼容端点",
     },
     "xai": {
         "type": "openai_compatible",
@@ -675,10 +979,38 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "xai",
         "base_url": "https://api.x.ai/v1",
         "api_key_env": "XAI_API_KEY",
-        "model_default": "grok-3",
-        "models": [{"id": "grok-3", "name": "Grok 3"}, {"id": "grok-3-mini", "name": "Grok 3 mini"}],
+        "model_default": "grok-4.20-reasoning",
+        "models": [
+            {
+                "id": "grok-4.20-reasoning",
+                "name": "Grok 4.20 Reasoning",
+                "context_window": 2_000_000,
+                "supports_vision": True,
+            },
+            {
+                "id": "grok-4.20-non-reasoning",
+                "name": "Grok 4.20",
+                "context_window": 2_000_000,
+                "supports_vision": True,
+            },
+            {"id": "grok-3", "name": "Grok 3", "context_window": 131_072},
+        ],
         "auth_type": "api-key",
         "note": "xAI Grok",
+    },
+    "fireworks": {
+        "type": "openai_compatible",
+        "provider_name": "fireworks",
+        "preset": "fireworks",
+        "base_url": "https://api.fireworks.ai/inference/v1",
+        "api_key_env": "FIREWORKS_API_KEY",
+        "model_default": "accounts/fireworks/models/deepseek-v3p1",
+        "models": [
+            {"id": "accounts/fireworks/models/deepseek-v3p1", "name": "DeepSeek V3.1", "context_window": 128_000},
+            {"id": "accounts/fireworks/models/kimi-k2-instruct", "name": "Kimi K2 Instruct", "context_window": 262_144},
+        ],
+        "auth_type": "api-key",
+        "note": "Fireworks AI",
     },
     "mistral": {
         "type": "openai_compatible",
@@ -687,7 +1019,11 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "base_url": "https://api.mistral.ai/v1",
         "api_key_env": "MISTRAL_API_KEY",
         "model_default": "mistral-large-latest",
-        "models": [{"id": "mistral-large-latest", "name": "Mistral Large"}, {"id": "mistral-small-latest", "name": "Mistral Small"}],
+        "models": [
+            {"id": "mistral-large-latest", "name": "Mistral Large", "context_window": 256_000},
+            {"id": "codestral-latest", "name": "Codestral", "context_window": 256_000},
+            {"id": "devstral-small-latest", "name": "Devstral Small", "context_window": 256_000},
+        ],
         "auth_type": "api-key",
     },
     "groq": {
@@ -696,8 +1032,17 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "groq",
         "base_url": "https://api.groq.com/openai/v1",
         "api_key_env": "GROQ_API_KEY",
-        "model_default": "llama-3.3-70b-versatile",
-        "models": [{"id": "llama-3.3-70b-versatile", "name": "Llama 3.3 70B"}],
+        "model_default": "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "models": [
+            {
+                "id": "meta-llama/llama-4-maverick-17b-128e-instruct",
+                "name": "Llama 4 Maverick",
+                "context_window": 131_072,
+                "supports_vision": True,
+            },
+            {"id": "openai/gpt-oss-120b", "name": "GPT-OSS 120B", "context_window": 131_072},
+            {"id": "moonshotai/kimi-k2-instruct-0905", "name": "Kimi K2 Instruct", "context_window": 262_144},
+        ],
         "auth_type": "api-key",
     },
     "together": {
@@ -706,8 +1051,15 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "together",
         "base_url": "https://api.together.xyz/v1",
         "api_key_env": "TOGETHER_API_KEY",
-        "model_default": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-        "models": [{"id": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "name": "Llama 3.3 70B Turbo"}],
+        "model_default": "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
+        "models": [
+            {
+                "id": "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
+                "name": "Llama 4 Maverick FP8",
+                "context_window": 1_000_000,
+            },
+            {"id": "deepseek-ai/DeepSeek-V3", "name": "DeepSeek V3", "context_window": 128_000},
+        ],
         "auth_type": "api-key",
     },
     "nvidia": {
@@ -716,9 +1068,73 @@ BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
         "preset": "nvidia",
         "base_url": "https://integrate.api.nvidia.com/v1",
         "api_key_env": "NVIDIA_API_KEY",
-        "model_default": "deepseek-ai/deepseek-r1",
-        "models": [{"id": "deepseek-ai/deepseek-r1", "name": "DeepSeek R1 (NIM)"}],
+        "model_default": "deepseek-ai/deepseek-v3.2",
+        "models": [
+            {"id": "deepseek-ai/deepseek-v3.2", "name": "DeepSeek V3.2 (NIM)", "context_window": 163_840},
+            {
+                "id": "meta/llama-4-maverick-17b-128e-instruct",
+                "name": "Llama 4 Maverick (NIM)",
+                "context_window": 131_072,
+            },
+        ],
         "auth_type": "api-key",
+    },
+    "stepfun": {
+        "type": "openai_compatible",
+        "provider_name": "stepfun",
+        "preset": "stepfun",
+        "base_url": "https://api.stepfun.com/v1",
+        "api_key_env": "STEPFUN_API_KEY",
+        "model_default": "step-2-mini",
+        "models": [
+            {"id": "step-2-mini", "name": "Step 2 Mini", "context_window": 32_768},
+            {"id": "step-2-16k", "name": "Step 2 16K", "context_window": 16_384},
+            {"id": "step-1v-32k", "name": "Step 1V 32K", "context_window": 32_768, "supports_vision": True},
+        ],
+        "auth_type": "api-key",
+        "note": "阶跃星辰 StepFun",
+    },
+    "hunyuan": {
+        "type": "openai_compatible",
+        "provider_name": "hunyuan",
+        "preset": "hunyuan",
+        "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+        "api_key_env": "HUNYUAN_API_KEY",
+        "model_default": "hunyuan-turbos-latest",
+        "models": [
+            {"id": "hunyuan-turbos-latest", "name": "Hunyuan TurboS", "context_window": 32_768},
+            {"id": "hunyuan-t1-latest", "name": "Hunyuan T1", "context_window": 65_536},
+        ],
+        "auth_type": "api-key",
+        "note": "腾讯混元 Hunyuan",
+    },
+    "baichuan": {
+        "type": "openai_compatible",
+        "provider_name": "baichuan",
+        "preset": "baichuan",
+        "base_url": "https://api.baichuan-ai.com/v1",
+        "api_key_env": "BAICHUAN_API_KEY",
+        "model_default": "Baichuan4-Turbo",
+        "models": [
+            {"id": "Baichuan4-Turbo", "name": "Baichuan 4 Turbo", "context_window": 32_768},
+            {"id": "Baichuan4-Air", "name": "Baichuan 4 Air", "context_window": 32_768},
+        ],
+        "auth_type": "api-key",
+        "note": "百川智能 Baichuan",
+    },
+    "modelscope": {
+        "type": "openai_compatible",
+        "provider_name": "modelscope",
+        "preset": "modelscope",
+        "base_url": "https://api-inference.modelscope.cn/v1",
+        "api_key_env": "MODELSCOPE_API_KEY",
+        "model_default": "Qwen/Qwen3-235B-A22B",
+        "models": [
+            {"id": "Qwen/Qwen3-235B-A22B", "name": "Qwen 3 235B-A22B", "context_window": 131_072},
+            {"id": "deepseek-ai/DeepSeek-R1-0528", "name": "DeepSeek R1 0528", "context_window": 160_000},
+        ],
+        "auth_type": "api-key",
+        "note": "魔搭社区 ModelScope",
     },
     "ollama": {
         "type": "openai_compatible",
@@ -794,10 +1210,10 @@ def catalog_path() -> str:
     return os.path.join(resolve_home(), _CATALOG_FILE)
 
 
-def _normalize_models(raw_models: Any) -> list[dict[str, str]]:
+def _normalize_models(raw_models: Any) -> list[dict[str, Any]]:
     if not isinstance(raw_models, list):
         return []
-    result: list[dict[str, str]] = []
+    result: list[dict[str, Any]] = []
     for item in raw_models:
         if not isinstance(item, dict):
             continue
@@ -805,10 +1221,20 @@ def _normalize_models(raw_models: Any) -> list[dict[str, str]]:
         if not model_id:
             continue
         model_name = str(item.get("name") or model_id).strip() or model_id
-        normalized_item: dict[str, str] = {"id": model_id, "name": model_name}
+        normalized_item: dict[str, Any] = {"id": model_id, "name": model_name}
         kind = str(item.get("kind") or "").strip().lower()
         if kind in VALID_MODEL_KINDS:
             normalized_item["kind"] = kind
+        raw_cw = item.get("context_window")
+        if raw_cw is not None:
+            try:
+                cw_val = int(raw_cw)
+                if cw_val > 0:
+                    normalized_item["context_window"] = cw_val
+            except (TypeError, ValueError):
+                pass
+        if "supports_vision" in item and item["supports_vision"] is not None:
+            normalized_item["supports_vision"] = bool(item["supports_vision"])
         result.append(normalized_item)
     return result
 
@@ -1094,10 +1520,21 @@ def apply_to_config(config: dict[str, Any]) -> dict[str, Any]:
         # 兼容字段：现有代码读 provider["model"]（如 factory 的默认模型）
         entry["model"] = entry.get("model_default") or ""
         # 空模型列表的服务（如未拉取的 ollama）用默认模型兜底
-        models = entry.get("models") or []
-        if not models and entry["model"]:
-            models = [{"id": entry["model"], "name": entry["model"]}]
-        entry["models"] = models
+        raw_models = entry.get("models") or []
+        if not raw_models and entry["model"]:
+            raw_models = [{"id": entry["model"], "name": entry["model"]}]
+        enriched_models: list[dict[str, Any]] = []
+        for raw_model in raw_models:
+            if not isinstance(raw_model, dict):
+                continue
+            model_item = dict(raw_model)
+            model_id = str(model_item.get("id") or "").strip()
+            if model_id and "context_window" not in model_item:
+                cw = resolve_model_context_window(model_id, provider_name=name, provider_cfg=entry)
+                if cw is not None:
+                    model_item["context_window"] = cw
+            enriched_models.append(model_item)
+        entry["models"] = enriched_models
         normalized[name] = entry
     merged["llm"]["providers"] = normalized
 
