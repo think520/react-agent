@@ -965,7 +965,7 @@ def test_generator_dedupes_mirrored_chunks_and_near_duplicate_stems():
     questions = gen.generate_from_chunks(chunks, count=3)
 
     # Identical mirrored chunk should only appear once in prompt material.
-    prompt = provider.last_messages()[0]["content"]
+    prompt = provider.last_messages()[-1]["content"]
     assert prompt.count("Dijkstra 要求边权非负。") == 1
     assert "Bellman-Ford 支持负权边与负环检测。" in prompt
     # Near-duplicate stem filtered out, keeping 2 distinct questions.

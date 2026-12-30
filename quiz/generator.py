@@ -14,7 +14,7 @@ from .schema import Question
 
 logger = logging.getLogger(__name__)
 
-WRONG_ANSWER_VARIANT_PROMPT = """你是一个错题变式生成器。请根据原题、用户的错误答案和原始资料，生成 1 道考察同一误区但问法不同的题目。
+WRONG_ANSWER_VARIANT_SYSTEM_PROMPT = """你是一个错题变式生成器。请根据提供的原始资料、原题和用户的错误答案，生成 1 道考察同一误区但问法不同的题目。
 
 要求：
 1. 不得原样复述原题，不得只替换少量词语。
@@ -24,20 +24,23 @@ WRONG_ANSWER_VARIANT_PROMPT = """你是一个错题变式生成器。请根据�
 5. 所有内容使用中文。
 6. 涉及数学公式、希腊字母、上下标或推导箭头时，必须使用标准 LaTeX 语法（行内 `$...$`、独立公式 `$$...$$`），JSON 字符串中的反斜杠请双写转义（如 `\\frac`、`\\xi`、`\\Rightarrow`）。
 
+只输出一个严格 JSON 数组，字段与普通题目一致。"""
+
+WRONG_ANSWER_VARIANT_USER_PROMPT = """原始资料：
+{material}
+
+---
 原题：{question}
 原题类型：{question_type}
 原题选项：{options}
 正确答案：{answer}
 用户错误答案：{wrong_answer}
 原题解析：{explanation}
-知识点：{concepts}
+知识点：{concepts}"""
 
-原始资料：
-{material}
+WRONG_ANSWER_VARIANT_PROMPT = WRONG_ANSWER_VARIANT_SYSTEM_PROMPT + "\n\n---\n" + WRONG_ANSWER_VARIANT_USER_PROMPT
 
-只输出一个严格 JSON 数组，字段与普通题目一致。"""
-
-QUESTION_GENERATION_PROMPT = """你是一个题目生成器。请根据末尾提供的课程材料生成练习题。
+QUESTION_GENERATION_SYSTEM_PROMPT = """你是一个题目生成器。请根据用户消息中提供的课程材料生成练习题。
 
 要求：
 1. 题型包括：single_choice（单选）、true_false（判断）、short_answer（简答）
@@ -65,21 +68,24 @@ QUESTION_GENERATION_PROMPT = """你是一个题目生成器。请根据末尾提
     "difficulty": "easy",
     "source_ids": ["S1"]
   }}
-]
+]"""
+
+QUESTION_GENERATION_USER_PROMPT = """课程材料：
+{material}
 
 ---
 生成题量：{count} 道
 
 个性化要求：
 {personalization}
-{constraints}
-课程材料：
-{material}"""
+{constraints}"""
+
+QUESTION_GENERATION_PROMPT = QUESTION_GENERATION_SYSTEM_PROMPT + "\n\n---\n" + QUESTION_GENERATION_USER_PROMPT
 
 # S6 (D9): the third source of bank questions -- extract questions that already
 # exist on the page instead of authoring new ones. Returning an empty array is a
 # valid, visible outcome: the page simply had no ready-made questions.
-WEB_QUESTION_EXTRACTION_PROMPT = """你是一个题目提取器。下面是联网读到的网页正文。
+WEB_QUESTION_EXTRACTION_SYSTEM_PROMPT = """你是一个题目提取器。用户消息中是联网读到的网页正文。
 
 你的任务：**只提取这些网页上已经存在的题目**（教材练习、课程测验、博客/文档里的练习题等），
 照原样保留题面与选项，**不要自己编写新题**，**不要改写题面**。
@@ -93,10 +99,7 @@ WEB_QUESTION_EXTRACTION_PROMPT = """你是一个题目提取器。下面是联�
 6. 所有内容用中文；原文是英文时题面也保持原文语言
 7. 原文含数学公式、希腊字母或推导箭头时，保留或规范为标准 LaTeX（行内 `$...$`、独立公式 `$$...$$`），JSON 字符串中的反斜杠请双写转义
 
-最多提取 {count} 道。**如果这些网页里没有现成的题目，就返回空数组 []**，不要凑数。
-
-网页正文：
-{material}
+**如果这些网页里没有现成的题目，就返回空数组 []**，不要凑数。
 
 严格按以下 JSON 数组格式输出，不要添加 markdown 代码块或其他文字：
 [
@@ -111,6 +114,14 @@ WEB_QUESTION_EXTRACTION_PROMPT = """你是一个题目提取器。下面是联�
     "source_ids": ["S1"]
   }}
 ]"""
+
+WEB_QUESTION_EXTRACTION_USER_PROMPT = """网页正文：
+{material}
+
+---
+最多提取 {count} 道。"""
+
+WEB_QUESTION_EXTRACTION_PROMPT = WEB_QUESTION_EXTRACTION_SYSTEM_PROMPT + "\n\n---\n" + WEB_QUESTION_EXTRACTION_USER_PROMPT
 
 
 def _parse_json_from_llm(text: str) -> list[dict]:
@@ -269,7 +280,7 @@ class QuestionGenerator:
         return "\n出题约束：\n" + "\n".join(lines) + "\n"
 
     def _question_items(self, material: str, count: int) -> list[dict]:
-        prompt = QUESTION_GENERATION_PROMPT.format(
+        user_prompt = QUESTION_GENERATION_USER_PROMPT.format(
             count=count,
             material=material,
             personalization=(self.personalization_context or "").strip() or "无。按资料本身生成题目。",
@@ -277,12 +288,16 @@ class QuestionGenerator:
         )
         for attempt in range(2):
             try:
-                messages = [{"role": "user", "content": prompt}]
+                current_user = user_prompt
                 if attempt:
-                    messages[0]["content"] += (
+                    current_user += (
                         "\n\n上一次返回没有形成可解析的题目数组。请重新生成，只输出严格 JSON 数组，"
                         "不要使用 Markdown 代码块，不要添加解释文字。"
                     )
+                messages = [
+                    {"role": "system", "content": QUESTION_GENERATION_SYSTEM_PROMPT},
+                    {"role": "user", "content": current_user},
+                ]
                 response = self.llm.complete(messages)
                 raw_text = response.content if hasattr(response, "content") else str(response)
             except Exception as exc:
@@ -501,8 +516,11 @@ class QuestionGenerator:
         material = evidence_content
         for index in range(len(sources), 0, -1):
             material = material.replace(f"[Web source {index}:", f"[来源 S{index}:")
-        prompt = WEB_QUESTION_EXTRACTION_PROMPT.format(count=count, material=material)
-        response = self.llm.complete([{"role": "user", "content": prompt}])
+        user_prompt = WEB_QUESTION_EXTRACTION_USER_PROMPT.format(count=count, material=material)
+        response = self.llm.complete([
+            {"role": "system", "content": WEB_QUESTION_EXTRACTION_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ])
         questions = []
         for item in _parse_json_from_llm(response.content or ""):
             if not _validate_question(item):
@@ -556,7 +574,7 @@ class QuestionGenerator:
             }
             material_parts.append(f"[来源 {source_id}: {source}]\n{chunk.get('text', '')}")
 
-        prompt = WRONG_ANSWER_VARIANT_PROMPT.format(
+        user_prompt = WRONG_ANSWER_VARIANT_USER_PROMPT.format(
             question=original.question,
             question_type=original.type,
             options="；".join(original.options),
@@ -568,14 +586,17 @@ class QuestionGenerator:
         )
         item = None
         for attempt in range(2):
-            current_prompt = prompt
+            current_user = user_prompt
             if attempt:
-                current_prompt += (
+                current_user += (
                     "\n\n上一次返回无法解析或与原题过于雷同。请换一种提问角度重新生成 1 道变式题，"
                     "只输出严格 JSON 数组，不要使用 Markdown 代码块，不要添加解释文字。"
                 )
             try:
-                response = self.llm.complete([{"role": "user", "content": current_prompt}])
+                response = self.llm.complete([
+                    {"role": "system", "content": WRONG_ANSWER_VARIANT_SYSTEM_PROMPT},
+                    {"role": "user", "content": current_user},
+                ])
                 raw_text = response.content if hasattr(response, "content") else str(response)
             except Exception as exc:
                 logger.warning("Wrong-answer variant LLM call failed (attempt %d): %s", attempt + 1, exc)

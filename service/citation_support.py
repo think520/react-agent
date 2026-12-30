@@ -327,6 +327,11 @@ def _extract_labeled_blocks(text: str, store: dict[str, EvidenceSnippet]) -> Non
             body = "\n".join([first_body, *body_lines]) if body_lines else first_body
         else:
             body = "\n".join([first_line, *body_lines]) if body_lines else first_line
+        # Skip compact KV-cache pointer lines so they never overwrite fuller excerpts.
+        from core.prompt_blocks import KB_SEED_COMPACT_NOTE
+
+        if body.strip() == KB_SEED_COMPACT_NOTE:
+            continue
         _upsert_snippet(
             store,
             EvidenceSnippet(cite_label=label, text=body or first_line, title=title),

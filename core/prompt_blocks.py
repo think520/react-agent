@@ -11,7 +11,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+import re
+from typing import Any, Iterable, Sequence
 
 KB_CONTEXT_HEADER = "[Knowledge Base Context]"
 
@@ -19,6 +20,11 @@ KB_SEED_NOTE = (
     "以上是进入本轮前自动预检索到的片段，**可能不完整**；"
     "需要更多证据时继续用 rag_search 检索，并以检索结果为准。"
 )
+
+KB_SEED_COMPACT_NOTE = "（已于本会话前文载入，可直接沿用该标签引用）"
+
+_CITE_LINE_RE = re.compile(r"^- \[(S[0-9a-f]{6})\](?:\s+(.+?))?：(.*)$")
+_CITE_HEADER_RE = re.compile(r"(?:^|\n)\s*(?:-\s*)?\[(S[0-9a-f]{6})\]([^\n]*)")
 
 DEFAULT_MAX_CHARS = 4000
 
@@ -227,3 +233,119 @@ def attach_turn_context(message: str, block: str) -> str:
         return message
     separator = "\n\n" if message and not message.endswith("\n") else ""
     return f"{message}{separator}{block}"
+
+
+def extract_cached_citation_labels(messages: Sequence[dict]) -> set[str]:
+    """Return citation labels (e.g. ``S1a2b3c``) that already appeared with real text.
+
+    Inspects prior ``user.turn_context``, ``user.content``, and ``tool`` messages.
+    Compact pointer lines (``KB_SEED_COMPACT_NOTE``) are ignored so a label is
+    only considered cached when its real excerpt text was previously sent.
+    """
+    labels: set[str] = set()
+    for msg in messages or ():
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role")
+        texts: list[str] = []
+        if role == "user":
+            tc = msg.get("turn_context")
+            if isinstance(tc, str) and tc:
+                texts.append(tc)
+            content = msg.get("content")
+            if isinstance(content, str) and content:
+                texts.append(content)
+        elif role == "tool":
+            content = msg.get("content")
+            if isinstance(content, str) and content:
+                texts.append(content)
+        else:
+            continue
+
+        for text in texts:
+            for match in _CITE_HEADER_RE.finditer(text):
+                label = match.group(1)
+                rest = (match.group(2) or "").strip()
+                if KB_SEED_COMPACT_NOTE in rest:
+                    continue
+                # For single-line kb_seed items (`- [Sxxxxxx] title：body`), require real body text.
+                if "：" in rest:
+                    body = rest.split("：", 1)[1].strip()
+                    if not body or body == KB_SEED_COMPACT_NOTE:
+                        continue
+                elif not rest:
+                    # Header-only line: check if there's non-empty content after it.
+                    after = text[match.end() : match.end() + 40].strip()
+                    if not after or after.startswith(KB_SEED_COMPACT_NOTE):
+                        continue
+                labels.add(label)
+    return labels
+
+
+def dedupe_kb_seed_for_session(kb_seed: str, prior_messages: Sequence[dict]) -> str:
+    """Replace already-loaded ``[Sxxxxxx]`` chunk bodies in ``kb_seed`` with compact pointers.
+
+    Preserves ``KB_CONTEXT_HEADER`` and all genuinely new chunks verbatim.
+    When every chunk in ``kb_seed`` was already loaded in this session and the
+    static ``KB_SEED_NOTE`` / ``CITATION_INSTRUCTION`` footer lines already
+    appeared in a prior ``turn_context``, those duplicate footer lines are
+    omitted to keep steady-state multi-turn KV prefix reuse ≥95%.
+    """
+    if not kb_seed or not prior_messages:
+        return kb_seed
+    cached = extract_cached_citation_labels(prior_messages)
+    if not cached:
+        return kb_seed
+
+    from rag.citations import CITATION_INSTRUCTION
+
+    prior_tc_text = "\n".join(
+        str(msg.get("turn_context") or "")
+        for msg in prior_messages
+        if isinstance(msg, dict) and msg.get("role") == "user"
+    )
+    has_new_chunk = False
+    out_lines: list[str] = []
+    for line in kb_seed.splitlines():
+        match = _CITE_LINE_RE.match(line)
+        if match:
+            label = match.group(1)
+            meta = (match.group(2) or "").strip()
+            body = (match.group(3) or "").strip()
+            if label in cached and body and KB_SEED_COMPACT_NOTE not in body:
+                prefix = f"- [{label}] {meta}" if meta else f"- [{label}]"
+                out_lines.append(f"{prefix}：{KB_SEED_COMPACT_NOTE}")
+                continue
+            has_new_chunk = True
+        out_lines.append(line)
+
+    if not has_new_chunk:
+        filtered: list[str] = []
+        for line in out_lines:
+            if line.strip() == KB_SEED_NOTE and KB_SEED_NOTE in prior_tc_text:
+                continue
+            if line.strip() == CITATION_INSTRUCTION.strip() and CITATION_INSTRUCTION.strip() in prior_tc_text:
+                continue
+            filtered.append(line)
+        compact_block = "\n".join(filtered).strip()
+        if compact_block and compact_block in prior_tc_text:
+            return ""
+        return compact_block
+    return "\n".join(out_lines)
+
+
+def is_block_already_in_session(block: str, prior_messages: Sequence[dict]) -> bool:
+    """Return True if the exact stripped ``block`` already appeared in a prior user ``turn_context``."""
+    needle = (block or "").strip()
+    if not needle or not prior_messages:
+        return False
+    pattern = re.compile(
+        rf"(?:^|\n\n|{re.escape(TURN_CONTEXT_NOTE)}\n){re.escape(needle)}(?:\n\n|\n{re.escape(TURN_CONTEXT_END)}|$)"
+    )
+    for msg in prior_messages:
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        tc = msg.get("turn_context")
+        if isinstance(tc, str) and tc and pattern.search(tc):
+            return True
+    return False

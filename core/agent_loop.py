@@ -330,20 +330,28 @@ class AgentLoop:
                 # This keeps every prior turn byte-identical for KV caching while
                 # keeping ``message["content"]`` clean for UI display.
                 turn_context_parts: list[str] = []
+                prior_messages = list(self.session.messages)
+                from core.prompt_blocks import (
+                    dedupe_kb_seed_for_session,
+                    is_block_already_in_session,
+                )
                 if self.request_prompt and self.request_prompt.strip():
-                    turn_context_parts.append(mark_dynamic_tail(self.request_prompt))
+                    marked_req = mark_dynamic_tail(self.request_prompt)
+                    if not is_block_already_in_session(marked_req, prior_messages):
+                        turn_context_parts.append(marked_req)
                 turn_context_parts.extend(
                     before_turn_results(session=self.session, user_input=user_input)
                 )
                 if self.memory_injector is not None:
                     injected = self.memory_injector.before_turn(self.session, user_input)
-                    if injected:
+                    if injected and not is_block_already_in_session(injected, prior_messages):
                         turn_context_parts.append(injected)
                 # W1 E12 + Wave C1：预检索块随 turn_context 一并挂在末尾 user 消息上，
                 # 发模型时通过 _project_turn_contexts() 逐字节稳定投射（保持 KV 缓存不变），
                 # 同时保持 session.messages[*]["content"] 永存纯净用户原话，不污染气泡与标题。
                 if self.kb_seed and self.kb_seed.strip():
-                    turn_context_parts.append(self.kb_seed.strip())
+                    deduped_seed = dedupe_kb_seed_for_session(self.kb_seed.strip(), prior_messages)
+                    turn_context_parts.append(deduped_seed)
                 turn_context = build_turn_context_block(turn_context_parts)
                 self.session.add_message(
                     "user",

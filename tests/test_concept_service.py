@@ -446,7 +446,7 @@ def test_section_extraction_retries_failed_chapter_and_keeps_partial_result(svc)
         failed_calls = 0
 
         def complete(self, messages):
-            prompt = messages[0]["content"]
+            prompt = messages[-1]["content"]
             if "章节：失败章" in prompt:
                 self.failed_calls += 1
                 raise RuntimeError("chapter timeout")
@@ -479,7 +479,7 @@ def test_quality_gate_runs_only_one_targeted_supplement(svc):
 
         def complete(self, messages):
             self.calls += 1
-            if "第一次章节扫描" in messages[0]["content"]:
+            if "扫描本节概念" in messages[-1]["content"]:
                 return MagicMock(content='{"core_concepts":[{"name":"上下文","definition":"输入上下文","confidence":"high","excerpt":"上下文"}],"detail_concepts":[],"tags":[]}')
             return MagicMock(content='{"core_concepts":[{"name":"提示词","definition":"输入指令","confidence":"high","excerpt":"提示词"}],"detail_concepts":[],"tags":[]}')
 

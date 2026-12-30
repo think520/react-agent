@@ -31,7 +31,7 @@ class StubLLM:
         self.calls: list[str] = []
 
     def complete(self, messages, **kwargs):
-        prompt = messages[0]["content"]
+        prompt = messages[-1]["content"]
         self.calls.append(prompt)
         from quiz.pipeline import PLAN_PROMPT_MARKER
 
@@ -440,8 +440,8 @@ def test_pipeline_forwards_plan_constraints_and_emitted_stems(monkeypatch, tmp_p
     assert outcome["ok"] is True
     assert len(outcome["question_ids"]) == 2
     assert llm.call_count == 3
-    first_q_prompt = llm.requests[1]["messages"][0]["content"]
-    second_q_prompt = llm.requests[2]["messages"][0]["content"]
+    first_q_prompt = llm.requests[1]["messages"][-1]["content"]
+    second_q_prompt = llm.requests[2]["messages"][-1]["content"]
     assert "本题聚焦知识点：极限的定义" in first_q_prompt
     assert "优先使用题型：single_choice" in first_q_prompt
     assert "目标难度：easy" in first_q_prompt

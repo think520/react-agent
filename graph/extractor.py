@@ -26,80 +26,70 @@ logger = logging.getLogger(__name__)
 # Prompt
 # ------------------------------------------------------------------
 
-_CONCEPT_PROMPT = """\
-你是一位知识图谱编辑。只扫描当前章节中明确出现、值得学习的概念，不分析概念关系。
+_GRAPH_SYSTEM_PROMPT = """\
+你是一位知识图谱编辑助手。请根据用户消息中的「资料标题 / 章节 / 章节原文」及末尾的【任务】指令完成提取或关系分析。
 
+通用规则：
+1. 所有输出必须有原文 excerpt 直接支撑，不得引入常识性概念或原文未提及的事实。
+2. 仅输出严格 JSON 对象，不要添加注释、Markdown 代码块或解释文字。
+
+任务一【任务：扫描本节概念】 / 【任务：补充遗漏概念】：
+- 核心概念必须是本章的主要学习对象；细分概念是其组成、方法或具体术语。
+- 每个概念必须给出能在章节原文中逐字找到的 excerpt（核心 15–60 字，细分 10–40 字）；没有原文证据就不要提交。
+- 补充任务中若没有遗漏，请返回空数组。
+返回 JSON 格式：
+{"core_concepts":[{"name":"概念名","definition":"一句话定义","excerpt":"原文摘录","confidence":"high|medium|low"}],"detail_concepts":[{"name":"细分概念名","definition":"一句话定义","excerpt":"原文摘录","confidence":"high|medium|low"}],"tags":["术语1","术语2"]}
+
+任务二【任务：分析候选概念间关系】 / 【任务：补充遗漏关系】：
+- rel_type 只能是：属于 | 前置知识 | 组成部分 | 对比 | 应用于 | 来源于 | 影响 | 优化 | 示例。
+- from/to 必须来自给出的候选概念，不要新增概念。
+- 当 rel_type 为「前置知识」时，from 是先学的前置概念，to 是依赖它的后续概念（即 from 是 to 的前置知识）。
+返回 JSON 格式：
+{"relationships":[{"from":"概念A","to":"概念B","rel_type":"组成部分","excerpt":"原文证据"}]}
+"""
+
+_CONCEPT_PROMPT = """\
 资料标题：{title}
 章节：{section_title}
 
 章节原文：
 {content}
 
-规则：
-1. 核心概念必须是本章的主要学习对象；细分概念是其组成、方法或具体术语。
-2. 每个概念必须给出能在章节原文中逐字找到的 excerpt；没有原文证据就不要提交。
-3. 不要为了凑数量引入常识性概念或原文未提及的概念。
-
-返回 JSON（仅 JSON，不加注释或代码块）：
-{{
-  "core_concepts": [
-    {{
-      "name": "概念名",
-      "definition": "一句话定义",
-      "excerpt": "原文摘录（15–60 字）",
-      "confidence": "high|medium|low"
-    }}
-  ],
-  "detail_concepts": [
-    {{
-      "name": "细分概念名",
-      "definition": "一句话定义",
-      "excerpt": "原文摘录（10–40 字）",
-      "confidence": "high|medium|low"
-    }}
-  ],
-  "tags": ["术语1", "术语2"]
-}}
-"""
+---
+【任务：扫描本节概念】
+只扫描当前章节中明确出现、值得学习的概念，不分析概念关系。"""
 
 _RELATION_PROMPT = """\
-你是一位知识图谱关系编辑。只判断下面这些已识别概念之间，在给定原文中是否存在明确语义关系。
-
 资料标题：{title}
-范围：{section_title}
-候选概念：{concepts}
+章节：{section_title}
 
-证据原文：
+章节原文：
 {content}
 
-规则：
-1. 只输出有原文 excerpt 直接支撑的关系。
-2. rel_type 只能是：属于 | 前置知识 | 组成部分 | 对比 | 应用于 | 来源于 | 影响 | 优化 | 示例。
-3. from/to 必须来自候选概念，不要新增概念。
-4. 当 rel_type 为「前置知识」时，from 是先学的前置概念，to 是依赖它的后续概念（即 from 是 to 的前置知识）。
-
-返回 JSON：
-{{"relationships":[{{"from":"概念A","to":"概念B","rel_type":"组成部分","excerpt":"原文证据"}}]}}
-"""
+---
+【任务：分析候选概念间关系】
+候选概念：{concepts}
+只判断这些已识别概念之间，在给定原文中是否存在明确语义关系。"""
 
 _SUPPLEMENT_CONCEPT_PROMPT = """\
-第一次章节扫描得到的核心概念偏少。请只补充原文中明确出现、但被遗漏的学习概念。
-已有概念：{concepts}
-原文：
+资料标题：{title}
+章节：{section_title}
+
+章节原文：
 {content}
-每个补充概念必须包含可逐字定位的 excerpt；没有遗漏就返回空数组。
-返回 JSON：{{"core_concepts":[],"detail_concepts":[],"tags":[]}}
-"""
+
+---
+【任务：补充遗漏概念】
+第一次章节扫描得到的核心概念偏少。请只补充原文中明确出现、但被遗漏的学习概念。
+已有概念：{concepts}"""
 
 _SUPPLEMENT_RELATION_PROMPT = """\
-第一次关系分析得到的连接偏少。请只检查下列概念及其原文证据之间是否遗漏了关系。
 概念与证据：
 {content}
-关系必须有 excerpt 支撑，不能仅凭常识或语义相似度推断。
-rel_type 只能是：属于 | 前置知识 | 组成部分 | 对比 | 应用于 | 来源于 | 影响 | 优化 | 示例。
-当 rel_type 为「前置知识」时，from 是先学的前置概念，to 是依赖它的后续概念（即 from 是 to 的前置知识）。
-返回 JSON：{{"relationships":[]}}
-"""
+
+---
+【任务：补充遗漏关系】
+第一次关系分析得到的连接偏少。请只检查上述概念及其原文证据之间是否遗漏了关系。"""
 
 _VALID_REL_TYPES = {"属于", "前置知识", "组成部分", "对比", "应用于", "来源于", "影响", "优化", "示例"}
 
@@ -250,6 +240,8 @@ class ConceptExtractor:
                 )
                 parsed, _ = self._call_json(_format_prompt(
                     _SUPPLEMENT_CONCEPT_PROMPT,
+                    title=document_title,
+                    section_title="补充概念扫描",
                     concepts="、".join(item["name"] for item in [*core, *detail]),
                     content=supplement_content,
                 ))
@@ -299,7 +291,10 @@ class ConceptExtractor:
         error = ""
         for _ in range(retries + 1):
             try:
-                response = self._llm.complete([{"role": "user", "content": prompt}])
+                response = self._llm.complete([
+                    {"role": "system", "content": _GRAPH_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ])
                 parsed = _parse_response(response.content or "")
                 if parsed is not None:
                     return parsed, ""

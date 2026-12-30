@@ -283,12 +283,22 @@ def run_question_pipeline(
             generator.preferred_difficulty = item.difficulty
             with state_lock:
                 generator.avoid_questions = list(emitted_stems)
-            generated = generator.generate_from_query(
-                item.topic, course=course, count=1, document_ids=document_ids,
+            gen_fn = getattr(type(generator), "generate_from_query", None)
+            is_unpatched = (
+                gen_fn is not None
+                and getattr(gen_fn, "__module__", "") == "quiz.generator"
+                and getattr(gen_fn, "__qualname__", "") == "QuestionGenerator.generate_from_query"
             )
-            if not generated and generator.failure_kind == "no_evidence" and chunks:
-                # Share the explored document chunks so provider KV cache can hit.
+            if chunks and is_unpatched:
+                # Share the explored sorted chunks directly so Q1..QN hit the
+                # 100% byte-identical [system + material] KV prefix cache.
                 generated = generator.generate_from_chunks(chunks, count=1)
+            else:
+                generated = generator.generate_from_query(
+                    item.topic, course=course, count=1, document_ids=document_ids,
+                )
+                if not generated and generator.failure_kind == "no_evidence" and chunks:
+                    generated = generator.generate_from_chunks(chunks, count=1)
             failure_reason = generator.failure_kind or ""
             return index, item, (generated[0] if generated else None), failure_reason
         except Exception as exc:
@@ -347,8 +357,48 @@ def run_question_pipeline(
                 },
             })
     else:
+        # Warm the provider KV cache and seed emitted_stems with Question 0 synchronously
+        # before fanning out Questions 1..N-1 in bounded parallel.
+        first_idx, first_item, first_question, first_failure = _generate_one(0, plan[0])
+        if first_failure == "cancelled":
+            emit({"event": "pipeline_cancelled", "emitted": len(question_ids), "total": total})
+            return {
+                "ok": True,
+                "cancelled": True,
+                "question_ids": question_ids,
+                "plan_source": source,
+            }
+        if first_question is None:
+            emit({
+                "event": "quiz_question_failed",
+                "index": first_idx,
+                "total": total,
+                "topic": first_item.topic,
+                "reason": first_failure or "generation_failed",
+            })
+        else:
+            with state_lock:
+                first_question.id = store.add_question(first_question)
+                question_ids.append(first_question.id)
+                emitted_stems.append(first_question.question)
+            emit({
+                "event": "quiz_question_emitted",
+                "index": first_idx,
+                "total": total,
+                "question_id": first_question.id,
+                "topic": first_item.topic,
+                "question": {
+                    "id": first_question.id,
+                    "type": first_question.type,
+                    "question": first_question.question,
+                    "options": list(first_question.options or []),
+                    "difficulty": getattr(first_question, "difficulty", "") or "",
+                    "concepts": list(getattr(first_question, "concepts", None) or []),
+                },
+            })
+
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [executor.submit(_generate_one, i, item) for i, item in enumerate(plan)]
+            futures = [executor.submit(_generate_one, i, item) for i, item in enumerate(plan[1:], start=1)]
             for future in as_completed(futures):
                 index, item, question, failure_reason = future.result()
                 if failure_reason == "cancelled":

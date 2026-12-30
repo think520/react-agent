@@ -37,7 +37,7 @@ def cancel_all_scheduled() -> int:
         pass
     return len(timers)
 
-_PROMPT = """You organize personal learning knowledge for Bobodan.
+_SYSTEM_PROMPT = """You organize personal learning knowledge for Bobodan.
 
 Read only the user-visible conversation below. Return at most 3 useful long-term knowledge candidates.
 Do not save passwords, API keys, tokens, health diagnoses, politics, religion, finances, exact location, or inferred personality.
@@ -46,14 +46,15 @@ Deterministic quiz scores and mastery are stored elsewhere and must not become p
 Use global scope only for durable cross-library preferences or profile facts. Use library scope for course-specific insights and study patterns.
 If an existing item should change, use operation=update and its exact target_item_id. Otherwise use create.
 Return a strict JSON array with fields: scope, kind, operation, title, content, target_item_id, confidence, reason.
-Allowed kinds: preference, goal, profile_fact, learning_strategy, course_insight, study_pattern.
+Allowed kinds: preference, goal, profile_fact, learning_strategy, course_insight, study_pattern."""
 
-Existing confirmed knowledge:
+_USER_PROMPT = """Existing confirmed knowledge:
 {existing}
 
 Conversation:
-{conversation}
-"""
+{conversation}"""
+
+_PROMPT = _SYSTEM_PROMPT + "\n\n" + _USER_PROMPT
 
 
 def _parse_array(text: str) -> list[dict]:
@@ -203,15 +204,19 @@ class MemoryConsolidationService:
             )
             for item in existing_items
         }
+        sorted_existing = sorted(existing_items[:20], key=lambda item: str(item.get("id") or ""))
         existing = "\n".join(
             f"- id={item['id']} [{item['scope']}/{item['kind']}] {item['title']}: {item['content'][:500]}"
-            for item in existing_items[:20]
+            for item in sorted_existing
         ) or "(none)"
-        prompt = _PROMPT.format(existing=existing, conversation="\n\n".join(visible)[-12000:])
+        user_prompt = _USER_PROMPT.format(existing=existing, conversation="\n\n".join(visible)[-12000:])
         parsed: list[dict] = []
         for attempt in range(2):
             suffix = "\nReturn only the JSON array." if attempt else ""
-            response = provider.complete([{"role": "user", "content": prompt + suffix}])
+            response = provider.complete([
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt + suffix},
+            ])
             parsed = _parse_array(response.content if hasattr(response, "content") else str(response))
             if parsed:
                 break

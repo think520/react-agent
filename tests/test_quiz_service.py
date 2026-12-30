@@ -380,8 +380,8 @@ def test_wrong_answer_variant_uses_original_question_and_user_answer(store, svc,
     assert result["ok"] is True
     assert result["reason"] == "evidence_used", result
     assert result["question"]["question"] != question.question
-    assert "用户错误答案：A" in llm.requests[0]["messages"][0]["content"]
-    assert "Dijkstra 使用哪种策略" in llm.requests[0]["messages"][0]["content"]
+    assert "用户错误答案：A" in llm.requests[0]["messages"][-1]["content"]
+    assert "Dijkstra 使用哪种策略" in llm.requests[0]["messages"][-1]["content"]
     saved = store.get_question(result["question_id"])
     assert saved.sources[0]["chunk_id"] == "chunk1"
     # 恰好一次模型调用：重试 / 回退行为一变就会在这里显形（以前 * 4 会把多出的调用吞掉）。
@@ -486,7 +486,7 @@ def test_wrong_answer_variant_fallback_stays_scoped_to_original_document(store, 
     saved = store.get_question(result["question_id"])
     assert saved.sources and saved.sources[0]["document_id"] == "doc-calc"
     # 第三次调用喂给模型的材料中绝不能混入朴素贝叶斯
-    fallback_prompt = provider.requests[2]["messages"][0]["content"]
+    fallback_prompt = provider.requests[2]["messages"][-1]["content"]
     assert "拉普拉斯平滑" not in fallback_prompt
     assert "柯西中值定理" in fallback_prompt
 
